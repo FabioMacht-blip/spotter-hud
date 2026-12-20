@@ -36,6 +36,7 @@ struct HUDChrome: View {
             .padding(.top, 6)
             Spacer()
             VStack(spacing: 0) {
+            if state.testOn { TestPanel().padding(.bottom, 4) }
             HStack(alignment: .bottom, spacing: 6) {
                 // Compact view: host panel only while scanning or matched, reads on demand.
                 if !compact || state.hostScan || state.host.locked == true { HostPanel() }

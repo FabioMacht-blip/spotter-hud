@@ -58,7 +58,13 @@ struct TrackOverlay: View {
                 }
             }
             .exclusively(before: SpatialTapGesture().onEnded { event in
-                if let t = hit(event.location, mapper) { state.openDossier(t) }
+                let t = hit(event.location, mapper)
+                if state.markingBox {
+                    // Test mode: this tap marks a false box (a tap beside all boxes cancels).
+                    if let t { state.markFalseBox(t) } else { state.markingBox = false }
+                } else if let t {
+                    state.openDossier(t)
+                }
             })
         )
     }

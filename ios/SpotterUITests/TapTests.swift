@@ -36,6 +36,25 @@ final class TapTests: XCTestCase {
 
     func testDoubleTapClassicLook() { lockAndCheck(launch(["-proLook", "NO", "-compactHUD", "NO"]), "classic") }
 
+    func testTestModeMarksAlarms() {
+        let app = launch(["-testMode", "YES"])
+        // The made-up scene raises "PERSON DOWN" after 2 s.
+        let alarm = app.staticTexts["PERSON DOWN // PED 001"]
+        XCTAssertTrue(alarm.waitForExistence(timeout: 10), "no alarm in the test panel")
+        shot("test-panel")
+        app.buttons["richtig"].firstMatch.tap()
+        app.buttons["RAHMEN FALSCH"].tap()
+        XCTAssertTrue(app.staticTexts["JETZT AUF DEN FALSCHEN RAHMEN TIPPEN"].waitForExistence(timeout: 3))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.53)).tap()     // the car
+        sleep(1)
+        app.buttons["AUSWERTUNG"].tap()
+        XCTAssertTrue(app.navigationBars["Testauswertung"].waitForExistence(timeout: 5), "no evaluation")
+        XCTAssertTrue(app.staticTexts["FALSCHER RAHMEN"].exists, "false box not counted")
+        XCTAssertTrue(app.staticTexts["STURZ"].exists, "fall not counted")
+        shot("test-report")
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
     func testSingleTapOpensDetails() {
         let app = launch()
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()

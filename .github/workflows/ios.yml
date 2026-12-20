@@ -4,7 +4,7 @@ name: iOS build (unsigned IPA)
 
 on:
   push:
-    paths: ["ios/**", ".github/workflows/ios.yml"]
+    paths: ["ios/**", "tools/models/**", ".github/workflows/ios.yml"]
   workflow_dispatch:
 
 jobs:
@@ -102,6 +102,24 @@ jobs:
           python -c "from ultralytics import YOLO; YOLO('weapons.pt').export(format='coreml', nms=True, imgsz=[800, 448])"
           xcrun coremlcompiler compile weapons.mlpackage .
           ls -la
+
+      - name: Cache plate finder
+        id: plate-cache
+        uses: actions/cache@v4
+        with:
+          path: ios/Models/Extra/plates.mlmodelc
+          key: plates-coreml-384x640-${{ hashFiles('tools/models/plates.pt') }}
+
+      # Own small plate finder (YOLO11n trained on Open Images V7 with .github/workflows/train-plates.yml).
+      - name: Export plate finder
+        if: steps.plate-cache.outputs.cache-hit != 'true' && hashFiles('tools/models/plates.pt') != ''
+        timeout-minutes: 15
+        run: |
+          pip install "torch==2.7.1" "torchvision==0.22.1" "numpy<2.3" "coremltools==9.0" ultralytics
+          mkdir -p /tmp/plates && cp tools/models/plates.pt /tmp/plates/
+          python -c "from ultralytics import YOLO; YOLO('/tmp/plates/plates.pt').export(format='coreml', nms=True, imgsz=[384, 640])"
+          xcrun coremlcompiler compile /tmp/plates/plates.mlpackage ios/Models/Extra/
+          ls -la ios/Models/Extra
 
       - name: Check optional model folder
         working-directory: ios/Models/Extra

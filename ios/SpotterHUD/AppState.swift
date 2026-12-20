@@ -22,6 +22,9 @@ enum SettingsKey {
     static let power = "powerMode"
     static let livePC = "liveToConsole"
     static let proLook = "proLook"
+    static let testMode = "testMode"
+    static let testLog = "testLog"
+    static let testSince = "testSince"
 }
 
 /// Central state. All @Published properties are only changed on the main thread.
@@ -40,6 +43,13 @@ final class AppState: ObservableObject {
     @Published var platesMasked = 0
     @Published var facesMasked = 0
     @Published var vehiclesTotal = 0
+    @Published var peopleTotal = 0
+    /// Test mode: alarms are marked right or wrong, misses are added by hand (see TestMode.swift).
+    @Published var testOn = false
+    @Published var testLog: [TestEntry] = []
+    @Published var testSince: Date?
+    /// The next tap on a box marks it as a false box.
+    @Published var markingBox = false
     @Published var hostScan = false
     @Published var power = PowerLevel.balanced
     /// Somebody has the live view open on the PC and gets the masked picture.
@@ -88,6 +98,7 @@ final class AppState: ObservableObject {
     private var timers: [Timer] = []
     private var started = false
     private var seenVehicleIds = Set<Int>()
+    private var seenPersonIds = Set<Int>()
     private let decoder: JSONDecoder = {
         let d = JSONDecoder()
         d.keyDecodingStrategy = .convertFromSnakeCase
@@ -107,6 +118,7 @@ final class AppState: ObservableObject {
                                                   SettingsKey.debug: false, SettingsKey.autoNight: true,
                                                   SettingsKey.livePC: false, SettingsKey.proLook: true])
         HUD.pro = UserDefaults.standard.bool(forKey: SettingsKey.proLook)
+        loadTest()
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-demo") { startDemo(); return }
         #endif
@@ -249,6 +261,7 @@ final class AppState: ObservableObject {
         let d = UserDefaults.standard
         let live = d.bool(forKey: SettingsKey.livePC)
         if !live { setWatched(false) }
+        setTestMode(d.bool(forKey: SettingsKey.testMode))
         if HUD.pro != d.bool(forKey: SettingsKey.proLook) {
             HUD.pro.toggle()
             objectWillChange.send()
@@ -342,8 +355,80 @@ final class AppState: ObservableObject {
         alerts.removeAll { $0.key == key }
         alerts.insert(HUDAlert(key: key, text: text, time: now, critical: critical), at: 0)
         if alerts.count > 3 { alerts.removeLast(alerts.count - 3) }
+        if testOn, let kind = TestKinds.kind(ofAlarmKey: key) {
+            testLog.append(TestEntry(kind: kind, text: text, time: now))
+            saveTest()
+        }
         if log { link.send(["type": "event", "kind": key.components(separatedBy: ":")[0], "text": text]) }
         return true
+    }
+
+    // MARK: test mode
+
+    func setTestMode(_ on: Bool) {
+        guard on != testOn else { return }
+        testOn = on
+        markingBox = false
+        if on && testSince == nil {
+            testSince = Date()
+            boxBase = vehiclesTotal + peopleTotal
+            saveTest()
+        }
+    }
+
+    /// Boxes shown since the test started (vehicles and people).
+    var testBoxes: Int { max(0, vehiclesTotal + peopleTotal - boxBase) }
+    private var boxBase: Int {
+        get { UserDefaults.standard.integer(forKey: "testBoxBase") }
+        set { UserDefaults.standard.set(newValue, forKey: "testBoxBase") }
+    }
+
+    func mark(_ id: UUID, _ verdict: TestEntry.Verdict?) {
+        guard let i = testLog.firstIndex(where: { $0.id == id }) else { return }
+        testLog[i].verdict = verdict
+        saveTest()
+    }
+
+    func addMissed(_ kind: String) {
+        testLog.append(TestEntry(kind: kind, text: TestKinds.name(kind), time: Date(), verdict: .missed))
+        saveTest()
+    }
+
+    func markFalseBox(_ t: TrackSnapshot) {
+        markingBox = false
+        testLog.append(TestEntry(kind: "BOX", text: "\(t.code) // \(t.label.uppercased())", time: Date(), verdict: .wrong))
+        saveTest()
+    }
+
+    func undoLastTest() {
+        guard !testLog.isEmpty else { return }
+        testLog.removeLast()
+        saveTest()
+    }
+
+    func resetTest() {
+        testLog = []
+        testSince = testOn ? Date() : nil
+        boxBase = vehiclesTotal + peopleTotal
+        // A new test starts with a new session count, so boxes from before do not count.
+        saveTest()
+    }
+
+    private func loadTest() {
+        let d = UserDefaults.standard
+        if let data = d.data(forKey: SettingsKey.testLog), let log = try? JSONDecoder().decode([TestEntry].self, from: data) {
+            testLog = log
+        }
+        testSince = d.object(forKey: SettingsKey.testSince) as? Date
+        // The box counter starts at 0 with every app start.
+        boxBase = 0
+    }
+
+    private func saveTest() {
+        if testLog.count > 500 { testLog.removeFirst(testLog.count - 500) }
+        let d = UserDefaults.standard
+        d.set(try? JSONEncoder().encode(testLog), forKey: SettingsKey.testLog)
+        d.set(testSince, forKey: SettingsKey.testSince)
     }
 
     private func checkEmergency() {
@@ -483,6 +568,10 @@ final class AppState: ObservableObject {
             seenVehicleIds.insert(t.id)
             vehiclesTotal += 1
         }
+        for t in out.tracks where t.kind == .person && !seenPersonIds.contains(t.id) {
+            seenPersonIds.insert(t.id)
+            peopleTotal += 1
+        }
     }
 
     /// Aircraft the camera sees, compared with the public ADS-B positions.
@@ -584,6 +673,10 @@ private extension AppState {
         }
         if let cg = img.cgImage { pipeline.showDemo(cg) }
         let t0 = Date()
+        setTestMode(UserDefaults.standard.bool(forKey: SettingsKey.testMode))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            self?.raise("FALL:1", "PERSON DOWN // PED 001")
+        }
         timers = [
             Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
                 let t = Date().timeIntervalSince(t0)

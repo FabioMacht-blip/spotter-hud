@@ -83,6 +83,16 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private var cropRequest: VNCoreMLRequest?
     /// Own weapon model (trained with tools/train_weapons.ipynb), if the build found one.
     private var weaponRequest: VNCoreMLRequest?
+    /// Own small plate finder (tools/models/plates.pt), run on the vehicle boxes in turn.
+    private var plateRequest: VNCoreMLRequest?
+    /// Plates per vehicle track, relative to the vehicle box, so they move with it between checks.
+    private struct PlateState {
+        var rels: [CGRect] = []
+        var seen: Double = -10
+        var checked: Double = -10
+        var checks = 0
+    }
+    private var plates: [Int: PlateState] = [:]
     // Night mode
     private var night = false
     private var darkRun = 0
@@ -263,6 +273,13 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             let r = VNCoreMLRequest(model: vn)
             r.imageCropAndScaleOption = .scaleFill
             weaponRequest = r
+        }
+        if let url = Bundle.main.url(forResource: "plates", withExtension: "mlmodelc", subdirectory: "Extra"),
+           let ml = try? MLModel(contentsOf: url), let vn = try? VNCoreMLModel(for: ml) {
+            vn.featureProvider = ThresholdProvider(iou: 0.45, confidence: Self.plateConf)
+            let r = VNCoreMLRequest(model: vn)
+            r.imageCropAndScaleOption = .scaleFill
+            plateRequest = r
         }
         // Optional second model; the app works without it (then only COCO classes are recognised in hands).
         if let url = Bundle.main.url(forResource: "handheld", withExtension: "mlmodelc", subdirectory: "Extra"),
@@ -546,12 +563,21 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             if let sec = perTrack[snaps[i].id] { snaps[i].sec = sec }
         }
 
-        // 4. Privacy masks: faces, text (= plates) on vehicles, heads of people
+        // 4. Privacy masks: plates (own finder, plus text on vehicles), faces, heads of people
+        if let req = plateRequest { findPlates(req, handler: handler, time: ts, width: width) }
         if doMask { updateMasks(snaps) }
-        var masks = maskHistory.flatMap { $0 }
+        var masks = maskHistory.flatMap { $0 } + plateMasks(time: ts)
         let faces = masks.filter { $0.round }.map { CGPoint(x: $0.rect.midX, y: $0.rect.midY) }
-        for t in tracker.tracks where t.kind == .person && t.hits >= 2 {
+        // Shown people first; then hidden second boxes, but only where no head is masked yet
+        // (two people close together are often taken for one, and the second head stayed open).
+        let people = tracker.tracks.filter { $0.kind == .person && $0.hits >= 2 && !$0.group }
+        for t in people where !t.duplicate {
             if let m = Self.headMask(t, faces: faces, size: size, time: ts) { masks.append(PrivacyMask(rect: m)) }
+        }
+        for t in people where t.duplicate {
+            guard let m = Self.headMask(t, faces: faces, size: size, time: ts, hidden: true) else { continue }
+            let c = CGPoint(x: m.midX, y: m.midY)
+            if !masks.contains(where: { $0.round && $0.rect.contains(c) }) { masks.append(PrivacyMask(rect: m)) }
         }
 
         // 5. Render the masked frame (at display size)
@@ -1103,7 +1129,8 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
 
     /// Head of a person without a detected face (a face already has its own, exact mask): from the body
     /// pose when it is fresh, otherwise estimated from the box of a confirmed person.
-    static func headMask(_ t: ObjectTracker.Track, faces: [CGPoint], size: CGSize, time: Double) -> CGRect? {
+    static func headMask(_ t: ObjectTracker.Track, faces: [CGPoint], size: CGSize, time: Double,
+                         hidden: Bool = false) -> CGRect? {
         let r = t.rect
         let W = size.width, H = size.height
         let top = CGRect(x: r.minX, y: r.minY - r.height * 0.05, width: r.width, height: r.height * 0.6)
@@ -1119,7 +1146,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             let w = half * 2 / W, h = half * 2.4 / H
             return CGRect(x: nose.x - w / 2, y: nose.y - h * 0.55, width: w, height: h)
         }
-        guard (t.verified == true || t.published) && !t.duplicate else { return nil }
+        guard t.verified == true || t.published || (hidden && t.hits >= 4) else { return nil }
         // Upper-body boxes (no legs visible) have the head in a larger share of the box.
         let upperOnly = r.width * W > r.height * H * 0.55
         let h = r.height * (upperOnly ? 0.48 : 0.21)
@@ -1146,25 +1173,81 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         }
         // Text on any vehicle-like box (also unconfirmed ones) counts as a plate.
         let vehicles = tracker.tracks.filter { $0.kind == .vehicle }.map { $0.rect.insetBy(dx: -0.02, dy: -0.02) }
-        var plates = 0
+        var plateCount = 0
         for t in textRequest.results ?? [] {
             let r = Self.topLeft(t.boundingBox)
             let c = CGPoint(x: r.midX, y: r.midY)
             if vehicles.contains(where: { $0.contains(c) }) {
                 rects.append(PrivacyMask(rect: r.insetBy(dx: -r.width * 0.25, dy: -r.height * 0.4), round: false))
-                plates += 1
+                plateCount += 1
             }
         }
-        platesMasked = plates
+        platesMasked = plateCount + self.plates.values.filter { lastTS - $0.seen < 1.5 }.count
         facesMasked = faces.count
         maskHistory.append(rects)
         if maskHistory.count > 2 { maskHistory.removeFirst() }
+    }
+
+    /// Minimum confidence of the plate finder (chosen on test pictures, see tools/plate_eval.py).
+    static let plateConf = 0.25
+
+    /// Looks for plates on one or two vehicles per frame, the one checked longest ago first.
+    private func findPlates(_ req: VNCoreMLRequest, handler: VNImageRequestHandler, time: Double, width: Int) {
+        let alive = Set(tracker.tracks.map { $0.id })
+        plates = plates.filter { alive.contains($0.key) }
+        // A plate is unreadable on cars narrower than ~40 px; there is nothing to mask.
+        let cars = tracker.tracks
+            .filter { $0.kind == .vehicle && !$0.rejected && $0.hits >= 2 && $0.misses <= 2
+                && Double($0.rect.width) * Double(width) >= 40 }
+            .sorted { (plates[$0.id]?.checked ?? -10, -$0.area) < (plates[$1.id]?.checked ?? -10, -$1.area) }
+        for v in cars.prefix(heavy ? 1 : 2) {
+            let roi = v.rect.insetBy(dx: -v.rect.width * 0.06, dy: -v.rect.height * 0.06)
+                .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+            guard !roi.isNull, roi.width > 0.01, roi.height > 0.01 else { continue }
+            req.regionOfInterest = CGRect(x: roi.minX, y: 1 - roi.maxY, width: roi.width, height: roi.height)
+            try? handler.perform([req])
+            let found = Self.detections(req.results).compactMap { d -> CGRect? in
+                let r = CGRect(x: roi.minX + d.rect.minX * roi.width, y: roi.minY + d.rect.minY * roi.height,
+                               width: d.rect.width * roi.width, height: d.rect.height * roi.height)
+                // A plate is small compared with its vehicle.
+                guard r.width < v.rect.width * 0.6, r.height < v.rect.height * 0.5 else { return nil }
+                return CGRect(x: (r.minX - v.rect.minX) / v.rect.width, y: (r.minY - v.rect.minY) / v.rect.height,
+                              width: r.width / v.rect.width, height: r.height / v.rect.height)
+            }
+            var p = plates[v.id] ?? PlateState()
+            p.checked = time
+            p.checks += 1
+            if !found.isEmpty {
+                p.rels = found
+                p.seen = time
+            }
+            plates[v.id] = p
+        }
+    }
+
+    /// Masks for the plates found in the last 1.5 s, at the vehicle's current position.
+    private func plateMasks(time: Double) -> [PrivacyMask] {
+        var out: [PrivacyMask] = []
+        for (id, p) in plates where time - p.seen < 1.5 {
+            guard let v = tracker.track(id: id)?.rect else { continue }
+            for r in p.rels {
+                let a = CGRect(x: v.minX + r.minX * v.width, y: v.minY + r.minY * v.height,
+                               width: r.width * v.width, height: r.height * v.height)
+                out.append(PrivacyMask(rect: a.insetBy(dx: -a.width * 0.15, dy: -a.height * 0.35), round: false))
+            }
+        }
+        return out
     }
 
     private func sendCrops(_ snaps: [TrackSnapshot], from cg: CGImage) {
         for s in snaps where s.kind == .vehicle && s.age > 0.3 {
             guard let t = tracker.track(id: s.id), t.verified == true || t.meanConf >= 0.8,
                   t.hits >= 6, t.cropCount < 2 else { continue }
+            // With the plate finder: only after two checks, and only while a plate seen on it is masked.
+            if plateRequest != nil {
+                guard let p = plates[s.id], p.checks >= 2, p.seen < 0 || lastTS - p.seen < 0.5
+                else { continue }
+            }
             let area = s.rect.width * s.rect.height
             let inside = s.rect.minX > 0.01 && s.rect.maxX < 0.99 && s.rect.minY > 0.01 && s.rect.maxY < 0.99
             let firstShot = t.cropCount == 0 && area > 0.012 && inside

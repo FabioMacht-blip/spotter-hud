@@ -21,6 +21,7 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.power) private var power = "auto"
     @AppStorage(SettingsKey.livePC) private var livePC = false
     @AppStorage(SettingsKey.proLook) private var proLook = true
+    @AppStorage(SettingsKey.testMode) private var testMode = false
 
     var body: some View {
         NavigationView {
@@ -59,13 +60,15 @@ struct SettingsView: View {
                     Toggle("Genaues Erkennungsmodell (YOLO11m)", isOn: $detectMax)
                     Toggle("Nachtmodus automatisch", isOn: $autoNight)
                     Toggle("Debug: unbestätigte Kandidaten zeigen", isOn: $debug)
+                    Toggle("Testmodus: Alarme bewerten", isOn: $testMode)
+                        .onChange(of: testMode) { on in state.setTestMode(on) }
                     Toggle("Fahrzeug-Ausschnitte an PC senden", isOn: $sendCrops)
                     TextField("Unit-Nummer", text: $unit)
                         .keyboardType(.numberPad)
                 } header: {
                     Text("Analyse")
                 } footer: {
-                    Text("Der Nachtmodus hellt das Bild bei Dunkelheit für die Erkennung auf. Der Debug-Modus zeigt graue Boxen für Treffer, die (noch) nicht bestätigt sind, mit Grund: WAIT = zu wenige Bilder, LOWCONF = zu unsicher, CHECK = wartet auf Gegenprüfung, FAILED = Gegenprüfung fehlgeschlagen, LOST = gerade nicht gesehen. Das genaue Modell findet deutlich mehr kleine und weit entfernte Objekte. Ist das iPhone zu langsam dafür, schaltet die App automatisch auf das schnelle Modell um (unten rechts steht, welches läuft). Ausschnitte werden erst nach dem Verpixeln von Kennzeichen und Gesichtern gesendet. Kennzeichen werden nie ausgelesen oder gespeichert.")
+                    Text("Der Nachtmodus hellt das Bild bei Dunkelheit für die Erkennung auf. Der Debug-Modus zeigt graue Boxen für Treffer, die (noch) nicht bestätigt sind, mit Grund: WAIT = zu wenige Bilder, LOWCONF = zu unsicher, CHECK = wartet auf Gegenprüfung, FAILED = Gegenprüfung fehlgeschlagen, LOST = gerade nicht gesehen. Im Testmodus bewertest du jeden Alarm mit ✓ oder ✗ und trägst Verpasstes nach; die Auswertung zeigt, wie zuverlässig jede Alarmart ist. Die Einträge bleiben auf dem Handy. Das genaue Modell findet deutlich mehr kleine und weit entfernte Objekte. Ist das iPhone zu langsam dafür, schaltet die App automatisch auf das schnelle Modell um (unten rechts steht, welches läuft). Ausschnitte werden erst nach dem Verpixeln von Kennzeichen und Gesichtern gesendet. Kennzeichen werden nie ausgelesen oder gespeichert.")
                 }
 
                 Section {

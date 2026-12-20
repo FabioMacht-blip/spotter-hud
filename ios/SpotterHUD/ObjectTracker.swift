@@ -109,8 +109,10 @@ final class ObjectTracker {
         var humanMisses = 0
         /// How often Apple's human or pose detector agreed.
         var humanHits = 0
-        /// Second box on the same person: not shown, but its head stays masked.
+        /// Second box on the same person (or a car seen through or behind a much bigger car box): not shown.
         var duplicate = false
+        /// Box around several separate people (no person itself, so no head of its own).
+        var group = false
         var lidarDist: Double?
         var lidarTime: Double = 0
 
@@ -422,19 +424,29 @@ final class ObjectTracker {
     /// Several boxes on one person (head only, upper body, whole body) and boxes around a whole group:
     /// only one per person stays visible. The limits are lower for boxes that are already hidden (no flicker).
     private func markDuplicates() {
-        let people = tracks.filter { $0.kind == .person && !$0.rejected }
-        let was = Set(people.filter { $0.duplicate }.map { $0.id })
-        for t in people { t.duplicate = false }
         func inside(_ a: CGRect, _ b: CGRect) -> CGFloat {
             let i = a.intersection(b)
             return i.isNull || a.isEmpty ? 0 : i.width * i.height / (a.width * a.height)
         }
+        // Small car boxes lying almost completely inside a much bigger car box: mostly reflections or a car
+        // seen through the windows. A car behind usually sticks out of the bigger box and stays.
+        let cars = tracks.filter { $0.kind == .vehicle && !$0.rejected && ["car", "truck", "bus"].contains($0.label) }
+        for c in cars {
+            let limit: CGFloat = c.duplicate ? 0.75 : 0.85
+            c.duplicate = cars.contains { big in
+                big !== c && big.published && !big.duplicate && big.area >= c.area * 3 && inside(c.rect, big.rect) > limit
+            }
+        }
+
+        let people = tracks.filter { $0.kind == .person && !$0.rejected }
+        let was = Set(people.filter { $0.duplicate }.map { $0.id })
+        for t in people { t.duplicate = false; t.group = false }
         // A box around two or more separate people is no person.
         for g in people {
             let limit: CGFloat = was.contains(g.id) ? 0.65 : 0.8
             let parts = people.filter { $0 !== g && $0.published && $0.area < g.area * 0.75 && inside($0.rect, g.rect) > limit }
             let separate = parts.contains { a in parts.contains { b in a !== b && ObjectTracker.iou(a.rect, b.rect) < 0.1 } }
-            if separate { g.duplicate = true }
+            if separate { g.duplicate = true; g.group = true }
         }
         for (i, a) in people.enumerated() where !a.duplicate {
             for b in people[(i + 1)...] where !a.duplicate && !b.duplicate {
