@@ -131,7 +131,10 @@ final class AppState: ObservableObject {
         flags.sendCrops = UserDefaults.standard.bool(forKey: SettingsKey.sendCrops)
 
         pipeline.onFrame = { [weak self] out in
-            DispatchQueue.main.async { self?.apply(out) }
+            DispatchQueue.main.async {
+                if let cg = out.image { self?.pipeline.show(cg) }
+                self?.apply(out)
+            }
         }
         pipeline.onScene = { [weak self] labels in
             DispatchQueue.main.async { self?.scene = labels }

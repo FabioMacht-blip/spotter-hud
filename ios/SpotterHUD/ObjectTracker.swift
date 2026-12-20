@@ -290,6 +290,23 @@ final class ObjectTracker {
         }
     }
 
+    /// Smoothed camera movement per frame (share of the picture).
+    private var panning: Double = 0
+
+    /// The camera moved: everything that belongs to the scene moves along at once. The filters then only
+    /// have to follow the objects themselves.
+    func moveScene(dx: Double, dy: Double) {
+        panning = panning * 0.6 + (dx * dx + dy * dy).squareRoot() * 0.4
+        guard dx != 0 || dy != 0 else { return }
+        for t in tracks + lost.map({ $0.track }) {
+            t.kx.x += dx
+            t.ky.x += dy
+            t.rect = t.rect.offsetBy(dx: dx, dy: dy)
+            t.pose = t.pose.mapValues { CGPoint(x: $0.x + dx, y: $0.y + dy) }
+            t.raisedWristX = t.raisedWristX.map { $0 + CGFloat(dx) }
+        }
+    }
+
     func update(_ detections: [Detection], time: Double, dt: Double, focalPx: Double,
                 frameHeightPx: Double, frameWidthPx: Double, egoSpeed: Double?,
                 coverage: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)) -> [TrackSnapshot] {
@@ -368,7 +385,7 @@ final class ObjectTracker {
         }
         let expired = tracks.filter { t in
             let keep: Double = t.rejected ? 2.0 : (t.published ? 2.0 : 0.7)
-            return time - t.lastSeen > keep || t.rect.maxX < -0.05 || t.rect.minX > 1.05
+            return time - t.lastSeen > keep || t.rect.maxX < 0 || t.rect.minX > 1 || t.rect.maxY < 0 || t.rect.minY > 1
         }
         if !expired.isEmpty {
             let gone = Set(expired.map { $0.id })
@@ -497,7 +514,7 @@ final class ObjectTracker {
 
     private func isVisible(_ t: Track) -> Bool {
         // Once shown, a track stays visible through short gaps (up to ~8 frames).
-        guard !t.rejected, !t.duplicate, t.hits >= 4, t.misses <= (t.published ? 8 : 3),
+        guard !t.rejected, !t.duplicate, t.hits >= 4, t.misses <= (t.published ? (panning > 0.015 ? 4 : 8) : 3),
               t.meanConf >= ObjectTracker.showConf[t.label, default: 0.6] * (night ? 0.9 : 1) else { return false }
         if t.published { return t.verified != false || t.meanConf >= 0.88 }
         switch t.kind {

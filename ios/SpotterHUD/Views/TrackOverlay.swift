@@ -61,7 +61,6 @@ struct TrackOverlay: View {
                 if let t = hit(event.location, mapper) { state.openDossier(t) }
             })
         )
-        .animation(.linear(duration: 0.08), value: state.tracks)
     }
 
     struct Placement { let origin: CGPoint; let detailed: Bool }
@@ -98,6 +97,9 @@ struct TrackOverlay: View {
             let full = detailed.contains(t.id)
             if !full && tags >= (compact ? 6 : 10) { continue }
             let box = mapper.rect(t.rect)
+            // No label without its box: most of the box has to be on screen.
+            let seen = box.intersection(screen)
+            if seen.isNull || seen.width * seen.height < box.width * box.height * 0.4 { continue }
             let label = TrackLabel(track: t, info: state.vehicleInfo[t.id], detailed: full, origin: .zero)
             let w = label.panelWidth, h = label.estimatedHeight
             let x = min(max(box.minX, 4), size.width - w - 4)
@@ -462,11 +464,13 @@ struct HeatLayer: View {
 struct LockReticle: View {
     var body: some View {
         TimelineView(.animation) { ctx in
-            let a = ctx.date.timeIntervalSinceReferenceDate
+            // Keep the phase inside one dash pattern (10 points): with the raw clock it would be a number in
+            // the billions, and drawing the dashed line can then take forever.
+            let phase = (ctx.date.timeIntervalSinceReferenceDate * 30).truncatingRemainder(dividingBy: 10)
             ZStack {
                 Brackets(length: 22).stroke(HUD.red, lineWidth: 2.2)
                 Rectangle().stroke(HUD.red.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [4, 6],
-                                                                               dashPhase: CGFloat(a * 30)))
+                                                                               dashPhase: CGFloat(phase)))
                 Text("LOCKED").font(HUD.mono(8, .bold)).foregroundColor(HUD.red)
                     .padding(.horizontal, 3).background(Color.black.opacity(0.7))
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)

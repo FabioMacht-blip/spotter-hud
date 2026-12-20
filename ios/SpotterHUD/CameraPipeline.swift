@@ -117,7 +117,8 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     /// Masked picture for the control room on the PC (small JPEG).
     var onLivePicture: ((Data) -> Void)?
     /// Face / plate masks from the last two detection rounds (normalized, top-left origin).
-    private var maskHistory: [[CGRect]] = []
+    private var maskHistory: [[PrivacyMask]] = []
+    private var cameraMotion = CameraMotion()
     private var platesMasked = 0
     private var facesMasked = 0
     private var crowd = CrowdInfo()
@@ -195,9 +196,17 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         frameLock.lock()
         latestFrame = cg
         frameLock.unlock()
-        displayLayer?.contents = cg
+        show(cg)
     }
     #endif
+
+    /// Main thread: puts a masked picture on the screen.
+    func show(_ cg: CGImage) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        displayLayer?.contents = cg
+        CATransaction.commit()
+    }
 
     /// Crop of the newest masked frame (for the dossier / search).
     func cropLatest(_ rect: CGRect) -> UIImage? {
@@ -430,6 +439,15 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         if doPose { requests.append(poseRequest) }
         // Night: detect on a brightened, denoised copy (the models see much more in it).
         let raw = CIImage(cvPixelBuffer: pb)
+        // Camera pan since the last frame: boxes, joints and masks move along before anything else happens.
+        let pan = cameraMotion.update(smallGray(raw, size: size))
+        tracker.moveScene(dx: pan.dx, dy: pan.dy)
+        if pan.dx != 0 || pan.dy != 0 {
+            maskHistory = maskHistory.map { $0.map { PrivacyMask(rect: $0.rect.offsetBy(dx: pan.dx, dy: pan.dy), round: $0.round) } }
+            personDets = personDets.mapValues { old in
+                (old.time, old.dets.map { Detection(rect: $0.rect.offsetBy(dx: pan.dx, dy: pan.dy), label: $0.label, conf: $0.conf) })
+            }
+        }
         var detPB = pb
         var boosted = false
         if night, flags.autoNight, let b = boost(raw, size: size) { detPB = b; boosted = true }
@@ -531,38 +549,21 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         // 4. Privacy masks: faces, text (= plates) on vehicles, heads of people
         if doMask { updateMasks(snaps) }
         var masks = maskHistory.flatMap { $0 }
-        // Heads are masked for every person-like track (privacy first; a masked hand does no harm).
-        for t in tracker.tracks where t.kind == .person && t.hits >= 2 {   // hidden duplicates too
-            masks += Self.headMasks(t, size: size, time: ts)
+        let faces = masks.filter { $0.round }.map { CGPoint(x: $0.rect.midX, y: $0.rect.midY) }
+        for t in tracker.tracks where t.kind == .person && t.hits >= 2 {
+            if let m = Self.headMask(t, faces: faces, size: size, time: ts) { masks.append(PrivacyMask(rect: m)) }
         }
 
         // 5. Render the masked frame (at display size)
         let base = ds < 1 ? original.transformed(by: CGAffineTransform(scaleX: dispSize.width / size.width,
                                                                        y: dispSize.height / size.height))
                           : original
-        var image = base
-        if !masks.isEmpty {
-            let scale = max(14.0, Double(dispSize.width) / 40.0)
-            let pixellated = base.clampedToExtent()
-                .applyingFilter("CIPixellate", parameters: [kCIInputScaleKey: scale])
-            for m in masks {
-                let r = Self.ciRect(m, size: dispSize).intersection(base.extent)
-                if r.isNull || r.isEmpty { continue }
-                image = pixellated.cropped(to: r).composited(over: image)
-            }
-        }
+        var image = PrivacyMask.apply(masks, to: base, size: dispSize)
         image = applyViewMode(image, gray: base, size: dispSize)
         guard let cg = ciContext.createCGImage(image, from: CGRect(origin: .zero, size: dispSize)) else { return }
         frameLock.lock()
         latestFrame = cg
         frameLock.unlock()
-        DispatchQueue.main.async { [weak self] in
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            self?.displayLayer?.contents = cg
-            CATransaction.commit()
-        }
-
         // 6. Live view and crops for the server (taken from the masked image only)
         if flags.liveToPC, ts - lastLiveTS > (power.saving ? 0.5 : 0.2) {
             lastLiveTS = ts
@@ -586,7 +587,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         }
 
         onFrame?(FrameOutput(tracks: snaps, platesMasked: platesMasked, facesMasked: facesMasked,
-                             fps: fpsEMA, imageSize: dispSize, focalPx: focalPx * ds, crowd: crowd,
+                             fps: fpsEMA, imageSize: dispSize, image: cg, focalPx: focalPx * ds, crowd: crowd,
                              blueFlash: blueFlash, security: secFrame, lidarActive: lidarActive,
                              detMs: detMsEMA, model: usingFast ? "11S" : "11M", night: night && flags.autoNight,
                              debug: flags.debug ? tracker.debugBoxes(time: ts) : [],
@@ -1100,33 +1101,48 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
 
     // MARK: masks and crops
 
-    /// Head area of a person: from the body pose when it is fresh, plus a box-based estimate
-    /// (upper-body boxes – no legs visible – have the head in a larger share of the box).
-    static func headMasks(_ t: ObjectTracker.Track, size: CGSize, time: Double) -> [CGRect] {
+    /// Head of a person without a detected face (a face already has its own, exact mask): from the body
+    /// pose when it is fresh, otherwise estimated from the box of a confirmed person.
+    static func headMask(_ t: ObjectTracker.Track, faces: [CGPoint], size: CGSize, time: Double) -> CGRect? {
         let r = t.rect
         let W = size.width, H = size.height
-        let upperOnly = r.width * W > r.height * H * 0.55
-        let frac: CGFloat = upperOnly ? 0.5 : 0.3
-        let box = CGRect(x: r.minX, y: r.minY, width: r.width, height: r.height * frac)
-        var out = [box.insetBy(dx: -box.width * 0.15, dy: -box.height * 0.15)]
-        if time - t.poseTime < 1.5, let nose = t.pose["nose"] {
-            var half: CGFloat = r.width * W * 0.2
-            if let n = t.pose["neck"] { half = max(half, hypot((nose.x - n.x) * W, (nose.y - n.y) * H) * 1.1) }
+        let top = CGRect(x: r.minX, y: r.minY - r.height * 0.05, width: r.width, height: r.height * 0.6)
+        if faces.contains(where: { top.contains($0) }) { return nil }
+        if time - t.poseTime < 1, let nose = t.pose["nose"] {
+            // A head is about as wide as 1.4 × nose-to-neck or 0.64 × the shoulders.
+            var half: CGFloat = 5
+            if let n = t.pose["neck"] { half = max(half, hypot((nose.x - n.x) * W, (nose.y - n.y) * H) * 0.7) }
             if let a = t.pose["lShoulder"], let b = t.pose["rShoulder"] {
-                half = max(half, hypot((a.x - b.x) * W, (a.y - b.y) * H) * 0.45)
+                half = max(half, hypot((a.x - b.x) * W, (a.y - b.y) * H) * 0.32)
             }
-            let w = half * 2 / W, h = half * 2.3 / H
-            out.append(CGRect(x: nose.x - w / 2, y: nose.y - h * 0.6, width: w, height: h))
+            if half == 5 { half = max(half, r.width * W * 0.2) }
+            let w = half * 2 / W, h = half * 2.4 / H
+            return CGRect(x: nose.x - w / 2, y: nose.y - h * 0.55, width: w, height: h)
         }
-        return out
+        guard (t.verified == true || t.published) && !t.duplicate else { return nil }
+        // Upper-body boxes (no legs visible) have the head in a larger share of the box.
+        let upperOnly = r.width * W > r.height * H * 0.55
+        let h = r.height * (upperOnly ? 0.48 : 0.21)
+        let w = min(r.width * 0.75, h * H * 1.1 / W)
+        return CGRect(x: r.midX - w / 2, y: r.minY - h * 0.08, width: w, height: h)
+    }
+
+    /// Tiny grey copy of the frame for the pan measurement.
+    private func smallGray(_ image: CIImage, size: CGSize) -> [Float] {
+        let w = CameraMotion.w, h = CameraMotion.h
+        let small = image.transformed(by: CGAffineTransform(scaleX: CGFloat(w) / size.width, y: CGFloat(h) / size.height))
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        ciContext.render(small, toBitmap: &px, rowBytes: w * 4, bounds: CGRect(x: 0, y: 0, width: w, height: h),
+                         format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+        return stride(from: 1, to: px.count, by: 4).map { Float(px[$0]) / 255 }    // green is close to brightness
     }
 
     private func updateMasks(_ snaps: [TrackSnapshot]) {
-        var rects: [CGRect] = []
+        var rects: [PrivacyMask] = []
         let faces = faceRequest.results ?? []
         for f in faces {
             let r = Self.topLeft(f.boundingBox)
-            rects.append(r.insetBy(dx: -r.width * 0.4, dy: -r.height * 0.4))
+            rects.append(PrivacyMask(rect: r.insetBy(dx: -r.width * 0.25, dy: -r.height * 0.3)))
         }
         // Text on any vehicle-like box (also unconfirmed ones) counts as a plate.
         let vehicles = tracker.tracks.filter { $0.kind == .vehicle }.map { $0.rect.insetBy(dx: -0.02, dy: -0.02) }
@@ -1135,7 +1151,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             let r = Self.topLeft(t.boundingBox)
             let c = CGPoint(x: r.midX, y: r.midY)
             if vehicles.contains(where: { $0.contains(c) }) {
-                rects.append(r.insetBy(dx: -r.width * 0.35, dy: -r.height * 0.6))
+                rects.append(PrivacyMask(rect: r.insetBy(dx: -r.width * 0.25, dy: -r.height * 0.4), round: false))
                 plates += 1
             }
         }

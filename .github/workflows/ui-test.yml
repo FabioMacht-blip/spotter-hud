@@ -13,6 +13,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check pan measurement and privacy masks
+        working-directory: ios
+        run: |
+          swiftc -O SpotterHUD/CameraMotion.swift SpotterHUD/PrivacyMask.swift Checks/main.swift -o /tmp/check
+          /tmp/check
+
       - name: Generate Xcode project (without the models)
         working-directory: ios
         run: |

@@ -208,6 +208,8 @@ struct FrameOutput {
     let facesMasked: Int
     let fps: Double
     let imageSize: CGSize
+    /// The masked picture these tracks belong to; shown together with them, so the boxes fit.
+    var image: CGImage?
     var focalPx: Double = 1000
     var crowd = CrowdInfo()
     var blueFlash = false
