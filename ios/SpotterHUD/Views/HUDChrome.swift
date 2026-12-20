@@ -3,34 +3,43 @@ import SwiftUI
 /// Fixed HUD elements: header, scene panel, host-vehicle panel, recent reads, controls.
 struct HUDChrome: View {
     @EnvironmentObject var state: AppState
+    @AppStorage(SettingsKey.compact) private var compact = true
+    @AppStorage(SettingsKey.debug) private var debug = false
+    @State private var showReads = false
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 4) {
-                HeaderLeft()
-                Spacer(minLength: 4)
-                HeaderRight()
+            VStack(spacing: 0) {
+                HStack(alignment: .top, spacing: 4) {
+                    HeaderLeft(compact: compact)
+                    Spacer(minLength: 4)
+                    HeaderRight(compact: compact)
+                }
+                if let msg = state.statusMessage ?? state.audioStatus {
+                    Text(msg).font(HUD.mono(10, .bold)).foregroundColor(HUD.red)
+                        .padding(4).background(HUD.panel).padding(.top, 4)
+                }
+                AlertBanner()
             }
-            if let msg = state.statusMessage ?? state.audioStatus {
-                Text(msg).font(HUD.mono(10, .bold)).foregroundColor(HUD.red)
-                    .padding(4).background(HUD.panel).padding(.top, 4)
-            }
-            AlertBanner()
+            .reportFrame("top")
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
-                    ScenePanel()
+                    if !compact || debug { ScenePanel() }
                     AudioPanel()
-                    CrowdPanel()
+                    if !compact { CrowdPanel() }
                     SecurityPanel()
                 }
+                .reportFrame("left")
                 Spacer()
-                LockPanel()
+                LockPanel().reportFrame("lock")
             }
             .padding(.top, 6)
             Spacer()
+            VStack(spacing: 0) {
             HStack(alignment: .bottom, spacing: 6) {
-                HostPanel()
-                RecentReadsPanel()
+                // Compact view: host panel only while scanning or matched, reads on demand.
+                if !compact || state.hostScan || state.host.locked == true { HostPanel() }
+                if !compact || showReads { RecentReadsPanel() }
             }
             HStack {
                 Button { state.showSettings = true } label: {
@@ -44,13 +53,41 @@ struct HUDChrome: View {
                 }
                 HUDButton(title: state.viewMode == .normal ? "VIEW" : String(state.viewMode.title.prefix(7)),
                           on: state.viewMode != .normal) { state.cycleViewMode() }
+                if compact {
+                    HUDButton(title: "HOST", on: state.hostScan || state.host.locked == true) {
+                        state.toggleHostScan()
+                    }
+                    .disabled(!state.linkUp)
+                    HUDButton(title: "READS", on: showReads) { showReads.toggle() }
+                }
                 Spacer()
                 Text("\(state.night ? "NIGHT // " : "")\(Fmt.n(state.fps)) FPS // \(state.detInfo)\(state.weaponModel ? " +WPN" : "") // \(state.visionEnabled ? "VISION ON" : "VISION OFF")")
                     .font(HUD.mono(8)).foregroundColor(HUD.dim)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.7)
             }
+            }
+            .reportFrame("bottom")
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 2)
+    }
+}
+
+/// Screen frames of the HUD panels, so the track labels can keep clear of them.
+struct ChromeFrameKey: PreferenceKey {
+    static var defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
+extension View {
+    func reportFrame(_ key: String) -> some View {
+        background(GeometryReader { g in
+            Color.clear.preference(key: ChromeFrameKey.self,
+                                   value: g.size.width > 1 && g.size.height > 1 ? [key: g.frame(in: .global)] : [:])
+        })
     }
 }
 
@@ -58,6 +95,7 @@ struct HUDChrome: View {
 
 struct HeaderLeft: View {
     @EnvironmentObject var state: AppState
+    var compact = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
@@ -65,10 +103,12 @@ struct HeaderLeft: View {
             TimelineView(.periodic(from: .now, by: 0.05)) { ctx in
                 Text(Fmt.clock.string(from: ctx.date)).font(HUD.mono(10)).foregroundColor(HUD.white)
             }
-            line("CAM", camText)
-            line("ENV", envText)
-            TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                line("SUN", sunText(ctx.date))
+            if !compact {
+                line("CAM", camText)
+                line("ENV", envText)
+                TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                    line("SUN", sunText(ctx.date))
+                }
             }
             line("LOC", locText)
             line("SPD", spdText)
@@ -125,6 +165,7 @@ struct HeaderLeft: View {
 
 struct HeaderRight: View {
     @EnvironmentObject var state: AppState
+    var compact = false
 
     var body: some View {
         let vehicles = state.tracks.filter { $0.kind == .vehicle }
@@ -140,12 +181,18 @@ struct HeaderRight: View {
             }
             .font(HUD.mono(11, .bold))
             Text("VEHICLES \(vehicles.count)  MOVING \(moving)")
-            Text("SESSION \(state.vehiclesTotal)  PEDS \(state.tracks.filter { $0.kind == .person }.count)")
-            Text("PLATES \(state.platesMasked)  FACES \(state.facesMasked) MASKED")
-            Text("LINK \(state.rttMs.map { "\($0) MS" } ?? "--")  \(state.telemetry.thermal)")
-            SkyLine(sky: state.sky)
-            guardLine
-            hostLine
+            if compact {
+                Text("PEDS \(state.tracks.filter { $0.kind == .person }.count)  SESSION \(state.vehiclesTotal)")
+                if state.armed { guardLine }
+                if state.host.locked == true || state.hostScan { hostLine }
+            } else {
+                Text("SESSION \(state.vehiclesTotal)  PEDS \(state.tracks.filter { $0.kind == .person }.count)")
+                Text("PLATES \(state.platesMasked)  FACES \(state.facesMasked) MASKED")
+                Text("LINK \(state.rttMs.map { "\($0) MS" } ?? "--")  \(state.telemetry.thermal)")
+                SkyLine(sky: state.sky)
+                guardLine
+                hostLine
+            }
         }
         .font(HUD.mono(9))
         .foregroundColor(HUD.white)
@@ -305,7 +352,8 @@ struct AlertBanner: View {
 
     var body: some View {
         VStack(spacing: 3) {
-            ForEach(state.alerts) { a in
+            // At most two banners: alarms first, then the newest.
+            ForEach(Array(state.alerts.sorted { $0.critical && !$1.critical }.prefix(2))) { a in
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
                     Blink(text: a.text, color: a.critical ? HUD.red : HUD.amber)

@@ -18,6 +18,7 @@ enum SettingsKey {
     static let detectMax = "detectMax"
     static let debug = "debugMode"
     static let autoNight = "autoNight"
+    static let compact = "compactHUD"
 }
 
 /// Central state. All @Published properties are only changed on the main thread.

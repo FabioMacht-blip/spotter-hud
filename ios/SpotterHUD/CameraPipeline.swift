@@ -487,9 +487,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         var masks = maskHistory.flatMap { $0 }
         // Heads are masked for every person-like track (privacy first; a masked hand does no harm).
         for t in tracker.tracks where t.kind == .person && t.hits >= 2 {
-            let r = t.rect
-            let head = CGRect(x: r.minX, y: r.minY, width: r.width, height: r.height * 0.3)
-            masks.append(head.insetBy(dx: -head.width * 0.15, dy: -head.height * 0.15))
+            masks += Self.headMasks(t, size: size, time: ts)
         }
 
         // 5. Render the masked frame (at display size)
@@ -1031,6 +1029,27 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     }
 
     // MARK: masks and crops
+
+    /// Head area of a person: from the body pose when it is fresh, plus a box-based estimate
+    /// (upper-body boxes – no legs visible – have the head in a larger share of the box).
+    static func headMasks(_ t: ObjectTracker.Track, size: CGSize, time: Double) -> [CGRect] {
+        let r = t.rect
+        let W = size.width, H = size.height
+        let upperOnly = r.width * W > r.height * H * 0.55
+        let frac: CGFloat = upperOnly ? 0.5 : 0.3
+        let box = CGRect(x: r.minX, y: r.minY, width: r.width, height: r.height * frac)
+        var out = [box.insetBy(dx: -box.width * 0.15, dy: -box.height * 0.15)]
+        if time - t.poseTime < 1.5, let nose = t.pose["nose"] {
+            var half: CGFloat = r.width * W * 0.2
+            if let n = t.pose["neck"] { half = max(half, hypot((nose.x - n.x) * W, (nose.y - n.y) * H) * 1.1) }
+            if let a = t.pose["lShoulder"], let b = t.pose["rShoulder"] {
+                half = max(half, hypot((a.x - b.x) * W, (a.y - b.y) * H) * 0.45)
+            }
+            let w = half * 2 / W, h = half * 2.3 / H
+            out.append(CGRect(x: nose.x - w / 2, y: nose.y - h * 0.6, width: w, height: h))
+        }
+        return out
+    }
 
     private func updateMasks(_ snaps: [TrackSnapshot]) {
         var rects: [CGRect] = []

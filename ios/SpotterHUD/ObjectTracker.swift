@@ -511,7 +511,9 @@ final class ObjectTracker {
             if let p = predicted, t.kind == .person || t.label == "bicycle" || t.label == "motorcycle",
                let d = t.dist, d < 30 {
                 let corridor: ClosedRange<CGFloat> = 0.36...0.64
-                crossing = !corridor.contains(foot.x) && corridor.contains(p.x) && abs(t.relVel.dx) > 0.04
+                // Driving aid: only while the phone moves (in a vehicle) and for well-established tracks.
+                crossing = egoMoving && t.hits >= 8 && !(person?.posture.hasPrefix("SITTING") ?? false)
+                    && !corridor.contains(foot.x) && corridor.contains(p.x) && abs(t.relVel.dx) > 0.04
             }
         }
 

@@ -17,6 +17,7 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.detectMax) private var detectMax = true
     @AppStorage(SettingsKey.debug) private var debug = false
     @AppStorage(SettingsKey.autoNight) private var autoNight = true
+    @AppStorage(SettingsKey.compact) private var compact = true
 
     var body: some View {
         NavigationView {
@@ -42,6 +43,7 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle("Kompakte Anzeige (mehr Überblick)", isOn: $compact)
                     Toggle("Genaues Erkennungsmodell (YOLO11m)", isOn: $detectMax)
                     Toggle("Nachtmodus automatisch", isOn: $autoNight)
                     Toggle("Debug: unbestätigte Kandidaten zeigen", isOn: $debug)

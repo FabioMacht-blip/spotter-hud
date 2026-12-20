@@ -23,13 +23,14 @@ struct SpotterApp: App {
 
 struct RootView: View {
     @EnvironmentObject var state: AppState
+    @State private var chrome: [String: CGRect] = [:]
 
     var body: some View {
         ZStack {
             CameraView(pipeline: state.pipeline)
                 .ignoresSafeArea()
             GeometryReader { geo in
-                TrackOverlay(size: geo.size)
+                TrackOverlay(size: geo.size, avoid: Array(chrome.values))
             }
             .ignoresSafeArea()
             GeometryReader { geo in
@@ -38,6 +39,7 @@ struct RootView: View {
             .ignoresSafeArea()
             .allowsHitTesting(false)
             HUDChrome()
+                .onPreferenceChange(ChromeFrameKey.self) { chrome = $0 }
             if state.editingZones {
                 GeometryReader { geo in
                     ZoneEditor(size: geo.size)

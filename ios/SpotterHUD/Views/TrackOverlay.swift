@@ -4,13 +4,13 @@ import SwiftUI
 struct TrackOverlay: View {
     @EnvironmentObject var state: AppState
     let size: CGSize
+    /// Screen areas covered by the HUD panels; labels are never placed there.
+    var avoid: [CGRect] = []
+    @AppStorage(SettingsKey.compact) private var compact = true
 
     var body: some View {
         let mapper = FillMapper(view: size, image: state.imageSize)
-        // The three largest vehicles and two largest people get the full panel, all others a compact tag.
-        let bySize = state.tracks.sorted { $0.rect.width * $0.rect.height > $1.rect.width * $1.rect.height }
-        let detailed = Set(bySize.filter { $0.kind == .vehicle }.prefix(3).map { $0.id } +
-            bySize.filter { $0.kind == .person }.prefix(2).map { $0.id })
+        let placed = layout(mapper)
 
         ZStack(alignment: .topLeading) {
             if state.crowd.count >= 3 {
@@ -24,10 +24,15 @@ struct TrackOverlay: View {
             DangerLayer(tracks: state.tracks.filter { ($0.sec.holding.first?.threat ?? 0) >= 2 }, mapper: mapper)
             BodyLayer(tracks: state.tracks, mapper: mapper)
             ForEach(state.tracks) { t in
-                let r = mapper.rect(t.rect)
-                TrackMarker(track: t, frame: r, locked: state.lockedId == t.id)
-                TrackLabel(track: t, info: state.vehicleInfo[t.id], detailed: detailed.contains(t.id),
-                           box: r, screen: size, ego: state.telemetry.speed, air: state.airMatch[t.id])
+                TrackMarker(track: t, frame: mapper.rect(t.rect), locked: state.lockedId == t.id,
+                            showCode: placed[t.id] == nil)
+            }
+            // Labels last, so they lie above all boxes; none overlaps another or a HUD panel.
+            ForEach(state.tracks) { t in
+                if let p = placed[t.id] {
+                    TrackLabel(track: t, info: state.vehicleInfo[t.id], detailed: p.detailed,
+                               origin: p.origin, ego: state.telemetry.speed, air: state.airMatch[t.id])
+                }
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
@@ -46,6 +51,60 @@ struct TrackOverlay: View {
         .animation(.linear(duration: 0.08), value: state.tracks)
     }
 
+    struct Placement { let origin: CGPoint; let detailed: Bool }
+
+    private func isAlarm(_ t: TrackSnapshot) -> Bool {
+        t.sec.fallen || (t.sec.holding.first?.threat ?? 0) >= 2
+    }
+
+    /// Greedy label placement: most important first; each label tries above, below, inside and
+    /// beside its box and is dropped (the box keeps a small code) when every spot is taken.
+    private func layout(_ mapper: FillMapper) -> [Int: Placement] {
+        func priority(_ t: TrackSnapshot) -> Double {
+            var p = Double(t.rect.width * t.rect.height)
+            if t.kind == .person { p += 0.02 }
+            if state.lockedId == t.id { p += 10 }
+            if isAlarm(t) { p += 20 }
+            return p
+        }
+        let ordered = state.tracks.sorted { priority($0) > priority($1) }
+        // Full panel: the locked target and alarms; without compact view also the two largest of a kind.
+        var detailed = Set(state.tracks.filter { state.lockedId == $0.id || isAlarm($0) }.map { $0.id })
+        if !compact {
+            detailed.formUnion(ordered.filter { $0.kind == .vehicle }.prefix(2).map { $0.id })
+            detailed.formUnion(ordered.filter { $0.kind == .person }.prefix(1).map { $0.id })
+        }
+        let screen = CGRect(origin: .zero, size: size).insetBy(dx: 2, dy: 2)
+        var taken: [CGRect] = avoid.map { $0.insetBy(dx: -4, dy: -4) }
+        var out: [Int: Placement] = [:]
+        var tags = 0
+        for t in ordered {
+            let full = detailed.contains(t.id)
+            if !full && tags >= (compact ? 6 : 10) { continue }
+            let box = mapper.rect(t.rect)
+            let label = TrackLabel(track: t, info: state.vehicleInfo[t.id], detailed: full, origin: .zero)
+            let w = label.panelWidth, h = label.estimatedHeight
+            let x = min(max(box.minX, 4), size.width - w - 4)
+            let candidates = [
+                CGPoint(x: x, y: box.minY - h - 4),                      // above
+                CGPoint(x: x, y: box.maxY + 4),                          // below
+                CGPoint(x: x, y: box.minY + 4),                          // inside, top
+                CGPoint(x: box.maxX + 4, y: box.minY),                   // right
+                CGPoint(x: box.minX - w - 4, y: box.minY),               // left
+            ]
+            var chosen: CGPoint?
+            for c in candidates {
+                let r = CGRect(x: c.x, y: c.y, width: w, height: h)
+                if screen.contains(r) && !taken.contains(where: { $0.intersects(r) }) { chosen = c; break }
+            }
+            guard let c = chosen else { continue }
+            taken.append(CGRect(x: c.x, y: c.y, width: w, height: h).insetBy(dx: -3, dy: -3))
+            out[t.id] = Placement(origin: c, detailed: full)
+            if !full { tags += 1 }
+        }
+        return out
+    }
+
     private func hit(_ p: CGPoint, _ mapper: FillMapper) -> TrackSnapshot? {
         state.tracks
             .map { ($0, mapper.rect($0.rect).insetBy(dx: -14, dy: -14)) }
@@ -58,6 +117,8 @@ struct TrackMarker: View {
     let track: TrackSnapshot
     let frame: CGRect
     var locked = false
+    /// Small code at the box when there was no room for a label.
+    var showCode = false
 
     var color: Color {
         if track.sec.fallen || (track.sec.holding.first?.threat ?? 0) >= 2 { return HUD.red }
@@ -80,6 +141,14 @@ struct TrackMarker: View {
                     .frame(width: 16, height: 16)
                     .position(x: frame.midX, y: frame.midY)
             }
+            if showCode && track.kind != .object {
+                Text(track.code)
+                    .font(HUD.mono(7, .semibold))
+                    .foregroundColor(color)
+                    .shadow(color: .black, radius: 1.5)
+                    .fixedSize()
+                    .position(x: frame.minX + 22, y: frame.minY + 7)
+            }
             if locked {
                 LockReticle()
                     .frame(width: frame.width + 18, height: frame.height + 18)
@@ -93,8 +162,7 @@ struct TrackLabel: View {
     let track: TrackSnapshot
     let info: VehicleInfo?
     let detailed: Bool
-    let box: CGRect
-    let screen: CGSize
+    let origin: CGPoint
     var ego: Double?
     var air: String?
 
@@ -103,7 +171,7 @@ struct TrackLabel: View {
         return "~\(Fmt.n(v)) KM/H"
     }
 
-    private var panelWidth: CGFloat { detailed ? 196 : 150 }
+    var panelWidth: CGFloat { detailed ? 196 : 136 }
     struct Row: Identifiable {
         let key: String
         let value: String
@@ -211,19 +279,13 @@ struct TrackLabel: View {
     }
 
     var body: some View {
-        let height = estimatedHeight
-        // Above the box if there is room, otherwise below it.
-        let above = box.minY - height - 6 > 60
-        let x = min(max(box.minX, 4), screen.width - panelWidth - 4)
-        let y = above ? box.minY - height - 6 : min(box.maxY + 6, screen.height - height - 4)
-
         VStack(alignment: .leading, spacing: 1) {
             Text(title)
                 .font(HUD.mono(detailed ? 10 : 9, .semibold))
                 .foregroundColor(titleColor)
                 .lineLimit(1)
             if track.kind != .object && !detailed {
-                Text("\(distText)  \(statusText)").font(HUD.mono(8)).foregroundColor(HUD.dim)
+                Text("\(distText)  \(statusText)").font(HUD.mono(8)).foregroundColor(HUD.dim).lineLimit(1)
             }
             ForEach(rows) { row in
                 if row.key == "ID" && info?.status != "done" {
@@ -242,10 +304,10 @@ struct TrackLabel: View {
         .frame(width: panelWidth, alignment: .leading)
         .background(HUD.panel)
         .overlay(Rectangle().stroke(Color.white.opacity(0.18), lineWidth: 0.5))
-        .offset(x: x, y: y)
+        .offset(x: origin.x, y: origin.y)
     }
 
-    private var estimatedHeight: CGFloat {
+    var estimatedHeight: CGFloat {
         if track.kind == .object { return 20 }
         if !detailed { return 30 }
         return 22 + CGFloat(rows.count) * 12.5
