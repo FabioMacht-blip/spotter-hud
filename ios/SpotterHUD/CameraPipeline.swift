@@ -570,11 +570,11 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         let faces = masks.filter { $0.round }.map { CGPoint(x: $0.rect.midX, y: $0.rect.midY) }
         // Shown people first; then hidden second boxes, but only where no head is masked yet
         // (two people close together are often taken for one, and the second head stayed open).
-        let people = tracker.tracks.filter { $0.kind == .person && $0.hits >= 2 && !$0.group }
-        for t in people where !t.duplicate {
+        let maskPeople = tracker.tracks.filter { $0.kind == .person && $0.hits >= 2 && !$0.group }
+        for t in maskPeople where !t.duplicate {
             if let m = Self.headMask(t, faces: faces, size: size, time: ts) { masks.append(PrivacyMask(rect: m)) }
         }
-        for t in people where t.duplicate {
+        for t in maskPeople where t.duplicate {
             guard let m = Self.headMask(t, faces: faces, size: size, time: ts, hidden: true) else { continue }
             let c = CGPoint(x: m.midX, y: m.midY)
             if !masks.contains(where: { $0.round && $0.rect.contains(c) }) { masks.append(PrivacyMask(rect: m)) }
