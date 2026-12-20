@@ -2,7 +2,7 @@
 
     python tools/fake_phone.py --token <TOKEN> [--host 127.0.0.1:8765] [--seconds 30] [--image car.jpg]
 
-Without --image no crops are sent (so no Claude calls are made).
+Without --image no crops are sent and without --search no searches (so no Claude calls are made).
 """
 import argparse
 import asyncio
@@ -38,6 +38,7 @@ async def main(args):
                 for i in range(1, 6)}
         t0 = time.time()
         sent_crop = False
+        sent_search = False
         while time.time() - t0 < args.seconds:
             el = time.time() - t0
             lat = START[0] + 0.00002 * el
@@ -60,6 +61,12 @@ async def main(args):
                 jpeg = open(args.image, "rb").read()
                 await ws.send(json.dumps({"type": "crop", "track": 1, "code": "VEH 001", "label": "car",
                                           "jpeg": base64.b64encode(jpeg).decode()}))
+            if args.search and not sent_search and el > 3:
+                sent_search = True
+                await ws.send(json.dumps({"type": "search", "track": 2, "code": "VEH 002", "kind": "vehicle",
+                                          "label": cars[2]["label"]}))
+                await ws.send(json.dumps({"type": "search", "track": 99, "code": "PED 001", "kind": "person",
+                                          "label": "person"}))
             await ws.send(json.dumps({"type": "ping", "t": time.time()}))
             await asyncio.sleep(1)
         await asyncio.sleep(2)
@@ -73,4 +80,5 @@ if __name__ == "__main__":
     p.add_argument("--token", required=True)
     p.add_argument("--seconds", type=int, default=30)
     p.add_argument("--image")
+    p.add_argument("--search", action="store_true", help="send dossier searches (uses Claude web search if on)")
     asyncio.run(main(p.parse_args()))

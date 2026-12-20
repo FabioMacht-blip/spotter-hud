@@ -8,15 +8,19 @@ struct Detection {
 }
 
 /// Small SORT-style tracker: constant-velocity prediction + greedy IoU matching.
+/// Tracks must pass a confidence bar and (for vehicles, objects and people) an independent
+/// on-device check before they are shown; failed tracks stay alive internally but hidden,
+/// so the same false detection does not pop up again as a new track.
 final class ObjectTracker {
     final class Track {
         let id: Int
         let kind: ObjectKind
-        let code: String
+        var code = ""
         var label: String
         var rect: CGRect
         var vel = CGVector.zero          // normalized units per second
         var conf: Float
+        var confSum: Float
         var hits = 1
         var misses = 0
         let born: Double
@@ -27,23 +31,52 @@ final class ObjectTracker {
         var cropCount = 0
         var cropArea: CGFloat = 0
 
-        init(id: Int, kind: ObjectKind, code: String, det: Detection, time: Double) {
+        /// nil = not checked yet, true = confirmed, false = rejected (hidden).
+        var verified: Bool?
+        var verifyArea: CGFloat = 0
+        var rejected = false
+        var published = false
+        var humanMisses = 0
+
+        // People only (computed on the phone, never stored or sent)
+        var upperColor: String?
+        var lowerColor: String?
+        var shoeColor: String?
+        var carrying: [String: Double] = [:]   // item -> last seen time
+
+        init(id: Int, kind: ObjectKind, det: Detection, time: Double) {
             self.id = id
             self.kind = kind
-            self.code = code
             self.label = det.label
             self.rect = det.rect
             self.conf = det.conf
+            self.confSum = det.conf
             self.born = time
             self.lastSeen = time
         }
 
         var area: CGFloat { rect.width * rect.height }
+        var meanConf: Float { confSum / Float(hits) }
     }
 
     static let vehicleLabels: Set<String> = ["car", "truck", "bus", "motorcycle", "bicycle", "train"]
     static let objectLabels: Set<String> = ["traffic light", "stop sign", "fire hydrant", "parking meter",
                                             "bench", "dog", "cat", "bird", "horse"]
+    /// Things people carry; they are attached to a person instead of getting their own track.
+    static let accessoryLabels: Set<String> = ["backpack", "handbag", "umbrella", "suitcase", "tie",
+                                               "cell phone", "skateboard", "sports ball"]
+
+    /// Minimum detector confidence to start a track. Rare or easily confused classes need more.
+    static let startConf: [String: Float] = [
+        "car": 0.5, "truck": 0.6, "bus": 0.65, "motorcycle": 0.55, "bicycle": 0.5, "train": 0.8,
+        "person": 0.55, "bench": 0.7, "dog": 0.6, "cat": 0.6, "bird": 0.6, "horse": 0.7,
+    ]
+    /// Minimum average confidence over the track's life before it is shown.
+    static let showConf: [String: Float] = [
+        "car": 0.5, "truck": 0.55, "bus": 0.6, "motorcycle": 0.5, "bicycle": 0.45, "train": 0.75,
+        "person": 0.5, "bench": 0.65,
+    ]
+
     /// Typical real-world heights in metres, used for the distance estimate.
     static let realHeight: [String: Double] = [
         "car": 1.5, "truck": 3.0, "bus": 3.1, "motorcycle": 1.2, "bicycle": 1.1, "train": 3.8,
@@ -59,7 +92,6 @@ final class ObjectTracker {
 
     private(set) var tracks: [Track] = []
     private var counters: [ObjectKind: Int] = [:]
-    private(set) var vehiclesSeen = 0
 
     private static func compatible(_ a: String, _ b: String) -> Bool {
         if a == b { return true }
@@ -67,7 +99,7 @@ final class ObjectTracker {
         return cars.contains(a) && cars.contains(b)
     }
 
-    private static func iou(_ a: CGRect, _ b: CGRect) -> CGFloat {
+    static func iou(_ a: CGRect, _ b: CGRect) -> CGFloat {
         let i = a.intersection(b)
         if i.isNull || i.isEmpty { return 0 }
         let inter = i.width * i.height
@@ -80,6 +112,15 @@ final class ObjectTracker {
     }
 
     func track(id: Int) -> Track? { tracks.first { $0.id == id } }
+
+    /// Tracks that still need the on-device check (largest first).
+    func needsVerification() -> [Track] {
+        tracks.filter { t in
+            !t.rejected && t.kind != .person && t.hits >= 4 && t.misses == 0 &&
+                (t.verified == nil || (t.verified == false && t.area > t.verifyArea * 2.5))
+        }
+        .sorted { $0.area > $1.area }
+    }
 
     func update(_ detections: [Detection], time: Double, dt: Double, focalPx: Double,
                 frameHeightPx: Double, egoSpeed: Double?) -> [TrackSnapshot] {
@@ -115,6 +156,7 @@ final class ObjectTracker {
             t.vel = CGVector(dx: t.vel.dx * 0.7 + v.dx * 0.3, dy: t.vel.dy * 0.7 + v.dy * 0.3)
             t.rect = ObjectTracker.lerp(t.rect, d.rect, 0.65)
             t.conf = t.conf * 0.7 + d.conf * 0.3
+            t.confSum += d.conf
             if d.conf > 0.6 { t.label = d.label }
             t.hits += 1
             t.misses = 0
@@ -138,37 +180,78 @@ final class ObjectTracker {
             t.misses += 1
             t.rect = predicted[ti]
         }
-        tracks.removeAll { time - $0.lastSeen > 1.0 }
+        tracks.removeAll { time - $0.lastSeen > (($0.rejected) ? 2.0 : 1.0) }
 
-        // New tracks.
-        for (di, d) in dets.enumerated() where !usedD.contains(di) && d.conf >= 0.45 {
-            guard let kind = ObjectTracker.kind(for: d.label) else { continue }
-            let n = (counters[kind] ?? 0) + 1
-            counters[kind] = n
-            if kind == .vehicle { vehiclesSeen = n }
-            let prefix = kind == .vehicle ? "VEH" : (kind == .person ? "PED" : "OBJ")
-            let t = Track(id: ObjectTracker.nextId(), kind: kind, code: String(format: "%@ %03d", prefix, n),
-                          det: d, time: time)
+        // New tracks (need a class-specific confidence; IDs are only assigned once shown).
+        for (di, d) in dets.enumerated() where !usedD.contains(di) {
+            guard let kind = ObjectTracker.kind(for: d.label),
+                  d.conf >= ObjectTracker.startConf[d.label, default: 0.55] else { continue }
+            let t = Track(id: ObjectTracker.nextId(), kind: kind, det: d, time: time)
             updateDistance(t, dt: dt, focalPx: focalPx, frameHeightPx: frameHeightPx)
             tracks.append(t)
         }
 
+        return snapshots(time: time, egoSpeed: egoSpeed)
+    }
+
+    /// Visible tracks right now (also used after verification changed something).
+    func snapshots(time: Double, egoSpeed: Double?) -> [TrackSnapshot] {
         let egoMoving = (egoSpeed ?? 0) > 1.5
-        return tracks.filter { $0.hits >= 3 && $0.misses <= 5 }.map { t in
-            let motion: String
-            if t.kind == .object {
-                motion = "STATIC"
-            } else if egoMoving {
-                motion = "EGO-MOTION"
-            } else if time - t.born < 0.6 {
-                motion = "UNKNOWN"
-            } else {
-                motion = t.motionEMA > 0.045 ? "MOVING" : "STATIONARY"
+        var out: [TrackSnapshot] = []
+        for t in tracks where isVisible(t) {
+            if !t.published {
+                t.published = true
+                let n = (counters[t.kind] ?? 0) + 1
+                counters[t.kind] = n
+                let prefix = t.kind == .vehicle ? "VEH" : (t.kind == .person ? "PED" : "OBJ")
+                t.code = String(format: "%@ %03d", prefix, n)
             }
-            return TrackSnapshot(id: t.id, code: t.code, kind: t.kind, label: t.label,
-                                 rect: t.rect, conf: t.conf, distM: t.dist, closingMS: t.closing,
-                                 motion: motion, age: time - t.born)
+            out.append(snapshot(t, time: time, egoMoving: egoMoving))
         }
+        return out
+    }
+
+    private func isVisible(_ t: Track) -> Bool {
+        guard !t.rejected, t.hits >= 5, t.misses <= 5,
+              t.meanConf >= ObjectTracker.showConf[t.label, default: 0.6] else { return false }
+        switch t.kind {
+        case .person:
+            // Only when Apple's human detector agrees (stops hands, arms, mannequins and posters).
+            return t.verified == true
+        case .vehicle, .object:
+            return t.verified == true || (t.verified == nil && t.meanConf >= 0.8)
+        }
+    }
+
+    private func snapshot(_ t: Track, time: Double, egoMoving: Bool) -> TrackSnapshot {
+        let motion: String
+        if t.kind == .object {
+            motion = "STATIC"
+        } else if egoMoving {
+            motion = "EGO-MOTION"
+        } else if time - t.born < 0.6 {
+            motion = "UNKNOWN"
+        } else {
+            motion = t.motionEMA > 0.045 ? "MOVING" : "STATIONARY"
+        }
+        var person: PersonAttributes?
+        if t.kind == .person {
+            let carrying = t.carrying.filter { time - $0.value < 2.0 }.keys.sorted()
+            let aspect = t.rect.width / max(t.rect.height, 0.001)
+            let posture: String
+            if motion == "MOVING" {
+                posture = "WALKING"
+            } else if aspect > 0.8 && t.rect.maxY < 0.98 {
+                posture = "SITTING / CROUCHING"
+            } else {
+                posture = "STANDING"
+            }
+            person = PersonAttributes(upper: t.upperColor, lower: t.lowerColor, shoes: t.shoeColor,
+                                      carrying: carrying.map { $0.uppercased() }, posture: posture)
+        }
+        return TrackSnapshot(id: t.id, code: t.code, kind: t.kind, label: t.label,
+                             rect: t.rect, conf: t.conf, distM: t.dist, closingMS: t.closing,
+                             motion: motion, age: time - t.born, person: person)
     }
 
     private func updateDistance(_ t: Track, dt: Double, focalPx: Double, frameHeightPx: Double) {

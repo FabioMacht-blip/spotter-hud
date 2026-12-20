@@ -4,8 +4,8 @@ Live-HUD fürs iPhone: Die App erkennt und verfolgt Fahrzeuge, Personen und Obje
 
 ```
 iPhone-App (Sideloadly)                        PC (Windows)
-Kamera → YOLO11n (Core ML) → Tracker      ──►  server.py
-       → Verpixeln → HUD                       ├─ Claude: Marke/Modell/Details, eigenes Auto
+Kamera → YOLO11s (Core ML) → Tracker      ──►  server.py
+       → Prüfung → Verpixeln → HUD             ├─ Claude: Marke/Modell/Details, eigenes Auto, Websuche
 GPS, Tempo, Kompass, Akku, Temperatur          ├─ Wetter, Ort, Sonne, Tempolimit
        ◄── Fahrzeugdaten, Umgebung ───         ├─ SQLite (server/data/spotter.db)
                                                └─ monitor.py (Live-Terminal)
@@ -17,6 +17,8 @@ GPS, Tempo, Kompass, Akku, Temperatur          ├─ Wetter, Ort, Sonne, Tempol
 | Bereich | Daten |
 |---|---|
 | Auf dem Handy, live | Box und ID je Objekt (VEH / PED / OBJ), Klasse, Konfidenz, geschätzte Entfernung, Annäherung in m/s, bewegt oder steht, Szene-Labels (Apple Vision), Anzahl verpixelter Kennzeichen und Gesichter |
+| Personen, nur live auf dem Handy | Box, Entfernung, Haltung (steht / geht / sitzt), Farbe von Oberteil, Hose und Schuhen, mitgeführte Dinge (Rucksack, Tasche, Schirm, Handy …). Gesicht bleibt verpixelt; nichts davon wird gespeichert oder gesendet. |
+| Websuche (Antippen) | Für Fahrzeuge und Objekte: Steckbrief aus dem Internet (Motoren, Leistung, Preise, Schwachstellen …) mit Quellen |
 | Über Claude (pro Fahrzeug, einmal) | Marke, Modell, Generation, Baujahre, Farbe, Karosserie, Fahrzeugklasse, Antrieb, Zustand, Ansicht, Ausstattung (Dachreling, Anhängerkupplung …), Parkt/Fährt-Schätzung, Sicherheit der Erkennung |
 | Eigenes Auto (Host-Scan) | Hinweise aus dem Innenraum (Lenkradlogo, Tacho, Display …) bis zur sicheren Erkennung |
 | Umgebung | Temperatur, gefühlte Temperatur, Wetter, Regenwahrscheinlichkeit, Wind, Feuchte, Bewölkung, Sonnenhöhe und -richtung, Sonnenuntergang, Restlicht, Straße, Ortsteil, PLZ, Tempolimit, Straßentyp, Spuren, Belag |
@@ -25,7 +27,8 @@ GPS, Tempo, Kompass, Akku, Temperatur          ├─ Wetter, Ort, Sonne, Tempol
 ## Rechtliches und Datenschutz (fest eingebaut)
 
 - **Kennzeichen werden nie ausgelesen oder gespeichert.** Text auf Fahrzeugen wird auf dem Handy erkannt und verpixelt, bevor irgendetwas angezeigt, gesendet oder gespeichert wird.
-- **Keine Gesichtserkennung.** Gesichter und Köpfe von Personen werden verpixelt. Personen werden nur gezählt; der Server nimmt für Personen keine Bilder an.
+- **Keine Gesichtserkennung.** Gesichter und Köpfe von Personen werden verpixelt. Personen werden nur live beschrieben (Kleidungsfarben, Haltung). Alter, Geschlecht oder Identität werden nicht geschätzt. Der Server nimmt für Personen keine Bilder an und sucht nicht nach ihnen.
+- Die Websuche recherchiert nur den Fahrzeug- oder Objekttyp, nie Halter, Fahrer, Kennzeichen oder Standort.
 - Claude bekommt nur die bereits verpixelten Ausschnitte und die Anweisung, keine Kennzeichen und keine Personen zu beschreiben.
 - Wenn du Videos veröffentlichst: Verpixelung prüfen, und auf Privatgelände und bei erkennbaren Personen die DSGVO beachten.
 - Wetter, Ort und Tempolimit fragt der Server bei Open-Meteo, Nominatim und Overpass (OpenStreetMap) ab. Diese Dienste sehen dabei deine Position. Abschalten mit `SPOTTER_LOOKUPS=0`.
@@ -72,6 +75,9 @@ Live-Terminal (zweites Fenster):
 | `SPOTTER_MAX_CALLS_PER_DAY` | 300 | Tageslimit für Claude-Aufrufe (Kostenschutz) |
 | `SPOTTER_VISION` | 1 | `0` schaltet Claude ganz ab |
 | `SPOTTER_LOOKUPS` | 1 | `0` schaltet Wetter-, Orts- und Tempolimit-Abfragen ab |
+| `SPOTTER_SEARCH` | 1 | `0` schaltet die Websuche ab |
+| `SPOTTER_SEARCH_EFFORT` | medium | Denkaufwand pro Websuche |
+| `SPOTTER_MAX_SEARCHES_PER_DAY` | 40 | Tageslimit für Websuchen. Jede Suche kostet zusätzlich zu den Tokens eine kleine Suchgebühr. |
 
 Ohne Handy testen:
 
@@ -89,7 +95,7 @@ Ohne Handy testen:
 Die `.ipa` wird kostenlos auf einem Mac-Server von GitHub gebaut:
 
 1. Dieses Projekt in ein GitHub-Repository hochladen.
-2. Unter **Actions → iOS build (unsigned IPA)** startet der Build bei jedem Push automatisch, oder du startest ihn mit **Run workflow**. Er lädt dabei das YOLO11n-Modell und wandelt es für Core ML um.
+2. Unter **Actions → iOS build (unsigned IPA)** startet der Build bei jedem Push automatisch, oder du startest ihn mit **Run workflow**. Er lädt dabei das YOLO11s-Modell und wandelt es für Core ML um.
 3. Nach ca. 10–15 Minuten unter dem Lauf das Artefakt **SpotterHUD-ipa** herunterladen und entpacken.
 4. `SpotterHUD.ipa` mit **Sideloadly** und deiner Apple-ID aufs iPhone spielen. Mit einer kostenlosen Apple-ID läuft die App 7 Tage und muss dann neu signiert werden.
 5. Auf dem iPhone den Entwicklermodus aktivieren und dem Entwickler vertrauen (Einstellungen → Allgemein → VPN & Geräteverwaltung).
@@ -100,6 +106,7 @@ Hinweis: Bei privaten Repositories zählen Mac-Builds gegen das kostenlose Actio
 
 - Beim ersten Start öffnen sich die Einstellungen: Server-Adresse und Token eintragen und auf **Verbinden** tippen. Später geht das über das Zahnrad unten links.
 - Kamera, Standort und „Lokales Netzwerk“ erlauben.
+- **Detailansicht und Websuche:** Auf eine Box oder ein Bild unter „Recent Reads“ tippen. Es öffnet sich alles, was die App über das Objekt weiß. Mit **Im Internet nachschlagen** sucht der Server im Netz (braucht Claude-Zugang).
 - **Host-Scan:** Auf **SCAN** tippen und Lenkrad, Tacho, Display und Schaltknauf filmen. Die Hinweise sammeln sich, bis das Auto sicher erkannt ist.
 - **Aufnehmen fürs Video:** Die iOS-Bildschirmaufnahme (Kontrollzentrum) nimmt das HUD mit verpixeltem Bild auf.
 
@@ -115,9 +122,18 @@ tools/      fake_phone.py (simuliert die App)
 
 ## Bausteine und Lizenzen
 
-- Objekterkennung: Ultralytics YOLO11n (AGPL-3.0). Für private Nutzung oder ein offenes Projekt passt das. Wer die App verkaufen will, braucht eine Ultralytics-Lizenz oder ein anderes Modell.
-- Apple Vision (Gesichter, Text, Szene), Core ML, AVFoundation.
+- Objekterkennung: Ultralytics YOLO11s (AGPL-3.0). Für private Nutzung oder ein offenes Projekt passt das. Wer die App verkaufen will, braucht eine Ultralytics-Lizenz oder ein anderes Modell.
+- Apple Vision (Gesichter, Text, Personen, Szene, Gegenprüfung), Core ML, AVFoundation.
 - Claude API (Anthropic), Open-Meteo, OpenStreetMap (Nominatim, Overpass), astral.
+
+## Gegen Fehlerkennungen
+
+Ein Treffer wird erst angezeigt, wenn er mehrere Bilder lang stabil ist und eine zweite, unabhängige Prüfung besteht:
+
+- Fahrzeuge und Objekte: Apples Bildklassifizierung muss im Ausschnitt etwas Passendes sehen (z. B. Auto, Reifen, Straße). Sonst bleibt der Treffer verborgen.
+- Personen: Apples Personenerkennung muss zustimmen. Eine Hand oder ein Arm allein reicht nicht.
+- Seltene Klassen wie Zug brauchen eine deutlich höhere Sicherheit.
+- Sagt Claude später „kein Fahrzeug“, verschwindet die Box.
 
 ## Ideen für später
 

@@ -7,7 +7,7 @@ import Vision
 /// Supplies the thresholds the Ultralytics Core ML NMS pipeline expects as inputs.
 final class ThresholdProvider: MLFeatureProvider {
     private let values: [String: MLFeatureValue]
-    init(iou: Double = 0.45, confidence: Double = 0.25) {
+    init(iou: Double = 0.45, confidence: Double = 0.3) {
         values = ["iouThreshold": MLFeatureValue(double: iou),
                   "confidenceThreshold": MLFeatureValue(double: confidence)]
     }
@@ -15,7 +15,7 @@ final class ThresholdProvider: MLFeatureProvider {
     func featureValue(for featureName: String) -> MLFeatureValue? { values[featureName] }
 }
 
-/// Camera → object detection → tracking → privacy masking → display.
+/// Camera → object detection → tracking → verification → privacy masking → display.
 /// Everything except the final hand-off runs on one serial queue.
 final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     let session = AVCaptureSession()
@@ -35,12 +35,15 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private let ciContext = CIContext(options: [.cacheIntermediates: false])
     private var detectRequest: VNCoreMLRequest?
     private let faceRequest = VNDetectFaceRectanglesRequest()
+    /// Upper-body detector (default mode): finds people even when only head and torso are visible.
+    private let humanRequest = VNDetectHumanRectanglesRequest()
     private let textRequest: VNDetectTextRectanglesRequest = {
         let r = VNDetectTextRectanglesRequest()
         r.reportCharacterBoxes = false
         return r
     }()
     private let sceneRequest = VNClassifyImageRequest()
+    private let verifyRequest = VNClassifyImageRequest()
     private let tracker = ObjectTracker()
 
     private var configured = false
@@ -54,6 +57,9 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private var maskHistory: [[CGRect]] = []
     private var platesMasked = 0
     private var facesMasked = 0
+
+    private let frameLock = NSLock()
+    private var latestFrame: CGImage?
 
     init(flags: SharedFlags) {
         self.flags = flags
@@ -84,9 +90,29 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         queue.async { if self.session.isRunning { self.session.stopRunning() } }
     }
 
+    /// Hide a track for good (e.g. the server says the crop is not a vehicle).
+    func reject(trackId: Int) {
+        queue.async { self.tracker.track(id: trackId)?.rejected = true }
+    }
+
+    /// Crop of the newest masked frame (for the dossier / search).
+    func cropLatest(_ rect: CGRect) -> UIImage? {
+        frameLock.lock()
+        let frame = latestFrame
+        frameLock.unlock()
+        guard let cg = frame else { return nil }
+        let box = rect.insetBy(dx: -rect.width * 0.08, dy: -rect.height * 0.08)
+        let px = CGRect(x: box.minX * CGFloat(cg.width), y: box.minY * CGFloat(cg.height),
+                        width: box.width * CGFloat(cg.width), height: box.height * CGFloat(cg.height))
+            .integral
+            .intersection(CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+        guard !px.isEmpty, let crop = cg.cropping(to: px) else { return nil }
+        return UIImage(cgImage: crop)
+    }
+
     private func loadModel() {
-        guard let url = Bundle.main.url(forResource: "yolo11n", withExtension: "mlmodelc") else {
-            onStatus?("MODELL FEHLT (yolo11n.mlmodelc)")
+        guard let url = Bundle.main.url(forResource: "detector", withExtension: "mlmodelc") else {
+            onStatus?("MODELL FEHLT (detector.mlmodelc)")
             return
         }
         do {
@@ -151,43 +177,60 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         var requests: [VNRequest] = []
         if let d = detectRequest { requests.append(d) }
         let doMask = frameIndex % 3 == 0
-        if doMask { requests.append(faceRequest); requests.append(textRequest) }
+        if doMask { requests += [faceRequest, textRequest, humanRequest] }
         let doScene = ts - lastSceneTS > 1.0
         if doScene { requests.append(sceneRequest); lastSceneTS = ts }
         let handler = VNImageRequestHandler(cvPixelBuffer: pb, orientation: .up, options: [:])
         try? handler.perform(requests)
 
-        let detections: [Detection] = (detectRequest?.results as? [VNRecognizedObjectObservation] ?? [])
+        let all: [Detection] = (detectRequest?.results as? [VNRecognizedObjectObservation] ?? [])
             .compactMap { obs in
                 guard let top = obs.labels.first else { return nil }
                 return Detection(rect: Self.topLeft(obs.boundingBox), label: top.identifier, conf: top.confidence)
             }
 
-        // 2. Tracking
-        let snaps = tracker.update(detections, time: ts, dt: dt, focalPx: focalPx,
+        // 2. Tracking (accessories are attached to people afterwards)
+        var snaps = tracker.update(all, time: ts, dt: dt, focalPx: focalPx,
                                    frameHeightPx: Double(height), egoSpeed: flags.egoSpeed)
 
-        // 3. Privacy masks: faces, text (= plates) on vehicles, heads of people
+        // 3. Independent checks against false detections
+        var changed = false
+        if doMask { changed = verifyPeople() || changed }
+        changed = verifyObjects(handler: handler) || changed
+        let original = CIImage(cvPixelBuffer: pb)
+        if frameIndex % 10 == 0 { describePeople(image: original, size: size) }
+        attachAccessories(all, time: ts)
+        if changed || frameIndex % 10 == 0 {
+            snaps = tracker.snapshots(time: ts, egoSpeed: flags.egoSpeed)
+        }
+
+        // 4. Privacy masks: faces, text (= plates) on vehicles, heads of people
         if doMask { updateMasks(snaps) }
         var masks = maskHistory.flatMap { $0 }
-        for s in snaps where s.kind == .person {
-            let head = CGRect(x: s.rect.minX, y: s.rect.minY, width: s.rect.width, height: s.rect.height * 0.3)
+        // Heads are masked for every person-like track until Apple's human detector has ruled it out
+        // three times (real faces are masked by the face detector anyway).
+        for t in tracker.tracks where t.kind == .person && t.hits >= 3 && (t.verified == true || t.humanMisses < 3) {
+            let r = t.rect
+            let head = CGRect(x: r.minX, y: r.minY, width: r.width, height: r.height * 0.3)
             masks.append(head.insetBy(dx: -head.width * 0.15, dy: -head.height * 0.15))
         }
 
-        // 4. Render the masked frame
-        var image = CIImage(cvPixelBuffer: pb)
+        // 5. Render the masked frame
+        var image = original
         if !masks.isEmpty {
             let scale = max(14.0, Double(width) / 40.0)
-            let pixellated = image.clampedToExtent()
+            let pixellated = original.clampedToExtent()
                 .applyingFilter("CIPixellate", parameters: [kCIInputScaleKey: scale])
             for m in masks {
-                let r = Self.ciRect(m, size: size).intersection(image.extent)
+                let r = Self.ciRect(m, size: size).intersection(original.extent)
                 if r.isNull || r.isEmpty { continue }
                 image = pixellated.cropped(to: r).composited(over: image)
             }
         }
         guard let cg = ciContext.createCGImage(image, from: CGRect(origin: .zero, size: size)) else { return }
+        frameLock.lock()
+        latestFrame = cg
+        frameLock.unlock()
         DispatchQueue.main.async { [weak self] in
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -195,14 +238,14 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             CATransaction.commit()
         }
 
-        // 5. Crops for the server (taken from the masked image only)
+        // 6. Crops for the server (taken from the masked image only)
         if flags.sendCrops { sendCrops(snaps, from: cg) }
         if flags.hostScan, ts - lastHostTS > 3.0 {
             lastHostTS = ts
             if let jpeg = UIImage(cgImage: cg).jpegData(compressionQuality: 0.75) { onHostFrame?(jpeg) }
         }
 
-        if doScene, let results = sceneRequest.results as? [VNClassificationObservation] {
+        if doScene, let results = sceneRequest.results {
             let ignore: Set<String> = ["outdoor", "structure", "material", "interior_room", "people", "adult"]
             let labels = results
                 .filter { $0.confidence > 0.3 && !ignore.contains($0.identifier) }
@@ -215,16 +258,153 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                              fps: fpsEMA, imageSize: size))
     }
 
+    // MARK: verification
+
+    /// Words in Apple's image classifier that count as evidence for a label.
+    private static let evidence: [String: Set<String>] = {
+        let vehicle: Set<String> = ["car", "cars", "vehicle", "truck", "bus", "automobile", "suv", "van", "minivan",
+                                    "jeep", "taxi", "convertible", "sedan", "limousine", "sportscar", "pickup",
+                                    "tire", "wheel", "motorsport", "racecar", "motorhome", "rv", "trailer",
+                                    "ambulance", "firetruck", "tractor", "motorcycle", "motorbike", "scooter",
+                                    "bicycle", "bike", "cycling", "train", "tram", "locomotive", "railway",
+                                    "railroad", "streetcar", "parking", "traffic"]
+        return [
+            "car": vehicle, "truck": vehicle, "bus": vehicle, "motorcycle": vehicle, "bicycle": vehicle,
+            "train": ["train", "tram", "locomotive", "railway", "railroad", "streetcar", "subway", "station"],
+            "bench": ["bench"],  # chairs, tables and raised beds are no benches
+            "dog": ["dog", "canine", "puppy", "animal", "pet"],
+            "cat": ["cat", "feline", "kitten", "animal", "pet"],
+            "bird": ["bird", "animal", "pigeon", "crow"],
+            "horse": ["horse", "equine", "animal", "equestrian"],
+            "traffic light": ["traffic", "signal", "light", "street", "road", "intersection"],
+            "stop sign": ["sign", "signage", "traffic", "street", "road"],
+            "fire hydrant": ["hydrant", "street", "sidewalk"],
+            "parking meter": ["meter", "parking", "street"],
+        ]
+    }()
+
+    /// Runs Apple's scene classifier on the box of one unverified vehicle/object per frame.
+    private func verifyObjects(handler: VNImageRequestHandler) -> Bool {
+        guard let t = tracker.needsVerification().first else { return false }
+        let r = t.rect.insetBy(dx: -t.rect.width * 0.1, dy: -t.rect.height * 0.1)
+            .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        guard r.width > 0.02, r.height > 0.02 else { return false }
+        verifyRequest.regionOfInterest = CGRect(x: r.minX, y: 1 - r.maxY, width: r.width, height: r.height)
+        do { try handler.perform([verifyRequest]) } catch { return false }
+        let words = Self.evidence[t.label] ?? []
+        var score: Float = 0
+        for obs in verifyRequest.results ?? [] where obs.confidence > 0.02 {
+            let tokens = obs.identifier.lowercased().split(separator: "_").map(String.init)
+            if tokens.contains(where: { words.contains($0) }) { score = max(score, obs.confidence) }
+        }
+        // A very confident detector result wins over a weak classifier result.
+        let ok = score >= 0.08 || (t.meanConf >= 0.85 && score >= 0.02)
+        t.verified = ok
+        t.verifyArea = t.area
+        return true
+    }
+
+    /// People count only when Apple's human detector agrees (a hand is not a person).
+    private func verifyPeople() -> Bool {
+        let humans = (humanRequest.results ?? []).map { Self.topLeft($0.boundingBox) }
+        var changed = false
+        for t in tracker.tracks where t.kind == .person && t.verified != true {
+            let match = humans.contains { h in
+                ObjectTracker.iou(h, t.rect) >= 0.25 ||
+                    (t.rect.contains(CGPoint(x: h.midX, y: h.midY)) && h.width * h.height >= t.area * 0.35)
+            }
+            if match {
+                t.verified = true
+                changed = true
+            } else {
+                t.humanMisses += 1
+            }
+        }
+        return changed
+    }
+
+    // MARK: people (on-device only)
+
+    private func describePeople(image: CIImage, size: CGSize) {
+        for t in tracker.tracks where t.kind == .person && t.verified == true && t.misses == 0 {
+            let r = t.rect
+            func region(_ y0: CGFloat, _ y1: CGFloat, _ x0: CGFloat, _ x1: CGFloat) -> CGRect {
+                CGRect(x: r.minX + r.width * x0, y: r.minY + r.height * y0,
+                       width: r.width * (x1 - x0), height: r.height * (y1 - y0))
+            }
+            t.upperColor = averageColorName(image, Self.ciRect(region(0.22, 0.5, 0.25, 0.75), size: size))
+            t.lowerColor = averageColorName(image, Self.ciRect(region(0.55, 0.85, 0.3, 0.7), size: size))
+            if r.maxY < 0.985 {
+                t.shoeColor = averageColorName(image, Self.ciRect(region(0.92, 1.0, 0.2, 0.8), size: size))
+            }
+        }
+    }
+
+    private func attachAccessories(_ detections: [Detection], time: Double) {
+        let items = detections.filter { ObjectTracker.accessoryLabels.contains($0.label) && $0.conf >= 0.35 }
+        guard !items.isEmpty else { return }
+        for t in tracker.tracks where t.kind == .person {
+            let zone = t.rect.insetBy(dx: -t.rect.width * 0.2, dy: -t.rect.height * 0.05)
+            for d in items where zone.contains(CGPoint(x: d.rect.midX, y: d.rect.midY)) {
+                t.carrying[d.label] = time
+            }
+        }
+    }
+
+    private func averageColorName(_ image: CIImage, _ rect: CGRect) -> String? {
+        let r = rect.intersection(image.extent)
+        guard !r.isNull, r.width >= 2, r.height >= 2,
+              let filter = CIFilter(name: "CIAreaAverage",
+                                    parameters: [kCIInputImageKey: image, kCIInputExtentKey: CIVector(cgRect: r)]),
+              let out = filter.outputImage else { return nil }
+        var px = [UInt8](repeating: 0, count: 4)
+        ciContext.render(out, toBitmap: &px, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+                         format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+        return Self.colorName(r: Double(px[0]) / 255, g: Double(px[1]) / 255, b: Double(px[2]) / 255)
+    }
+
+    static func colorName(r: Double, g: Double, b: Double) -> String {
+        let maxV = max(r, g, b)
+        let minV = min(r, g, b)
+        let delta = maxV - minV
+        let s = maxV == 0 ? 0 : delta / maxV
+        if maxV < 0.18 { return "BLACK" }
+        if s < 0.18 { return maxV > 0.8 ? "WHITE" : (maxV > 0.45 ? "GRAY" : "DARK GRAY") }
+        var h: Double
+        if maxV == r {
+            h = 60 * ((g - b) / delta).truncatingRemainder(dividingBy: 6)
+        } else if maxV == g {
+            h = 60 * ((b - r) / delta + 2)
+        } else {
+            h = 60 * ((r - g) / delta + 4)
+        }
+        if h < 0 { h += 360 }
+        switch h {
+        case ..<15, 345...: return maxV < 0.45 ? "DARK RED" : "RED"
+        case ..<40: return maxV < 0.55 ? "BROWN" : (s < 0.5 ? "BEIGE" : "ORANGE")
+        case ..<65: return s < 0.45 ? "BEIGE" : "YELLOW"
+        case ..<90: return "OLIVE"
+        case ..<165: return maxV < 0.4 ? "DARK GREEN" : "GREEN"
+        case ..<200: return "TEAL"
+        case ..<255: return maxV < 0.45 ? "NAVY" : "BLUE"
+        case ..<290: return "PURPLE"
+        default: return "PINK"
+        }
+    }
+
+    // MARK: masks and crops
+
     private func updateMasks(_ snaps: [TrackSnapshot]) {
         var rects: [CGRect] = []
-        let faces = (faceRequest.results as? [VNFaceObservation]) ?? []
+        let faces = faceRequest.results ?? []
         for f in faces {
             let r = Self.topLeft(f.boundingBox)
             rects.append(r.insetBy(dx: -r.width * 0.4, dy: -r.height * 0.4))
         }
-        let vehicles = snaps.filter { $0.kind == .vehicle }.map { $0.rect.insetBy(dx: -0.02, dy: -0.02) }
+        // Text on any vehicle-like box (also unconfirmed ones) counts as a plate.
+        let vehicles = tracker.tracks.filter { $0.kind == .vehicle }.map { $0.rect.insetBy(dx: -0.02, dy: -0.02) }
         var plates = 0
-        for t in (textRequest.results as? [VNTextObservation]) ?? [] {
+        for t in textRequest.results ?? [] {
             let r = Self.topLeft(t.boundingBox)
             let c = CGPoint(x: r.midX, y: r.midY)
             if vehicles.contains(where: { $0.contains(c) }) {
@@ -240,7 +420,8 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
 
     private func sendCrops(_ snaps: [TrackSnapshot], from cg: CGImage) {
         for s in snaps where s.kind == .vehicle && s.age > 0.3 {
-            guard let t = tracker.track(id: s.id), t.hits >= 6, t.cropCount < 2 else { continue }
+            guard let t = tracker.track(id: s.id), t.verified == true || t.meanConf >= 0.8,
+                  t.hits >= 6, t.cropCount < 2 else { continue }
             let area = s.rect.width * s.rect.height
             let inside = s.rect.minX > 0.01 && s.rect.maxX < 0.99 && s.rect.minY > 0.01 && s.rect.maxY < 0.99
             let firstShot = t.cropCount == 0 && area > 0.012 && inside

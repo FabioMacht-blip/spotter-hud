@@ -7,10 +7,10 @@ struct TrackOverlay: View {
 
     var body: some View {
         let mapper = FillMapper(view: size, image: state.imageSize)
-        // The three largest vehicles get the full panel, all others a compact tag.
-        let detailed = Set(state.tracks.filter { $0.kind == .vehicle }
-            .sorted { $0.rect.width * $0.rect.height > $1.rect.width * $1.rect.height }
-            .prefix(3).map { $0.id })
+        // The three largest vehicles and two largest people get the full panel, all others a compact tag.
+        let bySize = state.tracks.sorted { $0.rect.width * $0.rect.height > $1.rect.width * $1.rect.height }
+        let detailed = Set(bySize.filter { $0.kind == .vehicle }.prefix(3).map { $0.id } +
+            bySize.filter { $0.kind == .person }.prefix(2).map { $0.id })
 
         ZStack(alignment: .topLeading) {
             ForEach(state.tracks) { t in
@@ -21,7 +21,15 @@ struct TrackOverlay: View {
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
-        .allowsHitTesting(false)
+        .contentShape(Rectangle())
+        .gesture(SpatialTapGesture().onEnded { event in
+            // Tap on a box (or close to it) opens the dossier; the smallest matching box wins.
+            let hit = state.tracks
+                .map { ($0, mapper.rect($0.rect).insetBy(dx: -14, dy: -14)) }
+                .filter { $0.1.contains(event.location) }
+                .min { $0.1.width * $0.1.height < $1.1.width * $1.1.height }
+            if let t = hit?.0 { state.openDossier(t) }
+        })
         .animation(.linear(duration: 0.08), value: state.tracks)
     }
 }
@@ -69,7 +77,9 @@ struct TrackLabel: View {
     }
 
     private var rows: [Row] {
-        guard track.kind == .vehicle, detailed else { return [] }
+        guard detailed else { return [] }
+        if track.kind == .person { return personRows }
+        guard track.kind == .vehicle else { return [] }
         var r: [Row] = []
         let i = info
         let gen = [i?.generation, i?.years].compactMap { $0 }.filter { $0.lowercased() != "unknown" }
@@ -84,6 +94,17 @@ struct TrackLabel: View {
         }
         r.append(Row(key: "ID", value: idText))
         r.append(Row(key: "PLATE", value: "▮▮▮▮▮▮▮ MASKED"))
+        return r
+    }
+
+    private var personRows: [Row] {
+        let p = track.person
+        var r: [Row] = [Row(key: "DIST", value: distText), Row(key: "POSE", value: p?.posture ?? "--")]
+        r.append(Row(key: "TOP", value: p?.upper ?? "--"))
+        r.append(Row(key: "BOTTOM", value: p?.lower ?? "--"))
+        r.append(Row(key: "SHOES", value: p?.shoes ?? "--"))
+        if let c = p?.carrying, !c.isEmpty { r.append(Row(key: "CARRY", value: c.joined(separator: ", "))) }
+        r.append(Row(key: "FACE", value: "▮▮▮▮▮▮▮ MASKED"))
         return r
     }
 
@@ -121,7 +142,7 @@ struct TrackLabel: View {
         case .vehicle:
             return "\(track.code) // \(info?.title ?? track.label.uppercased())"
         case .person:
-            return "\(track.code) // FACE MASKED"
+            return "\(track.code) // PERSON"
         case .object:
             return "OBJ // \(track.label.uppercased())"
         }
@@ -147,7 +168,7 @@ struct TrackLabel: View {
                 .font(HUD.mono(detailed ? 10 : 9, .semibold))
                 .foregroundColor(titleColor)
                 .lineLimit(1)
-            if track.kind == .vehicle && !detailed {
+            if track.kind != .object && !detailed {
                 Text("\(distText)  \(statusText)").font(HUD.mono(8)).foregroundColor(HUD.dim)
             }
             ForEach(rows) { row in
@@ -171,7 +192,7 @@ struct TrackLabel: View {
     }
 
     private var estimatedHeight: CGFloat {
-        if track.kind != .vehicle { return 20 }
+        if track.kind == .object { return 20 }
         if !detailed { return 30 }
         return 22 + CGFloat(rows.count) * 12.5
     }

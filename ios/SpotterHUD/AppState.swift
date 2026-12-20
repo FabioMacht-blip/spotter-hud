@@ -29,6 +29,10 @@ final class AppState: ObservableObject {
     @Published var showSettings = false
     @Published var statusMessage: String?
     @Published var visionEnabled = false
+    @Published var dossier: DossierTarget?
+    @Published var searchResults: [Int: SearchResult] = [:]
+    /// Last known crop per track (vehicles from the crop pipeline, others captured when the dossier opens).
+    @Published var thumbs: [Int: UIImage] = [:]
 
     let sessionId = UUID().uuidString
     let flags = SharedFlags()
@@ -66,6 +70,7 @@ final class AppState: ObservableObject {
             self.link.send(["type": "crop", "track": snap.id, "code": snap.code, "label": snap.label,
                             "jpeg": jpeg.base64EncodedString()])
             DispatchQueue.main.async {
+                self.thumbs[snap.id] = image
                 self.addRecent(RecentRead(id: snap.id, code: snap.code, image: image, time: Date()))
                 if self.vehicleInfo[snap.id] == nil {
                     self.vehicleInfo[snap.id] = VehicleInfo(status: self.linkUp ? "pending" : "offline")
@@ -118,6 +123,32 @@ final class AppState: ObservableObject {
             link.send(["type": "host_reset"])
         }
         flags.hostScan = hostScan
+    }
+
+    // MARK: dossier / search
+
+    func openDossier(_ t: TrackSnapshot) {
+        // People get no picture in the dossier (only live, masked view).
+        if t.kind != .person, thumbs[t.id] == nil, let img = pipeline.cropLatest(t.rect) {
+            thumbs[t.id] = img
+        }
+        dossier = DossierTarget(id: t.id, code: t.code, kind: t.kind, label: t.label)
+    }
+
+    func openDossier(recent r: RecentRead) {
+        dossier = DossierTarget(id: r.id, code: r.code, kind: .vehicle, label: "car")
+    }
+
+    func search(_ target: DossierTarget) {
+        guard target.kind != .person, linkUp else { return }
+        searchResults[target.id] = SearchResult(status: "pending")
+        var m: [String: Any] = ["type": "search", "track": target.id, "code": target.code,
+                                "kind": target.kind.rawValue, "label": target.label]
+        // Objects have no crop on the server yet, so send the (masked) picture along.
+        if target.kind == .object, let img = thumbs[target.id], let jpeg = img.jpegData(compressionQuality: 0.85) {
+            m["jpeg"] = jpeg.base64EncodedString()
+        }
+        link.send(m)
     }
 
     // MARK: outgoing
@@ -185,6 +216,15 @@ final class AppState: ObservableObject {
         case "enrichment":
             if let id = m["track"] as? Int, let info = decode(VehicleInfo.self, m["data"]) {
                 vehicleInfo[id] = info
+                if info.status == "not_vehicle" {
+                    // Second opinion from the server: not a vehicle after all, hide the track.
+                    pipeline.reject(trackId: id)
+                    recent.removeAll { $0.id == id }
+                }
+            }
+        case "search_result":
+            if let id = m["track"] as? Int, let r = decode(SearchResult.self, m["data"]) {
+                searchResults[id] = r
             }
         case "environment":
             if let e = decode(EnvironmentInfo.self, m["data"]) { env = e }

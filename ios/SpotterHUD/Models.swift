@@ -6,6 +6,15 @@ enum ObjectKind: String {
     case vehicle, person, object
 }
 
+/// Live appearance of a person, computed on the phone only (never stored or sent).
+struct PersonAttributes: Equatable {
+    var upper: String?
+    var lower: String?
+    var shoes: String?
+    var carrying: [String]
+    var posture: String
+}
+
 /// One tracked object as the UI sees it. `rect` is normalized (0...1), origin top-left.
 struct TrackSnapshot: Identifiable, Equatable {
     let id: Int
@@ -18,6 +27,7 @@ struct TrackSnapshot: Identifiable, Equatable {
     let closingMS: Double?
     let motion: String
     let age: Double
+    var person: PersonAttributes?
 }
 
 struct FrameOutput {
@@ -104,6 +114,27 @@ struct HostInfo: Codable, Equatable {
         let m = [make, model, generation].compactMap { $0 }.filter { $0.lowercased() != "unknown" }
         return m.joined(separator: " ").uppercased()
     }
+}
+
+struct SearchSource: Codable, Equatable, Identifiable {
+    var title: String?
+    var url: String
+    var id: String { url }
+}
+
+struct SearchResult: Codable, Equatable {
+    var status: String?
+    var subject: String?
+    var text: String?
+    var sources: [SearchSource]?
+}
+
+/// What the dossier sheet shows.
+struct DossierTarget: Identifiable, Equatable {
+    let id: Int
+    let code: String
+    let kind: ObjectKind
+    let label: String
 }
 
 struct RecentRead: Identifiable {

@@ -243,13 +243,15 @@ struct RecentReadsPanel: View {
             LazyVGrid(columns: columns, spacing: 4) {
                 ForEach(state.recent) { r in
                     let info = state.vehicleInfo[r.id]
+                    Button { state.openDossier(recent: r) } label: {
                     VStack(alignment: .leading, spacing: 0) {
-                        Image(uiImage: r.image)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(height: 46)
+                        // Fixed-size cell; the picture fills it and is cut off at the edges.
+                        Color.black
                             .frame(maxWidth: .infinity)
+                            .frame(height: 46)
+                            .overlay(Image(uiImage: r.image).resizable().scaledToFill())
                             .clipped()
+                            .contentShape(Rectangle())
                         Text(info?.title ?? (info?.status == "pending" ? "ANALYZING…" : "UNRESOLVED"))
                             .font(HUD.mono(7, .semibold)).foregroundColor(HUD.white).lineLimit(1)
                         Text("\((info?.color ?? "--").uppercased()) // \((info?.statusGuess ?? "--").uppercased())")
@@ -257,6 +259,8 @@ struct RecentReadsPanel: View {
                         Text("\(Fmt.short.string(from: r.time)) // \(r.code)")
                             .font(HUD.mono(6)).foregroundColor(HUD.dim).lineLimit(1)
                     }
+                    }
+                    .buttonStyle(.plain)
                 }
             }
             if state.recent.isEmpty {

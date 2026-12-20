@@ -39,6 +39,9 @@ struct RootView: View {
         .sheet(isPresented: $state.showSettings) {
             SettingsView().environmentObject(state)
         }
+        .sheet(item: $state.dossier) { target in
+            DossierView(target: target).environmentObject(state)
+        }
     }
 }
 

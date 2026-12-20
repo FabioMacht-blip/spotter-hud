@@ -15,7 +15,7 @@ targets:
     platform: iOS
     sources:
       - path: SpotterHUD
-      - path: Models/yolo11n.mlmodelc
+      - path: Models/detector.mlmodelc
         type: folder
         buildPhase: resources
     settings:

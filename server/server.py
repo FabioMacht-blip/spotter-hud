@@ -38,6 +38,7 @@ class Conn:
         self.env_at = 0.0
         self.tel_at = 0.0
         self.host_busy = False
+        self.searching: set[int] = set()
         self.host_evidence: list[dict] = []
         self.host_best: dict = {}
         self.tasks: set[asyncio.Task] = set()
@@ -147,6 +148,30 @@ async def handle(c: Conn, m: dict):
         db.set_crop(c.session, tid, str(path.relative_to(config.DATA)))
         c.spawn(identify(c, tid, str(m.get("code", "")), str(m.get("label", "vehicle")), jpeg))
 
+    elif kind == "search":
+        tid = int(m.get("track", -1))
+        row = db.track_row(c.session, tid)
+        obj_kind = row["kind"] if row else str(m.get("kind", "object"))
+        if obj_kind == "person" or m.get("kind") == "person":
+            await c.send({"type": "search_result", "track": tid,
+                          "data": {"status": "not_allowed", "text": "Personen werden nicht gesucht."}})
+            return
+        if tid in c.searching:
+            return
+        jpeg = None
+        if row and row["crop"]:
+            p = config.DATA / row["crop"]
+            if p.is_file():
+                jpeg = p.read_bytes()
+        if jpeg is None and m.get("jpeg") and obj_kind == "object":
+            raw = base64.b64decode(m.get("jpeg", ""), validate=False)
+            jpeg = raw if 0 < len(raw) <= MAX_JPEG else None
+        info = json.loads(row["info"]) if row and row["info"] else None
+        label = (row["label"] if row else None) or str(m.get("label", "object"))
+        code = (row["code"] if row else None) or str(m.get("code", tid))
+        c.searching.add(tid)
+        c.spawn(run_search(c, tid, code, obj_kind, label, info, jpeg))
+
     elif kind == "host_frame":
         if c.host_busy or c.host_best.get("locked"):
             return
@@ -178,6 +203,22 @@ async def identify(c: Conn, tid: int, code: str, label: str, jpeg: bytes):
         c.event("ID", f"{code} -> {data.get('make')} {data.get('model')} ({data.get('color')}, "
                       f"{data.get('id_confidence')})")
     await c.send({"type": "enrichment", "track": tid, "data": data})
+
+
+async def run_search(c: Conn, tid: int, code: str, kind: str, label: str, info: dict | None, jpeg: bytes | None):
+    try:
+        await c.send({"type": "search_result", "track": tid, "data": {"status": "pending"}})
+        data = await vision.search(kind, label, info, jpeg)
+        if data.get("status") == "done":
+            db.search(c.session, tid, data.get("subject", ""), data.get("text", ""), data.get("sources", []))
+            c.event("SEARCH", f"{code} -> {data.get('subject') or label}")
+        elif data.get("status") == "disabled":
+            data["text"] = "Websuche ist aus (keine Claude-Zugangsdaten oder SPOTTER_SEARCH=0)."
+        elif data.get("status") == "budget":
+            data["text"] = "Tageslimit für Suchen erreicht."
+        await c.send({"type": "search_result", "track": tid, "data": data})
+    finally:
+        c.searching.discard(tid)
 
 
 async def identify_host(c: Conn, jpeg: bytes):

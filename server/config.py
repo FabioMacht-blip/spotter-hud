@@ -34,6 +34,11 @@ MODEL = os.environ.get("SPOTTER_MODEL", "claude-opus-5-5")
 EFFORT = os.environ.get("SPOTTER_EFFORT", "low")
 MAX_CALLS_PER_DAY = int(os.environ.get("SPOTTER_MAX_CALLS_PER_DAY", "300"))
 MAX_PARALLEL_CALLS = int(os.environ.get("SPOTTER_MAX_PARALLEL", "3"))
+# Web search from the dossier (tap on a vehicle/object in the app). Uses Claude's web search tool,
+# which costs extra per search on top of tokens. SPOTTER_SEARCH=0 switches it off.
+SEARCH = os.environ.get("SPOTTER_SEARCH", "1") != "0"
+SEARCH_EFFORT = os.environ.get("SPOTTER_SEARCH_EFFORT", "medium")
+MAX_SEARCHES_PER_DAY = int(os.environ.get("SPOTTER_MAX_SEARCHES_PER_DAY", "40"))
 
 # Weather (Open-Meteo), street/place (Nominatim), speed limit (Overpass / OpenStreetMap).
 # These services receive the phone's GPS position. Set SPOTTER_LOOKUPS=0 to switch them off.

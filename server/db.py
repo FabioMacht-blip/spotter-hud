@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS environment (session TEXT, t REAL, data TEXT);
 CREATE TABLE IF NOT EXISTS host (session TEXT, t REAL, data TEXT);
 CREATE TABLE IF NOT EXISTS events (session TEXT, t REAL, kind TEXT, text TEXT);
 CREATE TABLE IF NOT EXISTS vision_calls (t REAL, kind TEXT, ok INTEGER);
+CREATE TABLE IF NOT EXISTS searches (session TEXT, track INTEGER, t REAL, subject TEXT, text TEXT, sources TEXT);
 """
 
 
@@ -106,6 +107,13 @@ class DB:
         r = self._one("SELECT kind FROM tracks WHERE session=? AND track=?", (sid, tid))
         return r["kind"] if r else None
 
+    def track_row(self, sid: str, tid: int):
+        return self._one("SELECT * FROM tracks WHERE session=? AND track=?", (sid, tid))
+
+    def search(self, sid: str, tid: int, subject: str, text: str, sources: list):
+        self._x("INSERT INTO searches VALUES(?,?,?,?,?,?)",
+                (sid, tid, time.time(), subject, text, json.dumps(sources)))
+
     def set_crop(self, sid: str, tid: int, path: str):
         self._x("UPDATE tracks SET crop=?, info_status='pending' WHERE session=? AND track=?", (path, sid, tid))
 
@@ -129,7 +137,10 @@ class DB:
     def vision_call(self, kind: str, ok: bool):
         self._x("INSERT INTO vision_calls VALUES(?,?,?)", (time.time(), kind, int(ok)))
 
-    def vision_calls_today(self) -> int:
+    def vision_calls_today(self, kind: str | None = None) -> int:
         midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-        r = self._one("SELECT COUNT(*) AS n FROM vision_calls WHERE t >= ?", (midnight,))
+        if kind:
+            r = self._one("SELECT COUNT(*) AS n FROM vision_calls WHERE t >= ? AND kind = ?", (midnight, kind))
+        else:
+            r = self._one("SELECT COUNT(*) AS n FROM vision_calls WHERE t >= ?", (midnight,))
         return int(r["n"]) if r else 0
