@@ -30,7 +30,8 @@ jobs:
         working-directory: ios/Models
         run: |
           python -m pip install --upgrade pip
-          pip install ultralytics coremltools
+          # coremltools only supports older PyTorch/NumPy releases; newer ones break the conversion.
+          pip install "torch==2.7.1" "torchvision==0.22.1" "numpy<2.3" "coremltools==9.0" ultralytics
           yolo export model=yolo11n.pt format=coreml nms=True imgsz=640
           xcrun coremlcompiler compile yolo11n.mlpackage .
           rm -rf yolo11n.mlpackage yolo11n.pt
