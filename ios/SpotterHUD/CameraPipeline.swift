@@ -392,7 +392,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         // 1. Exactly one big model run per frame, in turn: full frame on every second frame; in between
         // the zoom tile or the zoom on a person. The Kalman filter carries the boxes in between.
         let people = Array(tracker.tracks
-            .filter { $0.kind == .person && $0.published && !$0.rejected && $0.misses <= 2 }
+            .filter { $0.kind == .person && $0.published && !$0.rejected && !$0.duplicate && $0.misses <= 2 }
             .sorted { $0.area > $1.area }
             .prefix(3))
         let odd = frameIndex % 2 == 1
@@ -522,7 +522,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         if doMask { updateMasks(snaps) }
         var masks = maskHistory.flatMap { $0 }
         // Heads are masked for every person-like track (privacy first; a masked hand does no harm).
-        for t in tracker.tracks where t.kind == .person && t.hits >= 2 {
+        for t in tracker.tracks where t.kind == .person && t.hits >= 2 {   // hidden duplicates too
             masks += Self.headMasks(t, size: size, time: ts)
         }
 
@@ -680,8 +680,12 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                 Double(pts.filter { zone.contains($0) }.count) >= Double(pts.count) * 0.7
             }
             if byHuman || byPose {
-                t.verified = true
-                changed = true
+                // One lucky hit is not enough; in the dark the detectors see more ghosts.
+                t.humanHits += 1
+                if t.humanHits >= (night ? 4 : 2) {
+                    t.verified = true
+                    changed = true
+                }
             } else if useHumans {
                 t.humanMisses += 1
             }
@@ -795,7 +799,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
 
     /// Gives every confirmed person the body skeleton that lies inside its box.
     private func assignPoses(time: Double) {
-        let people = tracker.tracks.filter { $0.kind == .person && $0.published && !$0.rejected }
+        let people = tracker.tracks.filter { $0.kind == .person && $0.published && !$0.rejected && !$0.duplicate }
         var taken = Set<Int>()
         for obs in poseRequest.results ?? [] {
             guard let pts = try? obs.recognizedPoints(.all) else { continue }
@@ -813,7 +817,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                 let hits = pose.values.filter { zone.contains($0) }.count
                 if hits > bestHits { best = t; bestHits = hits }
             }
-            if let t = best, bestHits >= pose.count / 2 {
+            if let t = best, Double(bestHits) >= Double(pose.count) * 0.7 {
                 taken.insert(t.id)
                 t.pose = pose
                 t.poseTime = time
@@ -885,7 +889,8 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         let mid = (hi + lo) / 2
         var rises = 0
         for i in 1..<blueSeries.count where blueSeries[i - 1] < mid && blueSeries[i] >= mid { rises += 1 }
-        blueFlash = rises >= 3
+        // A real light goes almost dark between two flashes; blue on a screen or a sign only flickers.
+        blueFlash = rises >= 3 && lo < hi * 0.35
         return stats
     }
 

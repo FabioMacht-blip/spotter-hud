@@ -81,6 +81,8 @@ final class AppState: ObservableObject {
     private let audio = AudioRadar()
     private var alertCooldown: [String: Date] = [:]
     private var sirenAt = Date.distantPast
+    private var vehicleAt = Date.distantPast
+    private var blueSince: Date?
     private var lockLostAt: Date?
     private var lastSlowUI = Date.distantPast
     private var timers: [Timer] = []
@@ -448,8 +450,13 @@ final class AppState: ObservableObject {
                 alerts.removeAll { now.timeIntervalSince($0.time) > 8 }
             }
         }
-        if out.blueFlash != blueFlash {
-            blueFlash = out.blueFlash
+        // Blue light counts only for over a second and together with a vehicle or a siren.
+        if out.tracks.contains(where: { $0.kind == .vehicle }) { vehicleAt = now }
+        if !out.blueFlash { blueSince = nil } else if blueSince == nil { blueSince = now }
+        let plausible = now.timeIntervalSince(vehicleAt) < 5 || now.timeIntervalSince(sirenAt) < 4
+        let blue = plausible && blueSince.map { now.timeIntervalSince($0) > 1.2 } == true
+        if blue != blueFlash {
+            blueFlash = blue
             if blueFlash { checkEmergency() }
         }
         for t in out.tracks where t.crossing {

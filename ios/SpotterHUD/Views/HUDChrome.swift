@@ -61,7 +61,7 @@ struct HUDChrome: View {
                     HUDButton(title: "READS", on: showReads) { showReads.toggle() }
                 }
                 Spacer()
-                Text("\(state.power.saving ? "ECO // " : "")\(state.night ? "NIGHT // " : "")\(Fmt.n(state.fps)) FPS // \(state.detInfo)\(state.weaponModel ? " +WPN" : "") // \(state.visionEnabled ? "VISION ON" : "VISION OFF")")
+                Text(footer)
                     .font(HUD.mono(8)).foregroundColor(HUD.dim)
                     .lineLimit(2)
                     .minimumScaleFactor(0.7)
@@ -71,6 +71,19 @@ struct HUDChrome: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 2)
+    }
+
+    private var footer: String {
+        var parts: [String] = []
+        if state.power.saving { parts.append("ECO") }
+        if state.night { parts.append("NIGHT") }
+        parts.append("\(Fmt.n(state.fps)) FPS")
+        // Model and timing only where somebody looks for them.
+        if debug || !(compact && HUD.pro) {
+            parts.append(state.detInfo + (state.weaponModel ? " +WPN" : ""))
+            parts.append(state.visionEnabled ? "VISION ON" : "VISION OFF")
+        }
+        return parts.joined(separator: " // ")
     }
 }
 
@@ -100,8 +113,9 @@ struct HeaderLeft: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text("SPOTTER // MOBILE UNIT \(state.unit)").font(HUD.mono(11, .bold)).foregroundColor(HUD.white)
-            TimelineView(.periodic(from: .now, by: 0.1)) { ctx in
-                Text(Fmt.clock.string(from: ctx.date)).font(HUD.mono(10)).foregroundColor(HUD.white)
+            TimelineView(.periodic(from: .now, by: HUD.pro ? 1 : 0.1)) { ctx in
+                Text((HUD.pro ? Fmt.clockCalm : Fmt.clock).string(from: ctx.date))
+                    .font(HUD.mono(10)).foregroundColor(HUD.white)
             }
             if !compact {
                 line("CAM", camText)
@@ -110,8 +124,9 @@ struct HeaderLeft: View {
                     line("SUN", sunText(ctx.date))
                 }
             }
-            line("LOC", locText)
-            line("SPD", spdText)
+            // Calm look: no rows full of dashes.
+            if !HUD.pro || state.env.road != nil || state.env.place != nil { line("LOC", locText) }
+            if !HUD.pro || state.telemetry.speed != nil || state.telemetry.heading != nil { line("SPD", spdText) }
         }
         .shadow(color: .black, radius: 2)
     }
@@ -376,11 +391,21 @@ struct AlertBanner: View {
 struct AudioPanel: View {
     @EnvironmentObject var state: AppState
 
+    @AppStorage(SettingsKey.compact) private var compact = true
+
+    /// Compact view: only sounds that matter on the road or for safety, and only when fairly sure.
+    private var sounds: [AudioRadar.Sound] {
+        guard compact else { return state.sounds }
+        let words = ["SIREN", "EMERGENCY", "CAR HORN", "AIR HORN", "TRAIN HORN", "GLASS BREAK",
+                     "GUNSHOT", "ALARM", "EXPLOSION", "SKID", "SMOKE"]
+        return state.sounds.filter { s in s.conf >= 0.5 && words.contains { s.label.contains($0) } }
+    }
+
     var body: some View {
-        if !state.sounds.isEmpty || state.blueFlash {
+        if !sounds.isEmpty || state.blueFlash {
             VStack(alignment: .leading, spacing: 1) {
                 Text("AUDIO // ON-DEVICE").font(HUD.mono(8, .bold)).foregroundColor(HUD.amber)
-                ForEach(state.sounds) { s in
+                ForEach(sounds) { s in
                     Text("\(s.label) \(String(format: "%.2f", s.conf))").font(HUD.mono(8))
                         .foregroundColor(s.label.contains("SIREN") ? HUD.red : HUD.white)
                 }

@@ -1,5 +1,10 @@
 import SwiftUI
 
+/// Where each label was placed last, so labels do not jump between two spots.
+private final class LabelMemory {
+    var spot: [Int: Int] = [:]
+}
+
 /// Boxes, crosshairs and info panels on top of the camera image.
 struct TrackOverlay: View {
     @EnvironmentObject var state: AppState
@@ -7,13 +12,14 @@ struct TrackOverlay: View {
     /// Screen areas covered by the HUD panels; labels are never placed there.
     var avoid: [CGRect] = []
     @AppStorage(SettingsKey.compact) private var compact = true
+    @State private var memory = LabelMemory()
 
     var body: some View {
         let mapper = FillMapper(view: size, image: state.imageSize)
         let placed = layout(mapper)
 
         ZStack(alignment: .topLeading) {
-            if state.crowd.count >= 3 {
+            if state.crowd.count >= 3 && !HUD.pro {
                 HeatLayer(heat: state.crowd.heat, mapper: mapper)
             }
             if !state.debugBoxes.isEmpty || UserDefaults.standard.bool(forKey: SettingsKey.debug) {
@@ -24,16 +30,21 @@ struct TrackOverlay: View {
             // Only when needed: its pulse animation redraws at full display rate.
             let danger = state.tracks.filter { ($0.sec.holding.first?.threat ?? 0) >= 2 }
             if !danger.isEmpty { DangerLayer(tracks: danger, mapper: mapper) }
-            BodyLayer(tracks: state.tracks, mapper: mapper)
+            // Professional look: skeleton and arrow only where they matter (locked target, alarm, crossing).
+            BodyLayer(tracks: HUD.pro
+                        ? state.tracks.filter { state.lockedId == $0.id || isAlarm($0) || $0.crossing } : state.tracks,
+                      mapper: mapper)
             ForEach(state.tracks) { t in
                 TrackMarker(track: t, frame: mapper.rect(t.rect), locked: state.lockedId == t.id,
-                            showCode: placed[t.id] == nil)
+                            showCode: !HUD.pro && placed[t.id] == nil, quiet: placed[t.id] == nil)
+                    .transition(.identity)
             }
             // Labels last, so they lie above all boxes; none overlaps another or a HUD panel.
             ForEach(state.tracks) { t in
                 if let p = placed[t.id] {
                     TrackLabel(track: t, info: state.vehicleInfo[t.id], detailed: p.detailed,
                                origin: p.origin, ego: state.telemetry.speed, air: state.airMatch[t.id])
+                        .transition(.identity)     // no ghost labels while fading out
                 }
             }
         }
@@ -65,6 +76,7 @@ struct TrackOverlay: View {
         func priority(_ t: TrackSnapshot) -> Double {
             var p = Double(t.rect.width * t.rect.height)
             if t.kind == .person { p += 0.02 }
+            if memory.spot[t.id] != nil { p *= 1.4 }       // labels do not change hands all the time
             if state.lockedId == t.id { p += 10 }
             if isAlarm(t) { p += 20 }
             return p
@@ -80,6 +92,8 @@ struct TrackOverlay: View {
         var taken: [CGRect] = avoid.map { $0.insetBy(dx: -4, dy: -4) }
         var out: [Int: Placement] = [:]
         var tags = 0
+        var spots: [Int: Int] = [:]
+        defer { memory.spot = spots }
         for t in ordered {
             let full = detailed.contains(t.id)
             if !full && tags >= (compact ? 6 : 10) { continue }
@@ -95,9 +109,11 @@ struct TrackOverlay: View {
                 CGPoint(x: box.minX - w - 4, y: box.minY),               // left
             ]
             var chosen: CGPoint?
-            for c in candidates {
+            let last = memory.spot[t.id]
+            for i in (last.map { [$0] } ?? []) + Array(candidates.indices) {
+                let c = candidates[i]
                 let r = CGRect(x: c.x, y: c.y, width: w, height: h)
-                if screen.contains(r) && !taken.contains(where: { $0.intersects(r) }) { chosen = c; break }
+                if screen.contains(r) && !taken.contains(where: { $0.intersects(r) }) { chosen = c; spots[t.id] = i; break }
             }
             guard let c = chosen else { continue }
             taken.append(CGRect(x: c.x, y: c.y, width: w, height: h).insetBy(dx: -3, dy: -3))
@@ -121,6 +137,8 @@ struct TrackMarker: View {
     var locked = false
     /// Small code at the box when there was no room for a label.
     var showCode = false
+    /// No label: thinner, dimmer frame in the professional look.
+    var quiet = false
 
     var color: Color {
         if track.sec.fallen || (track.sec.holding.first?.threat ?? 0) >= 2 { return HUD.red }
@@ -135,7 +153,7 @@ struct TrackMarker: View {
         ZStack {
             if HUD.pro {
                 RoundedRectangle(cornerRadius: 3)
-                    .stroke(color, lineWidth: 2)
+                    .stroke(color.opacity(quiet ? 0.6 : 1), lineWidth: quiet ? 1 : 1.5)
                     .frame(width: frame.width, height: frame.height)
                     .position(x: frame.midX, y: frame.midY)
             } else {
@@ -189,7 +207,7 @@ struct TrackLabel: View {
         case .object: name = track.label.uppercased()
         }
         guard let d = track.distM else { return name }
-        return "\(name)  \(Fmt.n(d)) M"
+        return "\(name) \(Fmt.n(d)) M"
     }
 
     private var tagColor: Color {
@@ -202,7 +220,9 @@ struct TrackLabel: View {
 
     var panelWidth: CGFloat {
         if detailed { return 196 }
-        return HUD.pro ? min(170, CGFloat(tag.count) * 6.6 + 12) : 136
+        guard HUD.pro else { return 136 }
+        let font = UIFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .semibold)
+        return min(170, (tag as NSString).size(withAttributes: [.font: font]).width.rounded(.up) + 12)
     }
     struct Row: Identifiable {
         let key: String
@@ -379,7 +399,8 @@ struct BodyLayer: View {
                         bones.move(to: mapper.point(pa))
                         bones.addLine(to: mapper.point(pb))
                     }
-                    ctx.stroke(bones, with: .color(HUD.green), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    let ink = HUD.pro ? HUD.white : HUD.green
+                    ctx.stroke(bones, with: .color(ink), style: StrokeStyle(lineWidth: HUD.pro ? 1.5 : 2, lineCap: .round))
                     for (key, p) in pose where key != "nose" {
                         let c = mapper.point(p)
                         ctx.fill(Path(ellipseIn: CGRect(x: c.x - 2.5, y: c.y - 2.5, width: 5, height: 5)),
@@ -387,9 +408,10 @@ struct BodyLayer: View {
                     }
                     if let nose = pose["nose"], let neck = pose["neck"] {
                         let c = mapper.point(nose)
-                        let rad = max(6, hypot(c.x - mapper.point(neck).x, c.y - mapper.point(neck).y) * 0.8)
+                        let neckLen = hypot(c.x - mapper.point(neck).x, c.y - mapper.point(neck).y)
+                        let rad = max(5, min(neckLen * 0.55, mapper.rect(t.rect).width * 0.25))
                         ctx.stroke(Path(ellipseIn: CGRect(x: c.x - rad, y: c.y - rad, width: rad * 2, height: rad * 2)),
-                                   with: .color(HUD.green), lineWidth: 1.5)
+                                   with: .color(ink), lineWidth: 1.5)
                     }
                 }
                 if let p = t.predicted {

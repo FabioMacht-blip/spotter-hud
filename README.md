@@ -22,7 +22,7 @@ GPS, Tempo, Kompass, Akku, Temperatur          ├─ Wetter, Ort, Sonne, Tempol
 | Fahrzeuge, live | Tempo fremder Fahrzeuge (aus Entfernung, Annäherung und Seitwärtsbewegung, mit deinem GPS-Tempo verrechnet), Marktwert-Schätzung (Claude) |
 | Verfolger-Erkennung | Taucht dasselbe Modell in derselben Farbe mehrmals auf, während du fährst und abbiegst, kommt „POSSIBLE TAIL“. Nur für die laufende Sitzung. |
 | Personen-Extras | Strichmännchen-Skelett, Aktion (läuft, rennt, winkt, telefoniert, sitzt, Arme hoch), Laufrichtungs-Pfeil für 2 s, Warnung „CROSSING AHEAD“, Menschenmenge mit Zählung, Hauptlaufrichtung und Heatmap |
-| Einsatzfahrzeuge | Sirene über das Mikrofon, blinkendes Blaulicht über die Kamera, gemeinsame Warnung |
+| Einsatzfahrzeuge | Sirene über das Mikrofon, blinkendes Blaulicht über die Kamera (nur zusammen mit einem Fahrzeug oder einer Sirene), gemeinsame Warnung |
 | Geräusch-Radar | Hupen, Sirenen, Motorräder, Hunde, Glas usw. (Apple-Klassifikator auf dem Handy, Sprache wird ignoriert, nichts wird aufgenommen) |
 | Himmel | Flugzeuge mit Flugnummer, Typ, Kennung, Flughöhe, Tempo, Entfernung und Route aus öffentlichen ADS-B-Daten; ISS und helle Satelliten inkl. Starlink. Wird über Kompass und Lagesensor direkt im Kamerabild eingeblendet. |
 | Websuche (Antippen) | Für Fahrzeuge und Objekte: Steckbrief aus dem Internet (Motoren, Leistung, Preise, Schwachstellen …) mit Quellen |
@@ -201,7 +201,7 @@ Die fertige `weapons.pt` als Release mit dem Tag `weapon-model` hochladen und de
 ## Akku und Anzeige
 
 - **Energie** (Einstellungen): *Sparsam* (720p, 15 Bilder/s, YOLO11s, Geräusch-Radar aus, gröberes GPS), *Auto* (Standard: 20 Bilder/s, spart automatisch bei Stromsparmodus, Akku unter 30 % oder wenn das iPhone heiß wird) und *Maximal* (30 Bilder/s). Beim Sparen steht unten „ECO“. Ab kritischer Hitze läuft die App immer mit 10 Bildern/s.
-- **Profi-Look** (Standard): ruhige farbige Rahmen und Schilder (Blau Fahrzeuge, Ocker Personen, Grün Objekte). Ausgeschaltet erscheint das klassische HUD.
+- **Profi-Look** (Standard): ruhige farbige Rahmen und Schilder (Blau Fahrzeuge, Ocker Personen, Grün Objekte). Skelett und Laufrichtungs-Pfeil erscheinen nur beim anvisierten Ziel (doppelt tippen), bei Alarmen und bei „CROSSING AHEAD“. Ausgeschaltet erscheint das klassische HUD.
 - **Kompakte Anzeige** (Standard): Schilder überlappen nie; die große Infokarte gibt es nur für das anvisierte Ziel und Alarme. HOST und READS liegen auf Knöpfen unten.
 
 ## Ideen für später

@@ -107,6 +107,10 @@ final class ObjectTracker {
         var rejected = false
         var published = false
         var humanMisses = 0
+        /// How often Apple's human or pose detector agreed.
+        var humanHits = 0
+        /// Second box on the same person: not shown, but its head stays masked.
+        var duplicate = false
         var lidarDist: Double?
         var lidarTime: Double = 0
 
@@ -384,6 +388,8 @@ final class ObjectTracker {
         }
         if !drop.isEmpty { tracks.removeAll { drop.contains($0.id) } }
 
+        markDuplicates()
+
         // New tracks (need a class-specific confidence; IDs are only assigned once shown).
         for (di, d) in dets.enumerated() where !usedD.contains(di) {
             guard let kind = ObjectTracker.kind(for: d.label),
@@ -394,6 +400,37 @@ final class ObjectTracker {
         }
 
         return snapshots(time: time, egoSpeed: egoSpeed)
+    }
+
+    /// Several boxes on one person (head only, upper body, whole body) and boxes around a whole group:
+    /// only one per person stays visible. The limits are lower for boxes that are already hidden (no flicker).
+    private func markDuplicates() {
+        let people = tracks.filter { $0.kind == .person && !$0.rejected }
+        let was = Set(people.filter { $0.duplicate }.map { $0.id })
+        for t in people { t.duplicate = false }
+        func inside(_ a: CGRect, _ b: CGRect) -> CGFloat {
+            let i = a.intersection(b)
+            return i.isNull || a.isEmpty ? 0 : i.width * i.height / (a.width * a.height)
+        }
+        // A box around two or more separate people is no person.
+        for g in people {
+            let limit: CGFloat = was.contains(g.id) ? 0.65 : 0.8
+            let parts = people.filter { $0 !== g && $0.published && $0.area < g.area * 0.75 && inside($0.rect, g.rect) > limit }
+            let separate = parts.contains { a in parts.contains { b in a !== b && ObjectTracker.iou(a.rect, b.rect) < 0.1 } }
+            if separate { g.duplicate = true }
+        }
+        for (i, a) in people.enumerated() where !a.duplicate {
+            for b in people[(i + 1)...] where !a.duplicate && !b.duplicate {
+                let known = was.contains(a.id) || was.contains(b.id)
+                let overlap = ObjectTracker.iou(a.rect, b.rect)
+                let contained = max(inside(a.rect, b.rect), inside(b.rect, a.rect))
+                guard overlap > (known ? 0.35 : 0.45) || (contained > (known ? 0.65 : 0.8) && overlap > (known ? 0.18 : 0.25))
+                else { continue }
+                // The one that is already on screen stays; otherwise the older one.
+                let keepA = a.published != b.published ? a.published : a.born <= b.born
+                if keepA { b.duplicate = true } else { a.duplicate = true }
+            }
+        }
     }
 
     /// Visible tracks right now (also used after verification changed something).
@@ -443,7 +480,7 @@ final class ObjectTracker {
     /// Candidates that are not shown, with the reason (debug mode).
     func debugBoxes(time: Double) -> [DebugBox] {
         var out: [DebugBox] = []
-        for t in tracks where !(t.published && isVisible(t)) {
+        for t in tracks where !t.duplicate && !(t.published && isVisible(t)) {
             let show = ObjectTracker.showConf[t.label, default: 0.6] * (night ? 0.9 : 1)
             let state: String
             if t.rejected || t.verified == false { state = "FAILED" }
@@ -460,7 +497,7 @@ final class ObjectTracker {
 
     private func isVisible(_ t: Track) -> Bool {
         // Once shown, a track stays visible through short gaps (up to ~8 frames).
-        guard !t.rejected, t.hits >= 4, t.misses <= (t.published ? 8 : 3),
+        guard !t.rejected, !t.duplicate, t.hits >= 4, t.misses <= (t.published ? 8 : 3),
               t.meanConf >= ObjectTracker.showConf[t.label, default: 0.6] * (night ? 0.9 : 1) else { return false }
         if t.published { return t.verified != false || t.meanConf >= 0.88 }
         switch t.kind {
@@ -570,6 +607,11 @@ final class ObjectTracker {
     private func updateDistance(_ t: Track, dt: Double, focalPx: Double, frameHeightPx: Double) {
         guard let h = ObjectTracker.realHeight[t.label] else { return }
         let hpx = Double(t.rect.height) * frameHeightPx
+        // The estimate assumes a whole standing person: a portrait or upper body would give a wrong distance.
+        if t.kind == .person, hpx < 1.6 * Double(t.rect.width) * frameWidthPx {
+            if t.lastSeen - t.kdTime > 2 { t.kd = nil; t.dist = nil; t.closing = nil }
+            return
+        }
         // Boxes cut off by the frame edge give wrong distances.
         guard hpx > 6, t.rect.minY > 0.005, t.rect.maxY < 0.995 else { return }
         let d = h * focalPx / hpx

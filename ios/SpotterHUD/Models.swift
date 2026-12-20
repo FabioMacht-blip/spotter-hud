@@ -462,6 +462,11 @@ enum Fmt {
         f.dateFormat = "yyyy-MM-dd  HH:mm:ss.SS zzz"
         return f
     }()
+    static let clockCalm: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd  HH:mm:ss"
+        return f
+    }()
     static let short: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "HH:mm:ss"
