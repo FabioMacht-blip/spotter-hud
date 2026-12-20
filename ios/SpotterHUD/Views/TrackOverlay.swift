@@ -16,6 +16,9 @@ struct TrackOverlay: View {
             if state.crowd.count >= 3 {
                 HeatLayer(heat: state.crowd.heat, mapper: mapper)
             }
+            if !state.debugBoxes.isEmpty || UserDefaults.standard.bool(forKey: SettingsKey.debug) {
+                DebugLayer(boxes: state.debugBoxes, mapper: mapper)
+            }
             ZoneLayer(zones: state.zones, stats: state.security.zoneStats, armed: state.armed, mapper: mapper)
             UnattendedLayer(items: state.security.unattended, mapper: mapper)
             DangerLayer(tracks: state.tracks.filter { ($0.sec.holding.first?.threat ?? 0) >= 2 }, mapper: mapper)
@@ -439,6 +442,37 @@ struct DangerLayer: View {
                             .position(x: w.midX, y: w.maxY + 8)
                     }
                 }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+
+/// Debug mode: candidates that are not shown, and the zoom tile.
+struct DebugLayer: View {
+    let boxes: [DebugBox]
+    let mapper: FillMapper
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            let tile = mapper.rect(CameraPipeline.tile)
+            Rectangle().stroke(Color.cyan.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [3, 5]))
+                .frame(width: tile.width, height: tile.height)
+                .position(x: tile.midX, y: tile.midY)
+            Text("ZOOM TILE").font(HUD.mono(7)).foregroundColor(Color.cyan.opacity(0.7))
+                .position(x: tile.minX + 26, y: tile.minY + 6)
+            ForEach(boxes) { b in
+                let r = mapper.rect(b.rect)
+                let color: Color = b.state == "FAILED" ? HUD.red.opacity(0.7)
+                    : (b.state == "CHECK" ? HUD.amber.opacity(0.8) : Color.gray.opacity(0.8))
+                Rectangle().stroke(color, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    .frame(width: r.width, height: r.height)
+                    .position(x: r.midX, y: r.midY)
+                Text(b.text).font(HUD.mono(7)).foregroundColor(color)
+                    .padding(.horizontal, 2).background(Color.black.opacity(0.55))
+                    .fixedSize()
+                    .position(x: r.midX, y: r.maxY + 6)
             }
         }
         .allowsHitTesting(false)

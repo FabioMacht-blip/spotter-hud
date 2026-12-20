@@ -16,6 +16,8 @@ enum SettingsKey {
     static let lidar = "useLidar"
     static let zones = "zones"
     static let detectMax = "detectMax"
+    static let debug = "debugMode"
+    static let autoNight = "autoNight"
 }
 
 /// Central state. All @Published properties are only changed on the main thread.
@@ -49,6 +51,9 @@ final class AppState: ObservableObject {
     @Published var audioStatus: String?
     @Published var security = SecurityFrame()
     @Published var detInfo = ""
+    @Published var debugBoxes: [DebugBox] = []
+    @Published var night = false
+    @Published var weaponModel = false
     @Published var armed = false
     @Published var lidarActive = false
     @Published var viewMode = ViewMode.normal
@@ -88,8 +93,11 @@ final class AppState: ObservableObject {
                                                   SettingsKey.audio: true, SettingsKey.sky: true,
                                                   SettingsKey.aircraft: true, SettingsKey.satellites: false,
                                                   SettingsKey.starlink: false, SettingsKey.strict: true,
-                                                  SettingsKey.lidar: false, SettingsKey.detectMax: true])
+                                                  SettingsKey.lidar: false, SettingsKey.detectMax: true,
+                                                  SettingsKey.debug: false, SettingsKey.autoNight: true])
         flags.detectMax = UserDefaults.standard.bool(forKey: SettingsKey.detectMax)
+        flags.debug = UserDefaults.standard.bool(forKey: SettingsKey.debug)
+        flags.autoNight = UserDefaults.standard.bool(forKey: SettingsKey.autoNight)
         flags.useLidar = UserDefaults.standard.bool(forKey: SettingsKey.lidar)
         flags.strict = UserDefaults.standard.bool(forKey: SettingsKey.strict)
         if let data = UserDefaults.standard.data(forKey: SettingsKey.zones),
@@ -188,6 +196,8 @@ final class AppState: ObservableObject {
         sky.enabled = d.bool(forKey: SettingsKey.sky)
         flags.strict = d.bool(forKey: SettingsKey.strict)
         flags.detectMax = d.bool(forKey: SettingsKey.detectMax)
+        flags.debug = d.bool(forKey: SettingsKey.debug)
+        flags.autoNight = d.bool(forKey: SettingsKey.autoNight)
         link.send(["type": "settings", "sky": d.bool(forKey: SettingsKey.sky)])
     }
 
@@ -373,6 +383,9 @@ final class AppState: ObservableObject {
         }
         security = out.security
         if !out.model.isEmpty { detInfo = "YOLO\(out.model) \(Int(out.detMs)) MS" }
+        if debugBoxes != out.debug { debugBoxes = out.debug }
+        if night != out.night { night = out.night }
+        if weaponModel != out.weaponModel { weaponModel = out.weaponModel }
         lidarActive = out.lidarActive
         for a in out.security.alerts {
             if raise(a.key, a.text, cooldown: 30, critical: a.critical), a.key.hasPrefix("WEAPON") {

@@ -72,6 +72,15 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private var personDets: [String: (time: Double, dets: [Detection])] = [:]
     /// Fast COCO model on a person crop (knife, scissors, bat, phone, bottle ...).
     private var cropRequest: VNCoreMLRequest?
+    /// Own weapon model (trained with tools/train_weapons.ipynb), if the build found one.
+    private var weaponRequest: VNCoreMLRequest?
+    // Night mode
+    private var night = false
+    private var darkRun = 0
+    private var brightRun = 0
+    private var boostPool: CVPixelBufferPool?
+    private var boostPoolSize = CGSize.zero
+    private weak var captureDevice: AVCaptureDevice?
     private var lastZones: [Zone] = []
     // LiDAR (Pro models, opt-in)
     private let depthOutput = AVCaptureDepthDataOutput()
@@ -189,6 +198,13 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             return
         }
         selectModel()
+        if let url = Bundle.main.url(forResource: "weapons", withExtension: "mlmodelc", subdirectory: "Extra"),
+           let ml = try? MLModel(contentsOf: url), let vn = try? VNCoreMLModel(for: ml) {
+            vn.featureProvider = ThresholdProvider(iou: 0.45, confidence: 0.3)
+            let r = VNCoreMLRequest(model: vn)
+            r.imageCropAndScaleOption = .scaleFill
+            weaponRequest = r
+        }
         // Optional second model; the app works without it (then only COCO classes are recognised in hands).
         if let url = Bundle.main.url(forResource: "handheld", withExtension: "mlmodelc", subdirectory: "Extra"),
            let ml = try? MLModel(contentsOf: url),
@@ -258,6 +274,11 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             return
         }
         session.addInput(input)
+        captureDevice = device
+        if device.isLowLightBoostSupported, (try? device.lockForConfiguration()) != nil {
+            device.automaticallyEnablesLowLightBoostWhenAvailable = true
+            device.unlockForConfiguration()
+        }
         output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
         output.alwaysDiscardsLateVideoFrames = true
         output.setSampleBufferDelegate(self, queue: queue)
@@ -334,7 +355,12 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             .sorted { $0.area > $1.area }
             .prefix(3))
         let doHand = !people.isEmpty && frameIndex % 2 == 0
-        let handler = VNImageRequestHandler(cvPixelBuffer: pb, orientation: .up, options: [:])
+        // Night: detect on a brightened, denoised copy (the models see much more in it).
+        let raw = CIImage(cvPixelBuffer: pb)
+        var detPB = pb
+        var boosted = false
+        if night, flags.autoNight, let b = boost(raw, size: size) { detPB = b; boosted = true }
+        let handler = VNImageRequestHandler(cvPixelBuffer: detPB, orientation: .up, options: [:])
         let t0 = CACurrentMediaTime()
         let fullReq = detectRequest, tileReq = doTile ? tileRequest : nil
         var detReqs: [VNRequest] = []
@@ -364,10 +390,14 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         if doHand {
             let pass = frameIndex / 2
             let p = people[(pass / 2) % people.count]
-            // Alternate the open-vocabulary hand-held model and the COCO model on the same crop.
-            let useHand = handRequest != nil && (pass % 2 == 0 || cropRequest == nil)
-            if let req = useHand ? handRequest : cropRequest {
-                let roi = Self.personROI(p.rect, aspect: useHand ? 448.0 / 800.0 : 576.0 / 1024.0, size: size)
+            // In turn: own weapon model (if trained), open-vocabulary hand-held model, COCO model.
+            var models: [(String, VNCoreMLRequest, Double)] = []
+            if let r = weaponRequest { models.append(("w", r, 448.0 / 800.0)) }
+            if let r = handRequest { models.append(("h", r, 448.0 / 800.0)) }
+            if let r = cropRequest { models.append(("c", r, 576.0 / 1024.0)) }
+            if !models.isEmpty {
+                let (tag, req, aspect) = models[pass % models.count]
+                let roi = Self.personROI(p.rect, aspect: aspect, size: size)
                 req.regionOfInterest = CGRect(x: roi.minX, y: 1 - roi.maxY, width: roi.width, height: roi.height)
                 try? handler.perform([req])
                 let dets = Self.detections(req.results).map { d in
@@ -375,7 +405,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                                            width: d.rect.width * roi.width, height: d.rect.height * roi.height),
                               label: d.label, conf: d.conf)
                 }.filter { $0.label != "person" }
-                personDets["\(p.id)-\(useHand ? "h" : "c")"] = (ts, dets)
+                personDets["\(p.id)-\(tag)"] = (ts, dets)
             }
         }
         personDets = personDets.filter { ts - $0.value.time < 0.8 }
@@ -390,13 +420,19 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         var changed = false
         if doMask || doPose { changed = verifyPeople(useHumans: doMask, usePose: doPose) || changed }
         changed = verifyObjects(handler: handler, size: size) || changed
-        let original = CIImage(cvPixelBuffer: pb)
+        let original = boosted ? CIImage(cvPixelBuffer: detPB) : raw
+        updateAppearances(original, size: size, time: ts)
         if frameIndex % 10 == 0 { describePeople(image: original, size: size) }
         attachAccessories(all, time: ts)
         if doPose { assignPoses(time: ts) }
         if doMask { updateCrowd() }
         var luma: (mean: Double, edge: Double)?
-        if frameIndex % 2 == 0 { luma = updateBlueLight(original, size: size) }
+        if frameIndex % 2 == 0 {
+            // Measured on the raw image, so the brightening does not switch night mode off again.
+            let l = updateBlueLight(raw, size: size)
+            luma = l
+            updateNight(l.mean)
+        }
         if lidarActive { measureLidar(time: ts) }
         if changed || doPose || lidarActive || frameIndex % 10 == 0 {
             snaps = tracker.snapshots(time: ts, egoSpeed: flags.egoSpeed)
@@ -471,7 +507,9 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         onFrame?(FrameOutput(tracks: snaps, platesMasked: platesMasked, facesMasked: facesMasked,
                              fps: fpsEMA, imageSize: dispSize, focalPx: focalPx * ds, crowd: crowd,
                              blueFlash: blueFlash, security: secFrame, lidarActive: lidarActive,
-                             detMs: detMsEMA, model: usingFast ? "11S" : "11M"))
+                             detMs: detMsEMA, model: usingFast ? "11S" : "11M", night: night && flags.autoNight,
+                             debug: flags.debug ? tracker.debugBoxes(time: ts) : [],
+                             weaponModel: weaponRequest != nil))
     }
 
     // MARK: verification
@@ -565,6 +603,78 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             }
         }
         return changed
+    }
+
+    // MARK: night mode and appearance
+
+    /// Night mode with hysteresis (about 0.5 s dark to switch on, 0.5 s bright to switch off).
+    private func updateNight(_ mean: Double) {
+        if mean < 0.15 { darkRun += 1; brightRun = 0 } else if mean > 0.23 { brightRun += 1; darkRun = 0 }
+        let was = night
+        if !night && darkRun > 8 { night = true }
+        if night && brightRun > 8 { night = false }
+        tracker.night = night && flags.autoNight
+        if was != night, let d = captureDevice, (try? d.lockForConfiguration()) != nil {
+            let bias = night && flags.autoNight ? min(d.maxExposureTargetBias, 1.0) : 0
+            d.setExposureTargetBias(bias, completionHandler: nil)
+            d.unlockForConfiguration()
+        }
+    }
+
+    /// Brightened and denoised copy of the frame in a reusable pixel buffer.
+    private func boost(_ image: CIImage, size: CGSize) -> CVPixelBuffer? {
+        if boostPool == nil || boostPoolSize != size {
+            let attrs: [String: Any] = [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferWidthKey as String: Int(size.width),
+                kCVPixelBufferHeightKey as String: Int(size.height),
+                kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any],
+            ]
+            var pool: CVPixelBufferPool?
+            CVPixelBufferPoolCreate(nil, nil, attrs as CFDictionary, &pool)
+            boostPool = pool
+            boostPoolSize = size
+        }
+        guard let pool = boostPool else { return nil }
+        var out: CVPixelBuffer?
+        CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out)
+        guard let buf = out else { return nil }
+        let bright = image
+            .applyingFilter("CINoiseReduction", parameters: ["inputNoiseLevel": 0.03, "inputSharpness": 0.5])
+            .applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: 1.3])
+            .applyingFilter("CIGammaAdjust", parameters: ["inputPower": 0.75])
+            .cropped(to: image.extent)
+        ciContext.render(bright, to: buf)
+        return buf
+    }
+
+    /// Colour signature (4×4 average colours) for re-identification, a few tracks per frame.
+    private func updateAppearances(_ image: CIImage, size: CGSize, time: Double) {
+        let todo = tracker.tracks
+            .filter { t in
+                !t.rejected && t.misses == 0 && t.hits >= 2 &&
+                    (t.appearance == nil || (t.published && time - t.appearanceTime > 0.5))
+            }
+            .sorted { ($0.appearance == nil ? 0 : 1) < ($1.appearance == nil ? 0 : 1) }
+            .prefix(3)
+        for t in todo {
+            let r = Self.ciRect(t.rect.insetBy(dx: t.rect.width * 0.1, dy: t.rect.height * 0.1), size: size)
+                .intersection(image.extent)
+            guard r.width >= 4, r.height >= 4 else { continue }
+            let small = image.cropped(to: r)
+                .transformed(by: CGAffineTransform(translationX: -r.minX, y: -r.minY))
+                .transformed(by: CGAffineTransform(scaleX: 4 / r.width, y: 4 / r.height))
+            var px = [UInt8](repeating: 0, count: 64)
+            ciContext.render(small, toBitmap: &px, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 4, height: 4),
+                             format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+            var cells: [Float] = []
+            for i in stride(from: 0, to: 64, by: 4) {
+                cells += [Float(px[i]) / 255, Float(px[i + 1]) / 255, Float(px[i + 2]) / 255]
+            }
+            let a = Appearance(cells: cells)
+            if t.appearance == nil { t.appearance = a } else { t.appearance?.blend(a) }
+            t.appearanceTime = time
+        }
     }
 
     /// Region around a person for the zoom pass: wider than the body (arms), in the model's aspect ratio.

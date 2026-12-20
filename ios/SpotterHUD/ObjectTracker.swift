@@ -7,6 +7,66 @@ struct Detection {
     let conf: Float
 }
 
+/// 1-D constant-velocity Kalman filter (position and velocity).
+struct Kalman1D {
+    var x: Double
+    var v: Double = 0
+    var p00: Double, p01: Double = 0, p11: Double
+    let q: Double      // how much the velocity may change (process noise)
+
+    init(_ x: Double, q: Double, posVar: Double = 1e-4, velVar: Double = 0.25) {
+        self.x = x
+        self.q = q
+        p00 = posVar
+        p11 = velVar
+    }
+
+    mutating func predict(_ dt: Double) {
+        x += v * dt
+        let dt2 = dt * dt
+        p00 += dt * (2 * p01 + dt * p11) + q * dt2 * dt2 / 4
+        p01 += dt * p11 + q * dt2 * dt / 2
+        p11 += q * dt2
+    }
+
+    mutating func update(_ z: Double, r: Double) {
+        let s = p00 + r
+        guard s > 0 else { return }
+        let k0 = p00 / s, k1 = p01 / s
+        let y = z - x
+        x += k0 * y
+        v += k1 * y
+        let n00 = (1 - k0) * p00, n01 = (1 - k0) * p01, n11 = p11 - k1 * p01
+        p00 = n00; p01 = n01; p11 = n11
+    }
+}
+
+/// Short-lived appearance signature (4×4 grid of average colours) used to give an object its old ID
+/// back after it was hidden for a few seconds. Kept only in memory, for at most 10 s.
+struct Appearance {
+    var cells: [Float]     // 48 values 0…1
+
+    func similarity(_ o: Appearance) -> Float {
+        guard cells.count == o.cells.count, !cells.isEmpty else { return 0 }
+        var d: Float = 0
+        for i in cells.indices { d += abs(cells[i] - o.cells[i]) }
+        return 1 - d / Float(cells.count) * 3   // mean difference of 0.1 per channel → 0.7
+    }
+
+    mutating func blend(_ o: Appearance) {
+        guard cells.count == o.cells.count else { self = o; return }
+        for i in cells.indices { cells[i] = cells[i] * 0.7 + o.cells[i] * 0.3 }
+    }
+}
+
+/// Box drawn in debug mode for a candidate that is not shown (yet).
+struct DebugBox: Identifiable, Equatable {
+    let id: Int
+    let rect: CGRect
+    let text: String
+    let state: String      // WAIT, CHECK, FAILED, LOWCONF, LOST
+}
+
 /// SORT-style tracker: constant-velocity prediction, matching by overlap or (for small and fast
 /// objects) by distance, label voting, and coasting through short occlusions.
 /// A track is shown when it is confirmed either by an independent on-device check (big boxes)
@@ -14,7 +74,7 @@ struct Detection {
 /// Rejected tracks stay alive internally but hidden, so the same false detection does not pop up again.
 final class ObjectTracker {
     final class Track {
-        let id: Int
+        var id: Int
         let kind: ObjectKind
         var code = ""
         var label: String
@@ -28,7 +88,11 @@ final class ObjectTracker {
         var frames = 1
         var labelVotes: [String: Float] = [:]
         var verifyTime: Double = 0
-        let born: Double
+        var kx: Kalman1D, ky: Kalman1D, kw: Kalman1D, kh: Kalman1D
+        var kd: Kalman1D?
+        var appearance: Appearance?
+        var appearanceTime: Double = 0
+        var born: Double
         var lastSeen: Double
         var motionEMA: Double = 0
         var dist: Double?
@@ -67,6 +131,28 @@ final class ObjectTracker {
             self.born = time
             self.lastSeen = time
             self.labelVotes = [det.label: det.conf]
+            kx = Kalman1D(Double(det.rect.midX), q: 0.4)
+            ky = Kalman1D(Double(det.rect.midY), q: 0.4)
+            kw = Kalman1D(Double(det.rect.width), q: 0.05, velVar: 0.01)
+            kh = Kalman1D(Double(det.rect.height), q: 0.05, velVar: 0.01)
+        }
+
+        /// Box from the filter state.
+        func syncRect() {
+            let w = max(0.002, kw.x), h = max(0.002, kh.x)
+            rect = CGRect(x: kx.x - w / 2, y: ky.x - h / 2, width: w, height: h)
+            vel = CGVector(dx: kx.v, dy: ky.v)
+        }
+
+        /// Measurement noise grows with the box size (big boxes jitter more in absolute terms).
+        func correct(_ r: CGRect) {
+            let s = Double(max(r.width, r.height))
+            let rp = pow(0.002 + 0.04 * s, 2), rs = pow(0.003 + 0.06 * s, 2)
+            kx.update(Double(r.midX), r: rp)
+            ky.update(Double(r.midY), r: rp)
+            kw.update(Double(r.width), r: rs)
+            kh.update(Double(r.height), r: rs)
+            syncRect()
         }
 
         var area: CGFloat { rect.width * rect.height }
@@ -124,6 +210,10 @@ final class ObjectTracker {
     }
 
     private(set) var tracks: [Track] = []
+    /// Shown tracks that were lost recently (for re-identification), with the time they were lost.
+    private var lost: [(track: Track, time: Double)] = []
+    /// Dark scene: the detector is less sure, so thresholds are a little lower (and more frames needed).
+    var night = false
     private var counters: [ObjectKind: Int] = [:]
     private var focalPx: Double = 1000
     private var frameWidthPx: Double = 720
@@ -182,15 +272,16 @@ final class ObjectTracker {
     private func stableSmall(_ t: Track) -> Bool {
         let hPx = Double(t.rect.height) * frameHeightPx
         let wPx = Double(t.rect.width) * frameWidthPx
-        let show = ObjectTracker.showConf[t.label, default: 0.6]
+        let show = ObjectTracker.showConf[t.label, default: 0.6] * (night ? 0.9 : 1)
+        let extra = night ? 4 : 0
         switch t.kind {
         case .person:
             // Hands and arms close to the camera are big boxes; far people are small and upright.
             let upright = t.rect.height / max(t.rect.width, 0.001) * 16 / 9 >= 1.2
-            return hPx < 0.28 * frameHeightPx && upright && t.hits >= 10 && t.hitRatio >= 0.45
+            return hPx < 0.28 * frameHeightPx && upright && t.hits >= 10 + extra && t.hitRatio >= 0.45
                 && t.meanConf >= show + 0.03
         case .vehicle, .object:
-            return (wPx < 64 || hPx < 48) && t.hits >= 8 && t.hitRatio >= 0.45 && t.meanConf >= show + 0.05
+            return (wPx < 64 || hPx < 48) && t.hits >= 8 + extra && t.hitRatio >= 0.45 && t.meanConf >= show + 0.05
         }
     }
 
@@ -200,9 +291,13 @@ final class ObjectTracker {
         self.frameWidthPx = frameWidthPx
         self.frameHeightPx = frameHeightPx
         let dets = detections.filter { ObjectTracker.kind(for: $0.label) != nil && $0.conf >= 0.22 }
-        let cdt = CGFloat(dt)
-        let predicted = tracks.map { $0.rect.offsetBy(dx: $0.vel.dx * cdt, dy: $0.vel.dy * cdt) }
-        for t in tracks { t.frames += 1 }
+        // Kalman prediction for every track; matching uses the predicted boxes.
+        for t in tracks {
+            t.frames += 1
+            t.kx.predict(dt); t.ky.predict(dt); t.kw.predict(dt); t.kh.predict(dt)
+            t.syncRect()
+        }
+        let predicted = tracks.map { $0.rect }
 
         // Candidate pairs, best first: overlap, or for small/fast objects closeness relative to the box size.
         var pairs: [(Int, Int, CGFloat)] = []
@@ -232,10 +327,8 @@ final class ObjectTracker {
             usedD.insert(di)
             let t = tracks[ti]
             let d = dets[di]
-            let v = CGVector(dx: (d.rect.midX - t.rect.midX) / cdt, dy: (d.rect.midY - t.rect.midY) / cdt)
-            rawVel[ti] = v
-            t.vel = CGVector(dx: t.vel.dx * 0.7 + v.dx * 0.3, dy: t.vel.dy * 0.7 + v.dy * 0.3)
-            t.rect = ObjectTracker.lerp(t.rect, d.rect, 0.65)
+            t.correct(d.rect)
+            rawVel[ti] = t.vel
             t.conf = t.conf * 0.7 + d.conf * 0.3
             t.confSum += d.conf
             // Label by vote over the track's life (stops car/truck flicker).
@@ -263,13 +356,19 @@ final class ObjectTracker {
         // Unmatched tracks coast along their (slowing) velocity; shown tracks survive short occlusions.
         for (ti, t) in tracks.enumerated() where !usedT.contains(ti) {
             t.misses += 1
-            t.rect = predicted[ti]
-            t.vel = CGVector(dx: t.vel.dx * 0.9, dy: t.vel.dy * 0.9)
+            t.kx.v *= 0.9; t.ky.v *= 0.9; t.kw.v *= 0.8; t.kh.v *= 0.8
+            t.syncRect()
         }
-        tracks.removeAll { t in
+        let expired = tracks.filter { t in
             let keep: Double = t.rejected ? 2.0 : (t.published ? 2.0 : 0.7)
             return time - t.lastSeen > keep || t.rect.maxX < -0.05 || t.rect.minX > 1.05
         }
+        if !expired.isEmpty {
+            let gone = Set(expired.map { $0.id })
+            for t in expired where t.published && !t.rejected && t.appearance != nil { lost.append((t, time)) }
+            tracks.removeAll { gone.contains($0.id) }
+        }
+        lost.removeAll { time - $0.time > 10 }
         // Two tracks on the same object: keep the older one.
         var drop = Set<Int>()
         for i in tracks.indices {
@@ -299,6 +398,14 @@ final class ObjectTracker {
         let egoMoving = (egoSpeed ?? 0) > 1.5
         var out: [TrackSnapshot] = []
         for t in tracks where isVisible(t) {
+            if !t.published, let old = reidentify(t, time: time) {
+                // Same object as one lost a few seconds ago: it gets its old ID and code back.
+                t.id = old.id
+                t.code = old.code
+                t.published = true
+                t.born = old.born
+                if t.verified == nil { t.verified = old.verified }
+            }
             if !t.published {
                 t.published = true
                 let n = (counters[t.kind] ?? 0) + 1
@@ -311,10 +418,47 @@ final class ObjectTracker {
         return out
     }
 
+    /// Looks for a recently lost track that matches in kind, look, size and plausible position.
+    private func reidentify(_ t: Track, time: Double) -> Track? {
+        guard let look = t.appearance else { return nil }
+        var best: (Int, Float)?
+        for (i, l) in lost.enumerated() {
+            let o = l.track
+            guard o.kind == t.kind, ObjectTracker.compatible(o.label, t.label), let ol = o.appearance else { continue }
+            let ratio = t.area / max(o.area, 0.000001)
+            guard ratio > 0.35, ratio < 2.8 else { continue }
+            let gap = time - l.time + 2      // it was coasting for ~2 s before it was dropped
+            let dc = hypot(t.rect.midX - o.rect.midX, (t.rect.midY - o.rect.midY) * 16 / 9)
+            guard Double(dc) < 0.12 + 0.06 * gap else { continue }
+            let sim = look.similarity(ol)
+            if sim >= 0.8, sim > best?.1 ?? 0 { best = (i, sim) }
+        }
+        guard let b = best else { return nil }
+        return lost.remove(at: b.0).track
+    }
+
+    /// Candidates that are not shown, with the reason (debug mode).
+    func debugBoxes(time: Double) -> [DebugBox] {
+        var out: [DebugBox] = []
+        for t in tracks where !(t.published && isVisible(t)) {
+            let show = ObjectTracker.showConf[t.label, default: 0.6] * (night ? 0.9 : 1)
+            let state: String
+            if t.rejected || t.verified == false { state = "FAILED" }
+            else if t.meanConf < show { state = "LOWCONF" }
+            else if t.misses > 0 { state = "LOST" }
+            else if t.hits < 4 { state = "WAIT" }
+            else { state = "CHECK" }
+            let text = String(format: "%@ %.2f H%d R%.1f %@", t.label.uppercased(), t.meanConf, t.hits,
+                              t.hitRatio, state)
+            out.append(DebugBox(id: t.id, rect: t.rect, text: text, state: state))
+        }
+        return out
+    }
+
     private func isVisible(_ t: Track) -> Bool {
         // Once shown, a track stays visible through short gaps (up to ~8 frames).
         guard !t.rejected, t.hits >= 4, t.misses <= (t.published ? 8 : 3),
-              t.meanConf >= ObjectTracker.showConf[t.label, default: 0.6] else { return false }
+              t.meanConf >= ObjectTracker.showConf[t.label, default: 0.6] * (night ? 0.9 : 1) else { return false }
         if t.published { return t.verified != false || t.meanConf >= 0.88 }
         switch t.kind {
         case .person:
@@ -425,12 +569,17 @@ final class ObjectTracker {
         guard hpx > 6, t.rect.minY > 0.005, t.rect.maxY < 0.995 else { return }
         let d = h * focalPx / hpx
         guard d.isFinite, d < 500 else { return }
-        if let old = t.dist {
-            let c = (old - d) / max(dt, 0.001)
-            if c.isFinite { t.closing = (t.closing ?? c) * 0.9 + c * 0.1 }
-            t.dist = old * 0.8 + d * 0.2
+        // Kalman filter on distance: smoother distance and a much steadier approach speed.
+        if var k = t.kd {
+            k.predict(max(dt, 0.001))
+            k.update(d, r: pow(0.08 * d + 0.2, 2))
+            t.kd = k
         } else {
-            t.dist = d
+            t.kd = Kalman1D(d, q: 9, posVar: pow(0.1 * d, 2), velVar: 25)
+        }
+        if let k = t.kd {
+            t.dist = max(0.5, k.x)
+            t.closing = t.hits > 3 ? -k.v : nil
         }
     }
 

@@ -64,7 +64,8 @@ struct HeldItem: Equatable, Identifiable {
     /// Danger level per object class (COCO names and the open-vocabulary hand-held model).
     static func threat(for label: String) -> Int {
         let l = label.lowercased()
-        let high = ["handgun", "pistol", "revolver", "gun", "rifle", "shotgun", "knife", "machete", "axe", "sword"]
+        let high = ["handgun", "pistol", "revolver", "gun", "rifle", "shotgun", "knife", "machete", "axe", "sword",
+                    "dagger"]
         let medium = ["baseball bat", "bat", "crowbar", "hammer", "scissors", "club", "pepper spray"]
         let low = ["bottle", "wine glass", "beer", "can", "cigarette", "lighter", "glass bottle"]
         if high.contains(where: { l.contains($0) }) { return 3 }
@@ -214,6 +215,9 @@ struct FrameOutput {
     var lidarActive = false
     var detMs: Double = 0
     var model = ""
+    var night = false
+    var debug: [DebugBox] = []
+    var weaponModel = false
 }
 
 /// Camera look (applied after the privacy masking).
@@ -357,6 +361,8 @@ final class SharedFlags {
     private var _viewMode = ViewMode.normal
     private var _useLidar = false
     private var _detectMax = true
+    private var _debug = false
+    private var _autoNight = true
 
     var egoSpeed: Double? {
         get { lock.lock(); defer { lock.unlock() }; return _ego }
@@ -392,6 +398,15 @@ final class SharedFlags {
     var detectMax: Bool {
         get { lock.lock(); defer { lock.unlock() }; return _detectMax }
         set { lock.lock(); _detectMax = newValue; lock.unlock() }
+    }
+    /// Show candidates that are not confirmed yet (for tuning).
+    var debug: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _debug }
+        set { lock.lock(); _debug = newValue; lock.unlock() }
+    }
+    var autoNight: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _autoNight }
+        set { lock.lock(); _autoNight = newValue; lock.unlock() }
     }
     var useLidar: Bool {
         get { lock.lock(); defer { lock.unlock() }; return _useLidar }

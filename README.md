@@ -153,7 +153,7 @@ tools/      fake_phone.py (simuliert die App)
 
 - Das Modell sieht das Kamerabild im Hochformat mit 1024×576 Pixeln, also unverzerrt. Standard ist YOLO11m (genau). Ist das iPhone dafür zu langsam, schaltet die App automatisch auf YOLO11s um. Unten rechts steht, welches Modell läuft und wie viele Millisekunden es braucht.
 - Jedes zweite Bild wird zusätzlich die Bildmitte vergrößert untersucht. So werden weit entfernte Autos und Personen am Horizont etwa 1,7-mal größer gesehen.
-- Kurz verdeckte Objekte behalten ihre ID bis zu 2 Sekunden.
+- Ein Kalman-Filter glättet Boxen, Entfernung und Tempo. Kurz verdeckte Objekte behalten ihre ID bis zu 2 Sekunden; danach erkennt die App sie bis zu 10 Sekunden lang an Farbe, Größe und Position wieder (nur im Arbeitsspeicher).
 
 ## Gegen Fehlerkennungen
 
@@ -168,6 +168,17 @@ Ein Treffer wird erst angezeigt, wenn er mehrere Bilder lang stabil ist und best
 - Waffen: Jede bestätigte Person wird zusätzlich vergrößert untersucht (eigenes Modell mit mehreren Namen je Waffe plus YOLO11s). Eine Waffe muss über 1,5 s in mindestens 60 % der Prüfungen nahe einer Hand erkannt werden. Wird an derselben Stelle mindestens genauso oft etwas Harmloses gesehen (Handy, Geldbörse, Fernbedienung …), gewinnt das Harmlose. Dann bekommt die Person ein rotes Gefahrenfeld mit „THREAT // POSSIBLE …“, und das Handy vibriert. Das ist immer ein Hinweis zum Hinschauen, keine Feststellung.
 - Ein Sturz zählt nur, wenn die Person vorher aufrecht war, innerhalb von 1,5 s kippt und mindestens 2 s liegen bleibt.
 - „NO TRANSPONDER“ erscheint erst, wenn ein erkanntes Flugzeug über 5 s keinem ADS-B-Flugzeug in der Nähe zugeordnet werden kann. Kleine Flugzeuge, Segelflieger und Drohnen senden oft kein ADS-B; das ist also kein Beweis für etwas Ungewöhnliches.
+
+## Eigenes Waffenmodell (optional)
+
+Mit `tools/train_weapons.ipynb` lässt sich in Google Colab kostenlos ein eigenes Waffenmodell trainieren (YOLO11s auf Open Images V7: Pistolen, Gewehre, Messer … plus harmlose Verwechslungs-Kandidaten wie Handys). Das Notebook öffnen über
+`https://colab.research.google.com/github/FabioMacht-blip/spotter-hud/blob/main/tools/train_weapons.ipynb`.
+Die fertige `weapons.pt` als Release mit dem Tag `weapon-model` hochladen und den Build neu starten; dann steht unten rechts `+WPN`. Daten: Open Images V7, Annotationen CC BY 4.0.
+
+## Debug-Modus und Nachtmodus
+
+- **Debug** (Einstellungen): graue Boxen zeigen Treffer, die noch nicht angezeigt werden, mit Klasse, Sicherheit, Anzahl Bilder (H), Trefferquote (R) und Grund (WAIT, LOWCONF, CHECK, FAILED, LOST). Die cyanfarbene Box ist die Zoom-Kachel.
+- **Nacht** (automatisch): Bei Dunkelheit hellt die App das Bild für die Erkennung auf, entrauscht es und erhöht die Belichtung; unten rechts steht `NIGHT`.
 
 ## Ideen für später
 
