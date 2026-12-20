@@ -36,7 +36,7 @@ GPS, Tempo, Kompass, Akku, Temperatur          ├─ Wetter, Ort, Sonne, Tempol
 ## Rechtliches und Datenschutz (fest eingebaut)
 
 - **Kennzeichen werden nie ausgelesen oder gespeichert.** Text auf Fahrzeugen wird auf dem Handy erkannt und verpixelt, bevor irgendetwas angezeigt, gesendet oder gespeichert wird.
-- **Keine Gesichtserkennung.** Gesichter und Köpfe von Personen werden verpixelt. Personen werden nur live beschrieben (Kleidungsfarben, Haltung). Alter, Geschlecht oder Identität werden nicht geschätzt. Der Server nimmt für Personen keine Bilder an und sucht nicht nach ihnen.
+- **Keine Gesichtserkennung.** Gesichter und Köpfe von Personen werden verpixelt: eng um das erkannte Gesicht, sonst um den geschätzten Kopf. Der Rest des Bildes bleibt scharf. Einzelne Köpfe können verfehlt werden. Personen werden nur live beschrieben (Kleidungsfarben, Haltung). Alter, Geschlecht oder Identität werden nicht geschätzt. Der Server nimmt für Personen keine Bilder an und sucht nicht nach ihnen.
 - Die Websuche recherchiert nur den Fahrzeug- oder Objekttyp, nie Halter, Fahrer, Kennzeichen oder Standort.
 - Claude bekommt nur die bereits verpixelten Ausschnitte und die Anweisung, keine Kennzeichen und keine Personen zu beschreiben.
 - Wenn du Videos veröffentlichst: Verpixelung prüfen, und auf Privatgelände und bei erkennbaren Personen die DSGVO beachten.
