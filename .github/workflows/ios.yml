@@ -39,6 +39,38 @@ jobs:
           rm -rf yolo11s.mlpackage yolo11s.pt
           ls -la
 
+      - name: Cache hand-held object model
+        id: hand-cache
+        uses: actions/cache@v4
+        with:
+          path: ios/Models/Extra/handheld.mlmodelc
+          key: yoloworld-v2s-handheld-coreml-v1
+
+      # Optional: open-vocabulary YOLO-World with a fixed list of hand-held objects (weapons, phones, headphones ...).
+      # If this export fails the app still builds and falls back to the COCO classes of the main model.
+      - name: Export hand-held object model (optional)
+        if: steps.hand-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        timeout-minutes: 20
+        working-directory: ios/Models/Extra
+        run: |
+          pip install "torch==2.7.1" "torchvision==0.22.1" "numpy<2.3" "coremltools==9.0" ultralytics
+          pip install "git+https://github.com/ultralytics/CLIP.git" || true
+          python - <<'PY'
+          from ultralytics import YOLOWorld
+          classes = ["handgun", "rifle", "knife", "machete", "axe", "baseball bat", "crowbar", "hammer",
+                     "scissors", "smartphone", "headphones", "earbuds", "camera", "bottle", "can", "cup",
+                     "cigarette", "umbrella", "flashlight", "laptop", "book", "wallet", "keys", "shopping bag",
+                     "skateboard", "dog leash", "walking stick", "tablet"]
+          m = YOLOWorld("yolov8s-worldv2.pt")
+          m.set_classes(classes)
+          m.save("handheld.pt")
+          YOLOWorld("handheld.pt").export(format="coreml", nms=True, imgsz=640)
+          PY
+          xcrun coremlcompiler compile handheld.mlpackage .
+          rm -rf handheld.mlpackage *.pt
+          ls -la
+
       - name: Generate Xcode project
         working-directory: ios
         run: |

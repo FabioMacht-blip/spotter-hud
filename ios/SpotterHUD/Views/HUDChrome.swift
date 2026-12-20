@@ -21,8 +21,10 @@ struct HUDChrome: View {
                     ScenePanel()
                     AudioPanel()
                     CrowdPanel()
+                    SecurityPanel()
                 }
                 Spacer()
+                LockPanel()
             }
             .padding(.top, 6)
             Spacer()
@@ -37,6 +39,11 @@ struct HUDChrome: View {
                 }
                 SkyButton(title: "AIR", key: SettingsKey.aircraft)
                 SkyButton(title: "SAT", key: SettingsKey.satellites)
+                HUDButton(title: "ZONE", on: state.editingZones || !state.zones.isEmpty) {
+                    state.editingZones.toggle()
+                }
+                HUDButton(title: state.viewMode == .normal ? "VIEW" : String(state.viewMode.title.prefix(7)),
+                          on: state.viewMode != .normal) { state.cycleViewMode() }
                 Spacer()
                 Text("\(Fmt.n(state.fps)) FPS // \(state.visionEnabled ? "VISION ON" : "VISION OFF")")
                     .font(HUD.mono(8)).foregroundColor(HUD.dim)
@@ -137,6 +144,7 @@ struct HeaderRight: View {
             Text("PLATES \(state.platesMasked)  FACES \(state.facesMasked) MASKED")
             Text("LINK \(state.rttMs.map { "\($0) MS" } ?? "--")  \(state.telemetry.thermal)")
             SkyLine(sky: state.sky)
+            guardLine
             hostLine
         }
         .font(HUD.mono(9))
@@ -144,6 +152,14 @@ struct HeaderRight: View {
         .lineLimit(1)
         .minimumScaleFactor(0.7)
         .shadow(color: .black, radius: 2)
+    }
+
+    @ViewBuilder private var guardLine: some View {
+        if state.armed {
+            Blink(text: "GUARD // ARMED", color: HUD.red).font(HUD.mono(9, .bold))
+        } else {
+            Text("GUARD // STANDBY (HOLD STILL)").foregroundColor(HUD.dim).font(HUD.mono(8))
+        }
     }
 
     @ViewBuilder private var hostLine: some View {
@@ -371,6 +387,157 @@ struct SkyButton: View {
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
                 .overlay(Rectangle().stroke(on ? HUD.green : HUD.dim, lineWidth: 0.8))
+        }
+    }
+}
+
+
+/// Generic small toggle button for the bottom bar.
+struct HUDButton: View {
+    let title: String
+    let on: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(HUD.mono(8, .bold))
+                .foregroundColor(on ? HUD.green : HUD.dim)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .overlay(Rectangle().stroke(on ? HUD.green : HUD.dim, lineWidth: 0.8))
+        }
+    }
+}
+
+/// Guard mode, zone counters, unattended objects, tamper state, view mode, LiDAR.
+struct SecurityPanel: View {
+    @EnvironmentObject var state: AppState
+
+    var body: some View {
+        let sec = state.security
+        let show = !state.zones.isEmpty || !sec.unattended.isEmpty || sec.tamper != nil
+            || state.viewMode != .normal || state.lidarActive
+        if show {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("SECURITY // \(state.armed ? "ARMED" : "STANDBY") // BETA").font(HUD.mono(8, .bold))
+                    .foregroundColor(state.armed ? HUD.red : HUD.dim)
+                ForEach(state.zones) { z in
+                    let st = sec.zoneStats[z.id] ?? ZoneStat()
+                    Text(z.shape == .line ? "WIRE \(z.id)  IN \(st.inCount)  OUT \(st.outCount)"
+                                          : "ZONE \(z.id)  INSIDE \(st.inside)")
+                        .font(HUD.mono(8)).foregroundColor(HUD.white)
+                }
+                ForEach(sec.unattended) { u in
+                    Text("UNATTENDED \(u.label) \(Int(u.seconds)) S").font(HUD.mono(8))
+                        .foregroundColor(u.seconds > 30 ? HUD.red : HUD.amber)
+                }
+                if let t = sec.tamper {
+                    Blink(text: "TAMPER // \(t)", color: HUD.red).font(HUD.mono(8, .bold))
+                }
+                if state.viewMode != .normal {
+                    Text("VIEW // \(state.viewMode.title)").font(HUD.mono(8)).foregroundColor(HUD.green)
+                }
+                if state.lidarActive {
+                    Text("LIDAR // ACTIVE").font(HUD.mono(8)).foregroundColor(HUD.green)
+                }
+            }
+            .padding(5)
+            .background(HUD.panel)
+            .overlay(Rectangle().stroke((state.armed ? HUD.red : HUD.dim).opacity(0.5), lineWidth: 0.5))
+        }
+    }
+}
+
+/// Zoomed picture of the target locked with a double tap.
+struct LockPanel: View {
+    @EnvironmentObject var state: AppState
+
+    var body: some View {
+        if let id = state.lockedId {
+            let t = state.tracks.first { $0.id == id }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    if state.lockLost {
+                        Blink(text: "TARGET LOST", color: HUD.amber)
+                    } else {
+                        Text("TARGET LOCKED").foregroundColor(HUD.red)
+                    }
+                    Spacer()
+                    Button { state.unlock() } label: { Image(systemName: "xmark").foregroundColor(HUD.dim) }
+                }
+                .font(HUD.mono(8, .bold))
+                Color.black
+                    .frame(width: 120, height: 120)
+                    .overlay(Group {
+                        if let img = state.lockImage {
+                            Image(uiImage: img).resizable().scaledToFill()
+                        }
+                    })
+                    .clipped()
+                    .overlay(Crosshair().stroke(HUD.red.opacity(0.7), lineWidth: 1).frame(width: 18, height: 18))
+                    .overlay(Brackets(length: 12).stroke(HUD.red, lineWidth: 1.2))
+                Text(t.map { "\($0.code) // \($0.label.uppercased())" } ?? "--").font(HUD.mono(7))
+                    .foregroundColor(HUD.white).lineLimit(1)
+                if let d = t?.distM {
+                    Text("DIST \(Fmt.n(d, t?.lidar == true ? 1 : 0)) M").font(HUD.mono(7)).foregroundColor(HUD.white)
+                }
+            }
+            .padding(5)
+            .frame(width: 132)
+            .background(HUD.panel)
+            .overlay(Rectangle().stroke(HUD.red.opacity(0.8), lineWidth: 0.8))
+        }
+    }
+}
+
+/// Full-screen editor: drag to draw a tripwire line or a watch area.
+struct ZoneEditor: View {
+    @EnvironmentObject var state: AppState
+    let size: CGSize
+    @State private var shape = Zone.Shape.line
+    @State private var start: CGPoint?
+    @State private var current: CGPoint?
+
+    var body: some View {
+        let mapper = FillMapper(view: size, image: state.imageSize)
+        ZStack {
+            Color.black.opacity(0.25)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 8)
+                    .onChanged { v in
+                        start = v.startLocation
+                        current = v.location
+                    }
+                    .onEnded { v in
+                        let a = mapper.normalized(v.startLocation), b = mapper.normalized(v.location)
+                        if hypot(a.x - b.x, a.y - b.y) > 0.05 { state.addZone(shape, from: a, to: b) }
+                        start = nil
+                        current = nil
+                    })
+            if let s = start, let c = current {
+                if shape == .line {
+                    Path { p in p.move(to: s); p.addLine(to: c) }.stroke(HUD.red, lineWidth: 2)
+                } else {
+                    Path(CGRect(x: min(s.x, c.x), y: min(s.y, c.y), width: abs(s.x - c.x), height: abs(s.y - c.y)))
+                        .stroke(HUD.red, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                }
+            }
+            VStack(spacing: 6) {
+                Text("DRAW \(shape == .line ? "TRIPWIRE: DRAG A LINE" : "WATCH ZONE: DRAG A BOX")")
+                    .font(HUD.mono(10, .bold)).foregroundColor(HUD.white)
+                Text("ALARMS ONLY WHILE THE PHONE IS STILL (GUARD MODE)")
+                    .font(HUD.mono(8)).foregroundColor(HUD.dim)
+                HStack(spacing: 8) {
+                    HUDButton(title: "LINE", on: shape == .line) { shape = .line }
+                    HUDButton(title: "ZONE", on: shape == .area) { shape = .area }
+                    HUDButton(title: "CLEAR", on: false) { state.clearZones() }
+                    HUDButton(title: "DONE", on: true) { state.editingZones = false }
+                }
+            }
+            .padding(8)
+            .background(HUD.panel)
+            .frame(maxHeight: .infinity, alignment: .center)
         }
     }
 }

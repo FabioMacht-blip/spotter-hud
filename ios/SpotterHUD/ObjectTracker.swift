@@ -37,6 +37,8 @@ final class ObjectTracker {
         var rejected = false
         var published = false
         var humanMisses = 0
+        var lidarDist: Double?
+        var lidarTime: Double = 0
 
         // People only (computed on the phone, never stored or sent)
         var upperColor: String?
@@ -67,7 +69,7 @@ final class ObjectTracker {
 
     static let vehicleLabels: Set<String> = ["car", "truck", "bus", "motorcycle", "bicycle", "train"]
     static let objectLabels: Set<String> = ["traffic light", "stop sign", "fire hydrant", "parking meter",
-                                            "bench", "dog", "cat", "bird", "horse"]
+                                            "bench", "dog", "cat", "bird", "horse", "airplane", "kite"]
     /// Things people carry; they are attached to a person instead of getting their own track.
     static let accessoryLabels: Set<String> = ["backpack", "handbag", "umbrella", "suitcase", "tie",
                                                "cell phone", "skateboard", "sports ball"]
@@ -76,12 +78,27 @@ final class ObjectTracker {
     static let startConf: [String: Float] = [
         "car": 0.5, "truck": 0.6, "bus": 0.65, "motorcycle": 0.55, "bicycle": 0.5, "train": 0.8,
         "person": 0.55, "bench": 0.7, "dog": 0.6, "cat": 0.6, "bird": 0.6, "horse": 0.7,
+        "airplane": 0.45, "kite": 0.55,
     ]
     /// Minimum average confidence over the track's life before it is shown.
     static let showConf: [String: Float] = [
         "car": 0.5, "truck": 0.55, "bus": 0.6, "motorcycle": 0.5, "bicycle": 0.45, "train": 0.75,
-        "person": 0.5, "bench": 0.65,
+        "person": 0.5, "bench": 0.65, "airplane": 0.45,
     ]
+
+    /// The 80 classes of the main detector (COCO). Anything else comes from the hand-held model.
+    static let cocoLabels: Set<String> = [
+        "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat", "traffic light",
+        "fire hydrant", "stop sign", "parking meter", "bench", "bird", "cat", "dog", "horse", "sheep", "cow",
+        "elephant", "bear", "zebra", "giraffe", "backpack", "umbrella", "handbag", "tie", "suitcase", "frisbee",
+        "skis", "snowboard", "sports ball", "kite", "baseball bat", "baseball glove", "skateboard", "surfboard",
+        "tennis racket", "bottle", "wine glass", "cup", "fork", "knife", "spoon", "bowl", "banana", "apple",
+        "sandwich", "orange", "broccoli", "carrot", "hot dog", "pizza", "donut", "cake", "chair", "couch",
+        "potted plant", "bed", "dining table", "toilet", "tv", "laptop", "mouse", "remote", "keyboard",
+        "cell phone", "microwave", "oven", "toaster", "sink", "refrigerator", "book", "clock", "vase",
+        "scissors", "teddy bear", "hair drier", "toothbrush",
+    ]
+    static func isCocoLabel(_ l: String) -> Bool { cocoLabels.contains(l) }
 
     /// Typical real-world heights in metres, used for the distance estimate.
     static let realHeight: [String: Double] = [
@@ -278,10 +295,12 @@ final class ObjectTracker {
             }
         }
 
+        let useLidar = t.lidarDist != nil && time - t.lidarTime < 0.5
         return TrackSnapshot(id: t.id, code: t.code, kind: t.kind, label: t.label,
-                             rect: t.rect, conf: t.conf, distM: t.dist, closingMS: t.closing,
+                             rect: t.rect, conf: t.conf, distM: useLidar ? t.lidarDist : t.dist,
+                             closingMS: t.closing,
                              motion: motion, age: time - t.born, person: person,
-                             lateralMS: lateral, predicted: predicted, crossing: crossing)
+                             lateralMS: lateral, predicted: predicted, crossing: crossing, lidar: useLidar)
     }
 
     /// Simple activity guess from body joints and motion.

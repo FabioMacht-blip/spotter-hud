@@ -12,6 +12,8 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.aircraft) private var aircraft = true
     @AppStorage(SettingsKey.satellites) private var satellites = false
     @AppStorage(SettingsKey.starlink) private var starlink = false
+    @AppStorage(SettingsKey.strict) private var strict = true
+    @AppStorage(SettingsKey.lidar) private var lidar = false
 
     var body: some View {
         NavigationView {
@@ -56,10 +58,12 @@ struct SettingsView: View {
                             Toggle("Auch Starlink (sehr viele)", isOn: $starlink)
                         }
                     }
+                    Toggle("Strenge Alarm-Prüfung (weniger Fehlalarme)", isOn: $strict)
+                    Toggle("LiDAR verwenden (Beta, nur Pro-Modelle)", isOn: $lidar)
                 } header: {
                     Text("Extras")
                 } footer: {
-                    Text("Das Geräusch-Radar ordnet Geräusche nur auf dem Handy ein. Es wird nichts aufgenommen, gespeichert oder gesendet, und Sprache wird ignoriert. Für den Himmel fragt der PC öffentliche Flugdaten (ADS-B) und Satellitenbahnen ab; dafür bekommt der Dienst deine ungefähre Position (auf ca. 1 km gerundet).")
+                    Text("Das Geräusch-Radar ordnet Geräusche nur auf dem Handy ein. Es wird nichts aufgenommen, gespeichert oder gesendet, und Sprache wird ignoriert. Für den Himmel fragt der PC öffentliche Flugdaten (ADS-B) und Satellitenbahnen ab; dafür bekommt der Dienst deine ungefähre Position (auf ca. 1 km gerundet). Sicherheits-Alarme (Zonen, Herumlungern, abgestellte Taschen, Kamera-Manipulation) sind nur scharf, wenn das Handy ruhig steht. Waffen werden nur als „POSSIBLE“ markiert – immer selbst hinschauen. LiDAR wirkt nach einem Neustart der App.")
                 }
             }
             .navigationTitle("Spotter")

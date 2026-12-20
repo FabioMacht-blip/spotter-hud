@@ -27,7 +27,7 @@ app = FastAPI(title="Spotter HUD server")
 MAX_JPEG = 3 * 1024 * 1024
 HOST_LOCK_CONF = 0.9
 SKY_INTERVAL = 10
-APP_EVENTS = {"EMERG", "CROSS"}
+APP_EVENTS = {"EMERG", "CROSS", "ZONE", "LOITER", "UNATTENDED", "FALL", "WEAPON", "TAMPER", "UFO"}
 # Tail detection: the same make/model/colour seen as separate tracks this often, over this long,
 # while you drove at least this far and turned at least this often.
 TAIL_SIGHTINGS, TAIL_MIN_S, TAIL_MIN_M, TAIL_TURNS = 3, 240, 1500, 2

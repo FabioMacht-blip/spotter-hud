@@ -38,6 +38,12 @@ struct RootView: View {
             .ignoresSafeArea()
             .allowsHitTesting(false)
             HUDChrome()
+            if state.editingZones {
+                GeometryReader { geo in
+                    ZoneEditor(size: geo.size)
+                }
+                .ignoresSafeArea()
+            }
         }
         .background(Color.black)
         .persistentSystemOverlays(.hidden)

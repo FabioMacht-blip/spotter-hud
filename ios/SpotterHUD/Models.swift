@@ -27,6 +27,79 @@ enum Skeleton {
     ]
 }
 
+/// Security annotations for one track.
+struct TrackSecurity: Equatable {
+    var dwell: Double?            // seconds inside a watch zone
+    var holding: [HeldItem] = []  // objects in the hands, with danger level
+    var fallen = false
+    var zone: String?             // zone the object is in
+}
+
+struct HeldItem: Equatable, Identifiable {
+    let label: String
+    let threat: Int               // 0 none, 1 low, 2 medium, 3 high
+    let conf: Float
+    var id: String { label }
+
+    static let threatNames = ["NONE", "LOW", "MEDIUM", "HIGH"]
+    var threatName: String { HeldItem.threatNames[min(3, max(0, threat))] }
+
+    /// Danger level per object class (COCO names and the open-vocabulary hand-held model).
+    static func threat(for label: String) -> Int {
+        let l = label.lowercased()
+        let high = ["handgun", "pistol", "gun", "rifle", "shotgun", "knife", "machete", "axe", "sword"]
+        let medium = ["baseball bat", "bat", "crowbar", "hammer", "scissors", "club", "pepper spray"]
+        let low = ["bottle", "wine glass", "beer", "can", "cigarette", "lighter", "glass bottle"]
+        if high.contains(where: { l.contains($0) }) { return 3 }
+        if medium.contains(where: { l == $0 || l.contains($0) }) { return 2 }
+        if low.contains(where: { l == $0 || l.contains($0) }) { return 1 }
+        return 0
+    }
+}
+
+/// Tripwire line or watch area drawn by the user (normalized image coordinates).
+struct Zone: Codable, Equatable, Identifiable {
+    enum Shape: String, Codable { case line, area }
+    var id: String
+    var shape: Shape
+    var ax: Double, ay: Double, bx: Double, by: Double
+
+    var a: CGPoint { CGPoint(x: ax, y: ay) }
+    var b: CGPoint { CGPoint(x: bx, y: by) }
+    var rect: CGRect {
+        CGRect(x: min(ax, bx), y: min(ay, by), width: abs(ax - bx), height: abs(ay - by))
+    }
+}
+
+struct ZoneStat: Equatable {
+    var inCount = 0
+    var outCount = 0
+    var inside = 0
+}
+
+/// Bag or suitcase left without a person nearby.
+struct UnattendedItem: Equatable, Identifiable {
+    let id: Int
+    let label: String
+    let rect: CGRect
+    let seconds: Double
+}
+
+/// Security results of one frame.
+struct SecurityFrame: Equatable {
+    var armed = false
+    var zoneStats: [String: ZoneStat] = [:]
+    var unattended: [UnattendedItem] = []
+    var tamper: String?
+    var alerts: [SecAlert] = []
+}
+
+struct SecAlert: Equatable {
+    let key: String
+    let text: String
+    let critical: Bool
+}
+
 /// Short-lived banner in the HUD (tail, crossing person, emergency vehicle).
 struct HUDAlert: Identifiable, Equatable {
     let id = UUID()
@@ -89,6 +162,10 @@ struct TrackSnapshot: Identifiable, Equatable {
     var predicted: CGPoint?
     /// Person or bike heading into the area straight ahead.
     var crossing = false
+    /// Security annotations (see SecurityEngine).
+    var sec = TrackSecurity()
+    /// Distance measured by LiDAR (Pro models) instead of estimated from the box size.
+    var lidar = false
 
     /// Speed over ground. `view` is Claude's view of the vehicle (front = oncoming).
     func groundSpeedKmh(ego: Double?, view: String?) -> Double? {
@@ -116,6 +193,22 @@ struct FrameOutput {
     var focalPx: Double = 1000
     var crowd = CrowdInfo()
     var blueFlash = false
+    var security = SecurityFrame()
+    var lidarActive = false
+}
+
+/// Camera look (applied after the privacy masking).
+enum ViewMode: Int, CaseIterable {
+    case normal, thermal, edge, night, depth
+    var title: String {
+        switch self {
+        case .normal: return "NORMAL"
+        case .thermal: return "THERMAL (SIM)"
+        case .edge: return "EDGE"
+        case .night: return "NIGHT VISION"
+        case .depth: return "LIDAR DEPTH"
+        }
+    }
 }
 
 struct Telemetry: Equatable {
@@ -239,6 +332,11 @@ final class SharedFlags {
     private var _hostScan = false
     private var _sendCrops = true
     private var _sirenUntil: Double = 0
+    private var _armed = false
+    private var _zones: [Zone] = []
+    private var _strict = true
+    private var _viewMode = ViewMode.normal
+    private var _useLidar = false
 
     var egoSpeed: Double? {
         get { lock.lock(); defer { lock.unlock() }; return _ego }
@@ -252,6 +350,29 @@ final class SharedFlags {
         get { lock.lock(); defer { lock.unlock() }; return _sendCrops }
         set { lock.lock(); _sendCrops = newValue; lock.unlock() }
     }
+    /// Phone has been still long enough: security alarms are armed.
+    var armed: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _armed }
+        set { lock.lock(); _armed = newValue; lock.unlock() }
+    }
+    var zones: [Zone] {
+        get { lock.lock(); defer { lock.unlock() }; return _zones }
+        set { lock.lock(); _zones = newValue; lock.unlock() }
+    }
+    /// Stricter confirmation before an alarm (fewer false alarms).
+    var strict: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _strict }
+        set { lock.lock(); _strict = newValue; lock.unlock() }
+    }
+    var viewMode: ViewMode {
+        get { lock.lock(); defer { lock.unlock() }; return _viewMode }
+        set { lock.lock(); _viewMode = newValue; lock.unlock() }
+    }
+    var useLidar: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _useLidar }
+        set { lock.lock(); _useLidar = newValue; lock.unlock() }
+    }
+
     /// Uptime (seconds) until which a siren counts as heard.
     var sirenUntil: Double {
         get { lock.lock(); defer { lock.unlock() }; return _sirenUntil }

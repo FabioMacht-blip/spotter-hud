@@ -11,3 +11,4 @@ ios/Models/*.mlmodelc/
 ios/Models/*.mlpackage/
 ios/Models/*.pt
 .DS_Store
+ios/Models/Extra/*.mlmodelc/

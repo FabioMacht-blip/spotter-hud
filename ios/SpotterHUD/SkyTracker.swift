@@ -15,6 +15,8 @@ struct SkyMarker: Identifiable, Equatable {
 
 /// Places aircraft (public ADS-B data) and satellites in the camera view using the phone's
 /// orientation (CoreMotion, true north) and GPS position. Runs at ~15 Hz on the main thread.
+/// Also tells whether the phone is held still (guard mode for the security rules) – the app has only
+/// one CoreMotion manager, as Apple recommends.
 final class SkyTracker: ObservableObject {
     @Published private(set) var markers: [SkyMarker] = []
     @Published private(set) var aircraftCount = 0
@@ -31,9 +33,24 @@ final class SkyTracker: ObservableObject {
     private var useR = true
 
     // What to show (set by AppState from the settings / HUD buttons)
+    var enabled = true
     var showAircraft = true
     var showSatellites = true
     var showStarlink = false
+
+    /// Projected aircraft (also when hidden) for matching against aircraft the camera sees.
+    private(set) var aircraftPoints: [(name: String, point: CGPoint)] = []
+    private(set) var aircraftFresh = false
+
+    // Guard mode
+    var egoSpeed: Double?
+    var onArmed: ((Bool) -> Void)?
+    var onMoved: (() -> Void)?
+    private var rotEMA = 1.0
+    private var accEMA = 1.0
+    private var stillSince: Date?
+    private var armedSince: Date?
+    private(set) var armed = false
 
     // Inputs set by AppState
     var observer: (lat: Double, lon: Double, alt: Double)?
@@ -56,6 +73,32 @@ final class SkyTracker: ObservableObject {
         markers = []
     }
 
+    private func updateGuard(_ m: CMDeviceMotion) {
+        let rot = (m.rotationRate.x * m.rotationRate.x + m.rotationRate.y * m.rotationRate.y
+                   + m.rotationRate.z * m.rotationRate.z).squareRoot()
+        let acc = (m.userAcceleration.x * m.userAcceleration.x + m.userAcceleration.y * m.userAcceleration.y
+                   + m.userAcceleration.z * m.userAcceleration.z).squareRoot()
+        rotEMA = rotEMA * 0.8 + rot * 0.2
+        accEMA = accEMA * 0.8 + acc * 0.2
+        let now = Date()
+        if armed, let a = armedSince, now.timeIntervalSince(a) > 20, rot > 0.6 {
+            onMoved?()
+        }
+        let moving = rotEMA > 0.12 || accEMA > 0.05 || (egoSpeed ?? 0) > 0.8
+        let still = rotEMA < 0.04 && accEMA < 0.015 && (egoSpeed ?? 0) < 0.5
+        if moving {
+            stillSince = nil
+        } else if still {
+            stillSince = stillSince ?? now
+        }
+        let shouldArm = stillSince.map { now.timeIntervalSince($0) > 8 } ?? false
+        if shouldArm != armed && (shouldArm || moving) {
+            armed = shouldArm
+            armedSince = armed ? now : nil
+            onArmed?(armed)
+        }
+    }
+
     func setAircraft(_ list: [Aircraft]) {
         aircraft = list
         aircraftAt = Date()
@@ -71,8 +114,12 @@ final class SkyTracker: ObservableObject {
     // MARK: projection
 
     private func tick() {
-        guard let m = motion.deviceMotion, let obs = observer else {
+        guard let m = motion.deviceMotion else { return }
+        updateGuard(m)
+        guard enabled, let obs = observer else {
             if !markers.isEmpty { markers = [] }
+            aircraftPoints = []
+            aircraftFresh = false
             return
         }
         let r = m.attitude.rotationMatrix
@@ -88,7 +135,10 @@ final class SkyTracker: ObservableObject {
         var out: [SkyMarker] = []
         let now = Date()
         let dtA = now.timeIntervalSince(aircraftAt)
-        if dtA < 60 && showAircraft {
+        aircraftFresh = dtA < 30
+        var points: [(name: String, point: CGPoint)] = []
+        defer { aircraftPoints = points }
+        if dtA < 60 {
             for ac in aircraft {
                 // Move the aircraft along its track since the data arrived.
                 var lat = ac.lat, lon = ac.lon
@@ -102,6 +152,8 @@ final class SkyTracker: ObservableObject {
                 let ground = (n * n + e * e).squareRoot()
                 let u = (ac.altM ?? 0) - obs.alt - ground * ground / (2 * 6_371_000)   // earth curvature
                 guard let p = project(north: n, east: e, up: u, r: r) else { continue }
+                points.append(((ac.callsign ?? ac.hex).uppercased(), p))
+                guard showAircraft else { continue }
                 var lines: [String] = []
                 lines.append([ac.type, ac.reg].compactMap { $0 }.joined(separator: " // "))
                 var l2: [String] = []

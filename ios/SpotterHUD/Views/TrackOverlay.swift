@@ -16,33 +16,47 @@ struct TrackOverlay: View {
             if state.crowd.count >= 3 {
                 HeatLayer(heat: state.crowd.heat, mapper: mapper)
             }
+            ZoneLayer(zones: state.zones, stats: state.security.zoneStats, armed: state.armed, mapper: mapper)
+            UnattendedLayer(items: state.security.unattended, mapper: mapper)
             BodyLayer(tracks: state.tracks, mapper: mapper)
             ForEach(state.tracks) { t in
                 let r = mapper.rect(t.rect)
-                TrackMarker(track: t, frame: r)
+                TrackMarker(track: t, frame: r, locked: state.lockedId == t.id)
                 TrackLabel(track: t, info: state.vehicleInfo[t.id], detailed: detailed.contains(t.id),
-                           box: r, screen: size, ego: state.telemetry.speed)
+                           box: r, screen: size, ego: state.telemetry.speed, air: state.airMatch[t.id])
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .contentShape(Rectangle())
-        .gesture(SpatialTapGesture().onEnded { event in
-            // Tap on a box (or close to it) opens the dossier; the smallest matching box wins.
-            let hit = state.tracks
-                .map { ($0, mapper.rect($0.rect).insetBy(dx: -14, dy: -14)) }
-                .filter { $0.1.contains(event.location) }
-                .min { $0.1.width * $0.1.height < $1.1.width * $1.1.height }
-            if let t = hit?.0 { state.openDossier(t) }
-        })
+        .gesture(
+            // Double tap locks a target, single tap opens the dossier; the smallest matching box wins.
+            SpatialTapGesture(count: 2).onEnded { event in
+                if let t = hit(event.location, mapper) {
+                    if state.lockedId == t.id { state.unlock() } else { state.lock(t.id) }
+                }
+            }
+            .exclusively(before: SpatialTapGesture().onEnded { event in
+                if let t = hit(event.location, mapper) { state.openDossier(t) }
+            })
+        )
         .animation(.linear(duration: 0.08), value: state.tracks)
+    }
+
+    private func hit(_ p: CGPoint, _ mapper: FillMapper) -> TrackSnapshot? {
+        state.tracks
+            .map { ($0, mapper.rect($0.rect).insetBy(dx: -14, dy: -14)) }
+            .filter { $0.1.contains(p) }
+            .min { $0.1.width * $0.1.height < $1.1.width * $1.1.height }?.0
     }
 }
 
 struct TrackMarker: View {
     let track: TrackSnapshot
     let frame: CGRect
+    var locked = false
 
     var color: Color {
+        if track.sec.fallen || (track.sec.holding.first?.threat ?? 0) >= 2 { return HUD.red }
         switch track.kind {
         case .vehicle: return HUD.white
         case .person: return HUD.amber
@@ -62,6 +76,11 @@ struct TrackMarker: View {
                     .frame(width: 16, height: 16)
                     .position(x: frame.midX, y: frame.midY)
             }
+            if locked {
+                LockReticle()
+                    .frame(width: frame.width + 18, height: frame.height + 18)
+                    .position(x: frame.midX, y: frame.midY)
+            }
         }
     }
 }
@@ -73,6 +92,7 @@ struct TrackLabel: View {
     let box: CGRect
     let screen: CGSize
     var ego: Double?
+    var air: String?
 
     private var speedText: String? {
         guard let v = track.groundSpeedKmh(ego: ego, view: info?.view), v >= 2 else { return nil }
@@ -104,14 +124,27 @@ struct TrackLabel: View {
         if let feats = i?.features, !feats.isEmpty {
             r.append(Row(key: "FEAT", value: feats.prefix(2).joined(separator: ", ").uppercased()))
         }
+        if let d = track.sec.dwell { r.append(Row(key: "DWELL", value: dwellText(d))) }
         r.append(Row(key: "ID", value: idText))
         r.append(Row(key: "PLATE", value: "▮▮▮▮▮▮▮ MASKED"))
         return r
     }
 
+    private func dwellText(_ d: Double) -> String {
+        String(format: "%02d:%02d", Int(d) / 60, Int(d) % 60) + " // ZONE " + (track.sec.zone ?? "?")
+    }
+
     private var personRows: [Row] {
         let p = track.person
-        var r: [Row] = [Row(key: "DIST", value: distText), Row(key: "ACTION", value: p?.posture ?? "--")]
+        var r: [Row] = [Row(key: "DIST", value: distText),
+                        Row(key: "ACTION", value: track.sec.fallen ? "PERSON DOWN" : (p?.posture ?? "--"))]
+        if let top = track.sec.holding.first {
+            let value = track.sec.holding.prefix(2)
+                .map { "\($0.label) \($0.threatName)\($0.threat >= 2 ? "?" : "")" }
+                .joined(separator: ", ")
+            r.append(Row(key: top.threat >= 2 ? "THREAT" : "HOLDS", value: value))
+        }
+        if let d = track.sec.dwell { r.append(Row(key: "DWELL", value: dwellText(d))) }
         if let v = speedText { r.append(Row(key: "SPEED", value: v)) }
         r.append(Row(key: "TOP", value: p?.upper ?? "--"))
         r.append(Row(key: "BOTTOM", value: p?.lower ?? "--"))
@@ -131,7 +164,7 @@ struct TrackLabel: View {
 
     private var distText: String {
         guard let d = track.distM else { return "--" }
-        var s = "~\(Fmt.n(d)) M"
+        var s = track.lidar ? "\(Fmt.n(d, 1)) M LIDAR" : "~\(Fmt.n(d)) M"
         if let c = track.closingMS, abs(c) > 0.5 {
             s += c > 0 ? "  ▼ \(Fmt.n(c, 1)) M/S" : "  ▲ \(Fmt.n(-c, 1)) M/S"
         }
@@ -155,8 +188,11 @@ struct TrackLabel: View {
         case .vehicle:
             return "\(track.code) // \(info?.title ?? track.label.uppercased())"
         case .person:
+            if track.sec.fallen { return "\(track.code) // PERSON DOWN" }
+            if let h = track.sec.holding.first, h.threat >= 2 { return "\(track.code) // POSSIBLE \(h.label)" }
             return "\(track.code) // PERSON"
         case .object:
+            if let a = air { return "OBJ // \(track.label.uppercased()) // \(a)" }
             return "OBJ // \(track.label.uppercased())"
         }
     }
@@ -164,8 +200,9 @@ struct TrackLabel: View {
     private var titleColor: Color {
         switch track.kind {
         case .vehicle: return info?.title != nil ? HUD.white : HUD.amber
-        case .person: return HUD.amber
-        case .object: return HUD.green
+        case .person:
+            return track.sec.fallen || (track.sec.holding.first?.threat ?? 0) >= 2 ? HUD.red : HUD.amber
+        case .object: return air == "NO TRANSPONDER" ? HUD.red : HUD.green
         }
     }
 
@@ -277,6 +314,86 @@ struct HeatLayer: View {
                     let r = mapper.rect(CGRect(x: CGFloat(col) * w, y: CGFloat(row) * h, width: w, height: h))
                     ctx.fill(Path(r), with: .color(HUD.red.opacity(Double(v) * 0.35)))
                 }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+
+/// Rotating red brackets around a locked target.
+struct LockReticle: View {
+    var body: some View {
+        TimelineView(.animation) { ctx in
+            let a = ctx.date.timeIntervalSinceReferenceDate
+            ZStack {
+                Brackets(length: 22).stroke(HUD.red, lineWidth: 2.2)
+                Rectangle().stroke(HUD.red.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [4, 6],
+                                                                               dashPhase: CGFloat(a * 30)))
+                Text("LOCKED").font(HUD.mono(8, .bold)).foregroundColor(HUD.red)
+                    .padding(.horizontal, 3).background(Color.black.opacity(0.7))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .offset(y: 12)
+            }
+        }
+    }
+}
+
+/// Tripwires and watch areas with their counters.
+struct ZoneLayer: View {
+    let zones: [Zone]
+    let stats: [String: ZoneStat]
+    let armed: Bool
+    let mapper: FillMapper
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(zones) { z in
+                let st = stats[z.id] ?? ZoneStat()
+                let color = armed ? HUD.red : HUD.dim
+                switch z.shape {
+                case .line:
+                    let a = mapper.point(z.a), b = mapper.point(z.b)
+                    Path { p in p.move(to: a); p.addLine(to: b) }
+                        .stroke(color, style: StrokeStyle(lineWidth: 2, dash: [8, 4]))
+                    Text("TRIPWIRE \(z.id)  IN \(st.inCount)  OUT \(st.outCount)\(armed ? "" : "  // PAUSED")")
+                        .font(HUD.mono(8, .bold)).foregroundColor(color)
+                        .padding(2).background(Color.black.opacity(0.6))
+                        .position(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 12)
+                case .area:
+                    let r = mapper.rect(z.rect)
+                    Rectangle().fill(color.opacity(0.08))
+                        .overlay(Rectangle().stroke(color, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
+                        .frame(width: r.width, height: r.height)
+                        .position(x: r.midX, y: r.midY)
+                    Text("ZONE \(z.id)  INSIDE \(st.inside)\(armed ? "" : "  // PAUSED")")
+                        .font(HUD.mono(8, .bold)).foregroundColor(color)
+                        .padding(2).background(Color.black.opacity(0.6))
+                        .position(x: r.minX + 60, y: r.minY + 8)
+                }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// Bags left alone, with a running timer.
+struct UnattendedLayer: View {
+    let items: [UnattendedItem]
+    let mapper: FillMapper
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(items) { it in
+                let r = mapper.rect(it.rect)
+                let color = it.seconds > 30 ? HUD.red : HUD.amber
+                Rectangle().stroke(color, style: StrokeStyle(lineWidth: 2, dash: [5, 3]))
+                    .frame(width: r.width + 8, height: r.height + 8)
+                    .position(x: r.midX, y: r.midY)
+                Text(String(format: "UNATTENDED %@ // %02d:%02d", it.label, Int(it.seconds) / 60, Int(it.seconds) % 60))
+                    .font(HUD.mono(8, .bold)).foregroundColor(color)
+                    .padding(2).background(Color.black.opacity(0.7))
+                    .position(x: r.midX, y: r.maxY + 14)
             }
         }
         .allowsHitTesting(false)

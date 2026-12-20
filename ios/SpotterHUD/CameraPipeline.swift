@@ -17,7 +17,8 @@ final class ThresholdProvider: MLFeatureProvider {
 
 /// Camera → object detection → tracking → verification → privacy masking → display.
 /// Everything except the final hand-off runs on one serial queue.
-final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
+    AVCaptureDepthDataOutputDelegate {
     let session = AVCaptureSession()
     let flags: SharedFlags
 
@@ -46,6 +47,24 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private let poseRequest = VNDetectHumanBodyPoseRequest()
     private let verifyRequest = VNClassifyImageRequest()
     private let tracker = ObjectTracker()
+    private let security = SecurityEngine()
+    /// Optional open-vocabulary model for objects in hands (weapons, headphones, ...), built by CI if possible.
+    private var handRequest: VNCoreMLRequest?
+    private var lastHandDets: [Detection] = []
+    private var lastZones: [Zone] = []
+    // LiDAR (Pro models, opt-in)
+    private let depthOutput = AVCaptureDepthDataOutput()
+    private var latestDepth: CVPixelBuffer?
+    private var depthRotated = false
+    private var lidarActive = false
+    private lazy var ironbow: CIImage = CameraPipeline.gradient([
+        (0.0, (0.0, 0.0, 0.05)), (0.25, (0.35, 0.0, 0.55)), (0.5, (0.85, 0.1, 0.25)),
+        (0.7, (1.0, 0.5, 0.0)), (0.9, (1.0, 0.9, 0.2)), (1.0, (1.0, 1.0, 1.0)),
+    ])
+    private lazy var depthRamp: CIImage = CameraPipeline.gradient([
+        (0.0, (1.0, 0.1, 0.1)), (0.25, (1.0, 0.8, 0.0)), (0.5, (0.2, 1.0, 0.3)),
+        (0.75, (0.0, 0.6, 1.0)), (1.0, (0.2, 0.0, 0.6)),
+    ])
 
     private var configured = false
     private var frameIndex = 0
@@ -132,14 +151,62 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         } catch {
             onStatus?("MODELL-FEHLER: \(error.localizedDescription)")
         }
+        // Optional second model; the app works without it (then only COCO classes are recognised in hands).
+        if let url = Bundle.main.url(forResource: "handheld", withExtension: "mlmodelc", subdirectory: "Extra"),
+           let ml = try? MLModel(contentsOf: url),
+           let vn = try? VNCoreMLModel(for: ml) {
+            vn.featureProvider = ThresholdProvider(iou: 0.45, confidence: 0.3)
+            let req = VNCoreMLRequest(model: vn)
+            req.imageCropAndScaleOption = .scaleFill
+            handRequest = req
+        }
+    }
+
+    /// LiDAR camera with a ~720p video format that also delivers depth, if this iPhone has one.
+    private func setUpLidar() -> AVCaptureDevice? {
+        guard let d = AVCaptureDevice.default(.builtInLiDARDepthCamera, for: .video, position: .back) else { return nil }
+        let candidates = d.formats.filter { !$0.supportedDepthDataFormats.isEmpty }
+        func dims(_ f: AVCaptureDevice.Format) -> CMVideoDimensions {
+            CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+        }
+        guard let fmt = candidates.min(by: { a, b in
+            let da = dims(a), db = dims(b)
+            let sa = abs(Int(da.width) - 1280) + (da.width * 9 == da.height * 16 ? 0 : 200)
+            let sb = abs(Int(db.width) - 1280) + (db.width * 9 == db.height * 16 ? 0 : 200)
+            return sa < sb
+        }) else { return nil }
+        let depthFormats = fmt.supportedDepthDataFormats.filter {
+            let t = CMFormatDescriptionGetMediaSubType($0.formatDescription)
+            return t == kCVPixelFormatType_DepthFloat32 || t == kCVPixelFormatType_DepthFloat16
+        }
+        guard let dfmt = depthFormats.max(by: { dims($0).width < dims($1).width }) else { return nil }
+        do {
+            try d.lockForConfiguration()
+            d.activeFormat = fmt
+            d.activeDepthDataFormat = dfmt
+            d.unlockForConfiguration()
+        } catch {
+            return nil
+        }
+        let w = Double(dims(fmt).width)
+        let fov = Double(fmt.videoFieldOfView)
+        if fov > 1 { focalPx = (w / 2) / tan(fov * .pi / 360.0) }
+        return d
     }
 
     private func configure() {
         session.beginConfiguration()
         defer { session.commitConfiguration() }
-        session.sessionPreset = .hd1280x720
-        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
-              let input = try? AVCaptureDeviceInput(device: device),
+        var chosen: AVCaptureDevice?
+        if flags.useLidar, let d = setUpLidar() {
+            session.sessionPreset = .inputPriority
+            chosen = d
+            lidarActive = true
+        } else {
+            session.sessionPreset = .hd1280x720
+            chosen = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+        }
+        guard let device = chosen, let input = try? AVCaptureDeviceInput(device: device),
               session.canAddInput(input) else {
             onStatus?("KEINE KAMERA")
             return
@@ -158,9 +225,32 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             }
             if conn.isVideoStabilizationSupported { conn.preferredVideoStabilizationMode = .standard }
         }
-        // Horizontal FOV of the sensor = vertical FOV of the portrait image (1280 px long side).
-        let fov = Double(device.activeFormat.videoFieldOfView)
-        if fov > 1 { focalPx = 640.0 / tan(fov * .pi / 360.0) }
+        if lidarActive {
+            depthOutput.isFilteringEnabled = true
+            depthOutput.alwaysDiscardsLateDepthData = true
+            if session.canAddOutput(depthOutput) {
+                session.addOutput(depthOutput)
+                depthOutput.setDelegate(self, callbackQueue: queue)
+                if #available(iOS 17.0, *), let c = depthOutput.connection(with: .depthData),
+                   c.isVideoRotationAngleSupported(90) {
+                    c.videoRotationAngle = 90
+                    depthRotated = true
+                }
+            } else {
+                lidarActive = false
+            }
+        } else {
+            // Horizontal FOV of the sensor = vertical FOV of the portrait image (1280 px long side).
+            let fov = Double(device.activeFormat.videoFieldOfView)
+            if fov > 1 { focalPx = 640.0 / tan(fov * .pi / 360.0) }
+        }
+    }
+
+    func depthDataOutput(_ output: AVCaptureDepthDataOutput, didOutput depthData: AVDepthData,
+                         timestamp: CMTime, connection: AVCaptureConnection) {
+        let d = depthData.depthDataType == kCVPixelFormatType_DepthFloat32
+            ? depthData : depthData.converting(toDepthDataType: kCVPixelFormatType_DepthFloat32)
+        latestDepth = d.depthDataMap
     }
 
     // MARK: per frame
@@ -187,6 +277,9 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         if doScene { requests.append(sceneRequest); lastSceneTS = ts }
         let doPose = frameIndex % 2 == 0 && tracker.tracks.contains { $0.kind == .person && $0.verified == true }
         if doPose { requests.append(poseRequest) }
+        let doHand = handRequest != nil && frameIndex % 3 == 1 &&
+            tracker.tracks.contains { $0.kind == .person && $0.verified == true }
+        if doHand, let h = handRequest { requests.append(h) }
         let handler = VNImageRequestHandler(cvPixelBuffer: pb, orientation: .up, options: [:])
         try? handler.perform(requests)
 
@@ -195,6 +288,15 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                 guard let top = obs.labels.first else { return nil }
                 return Detection(rect: Self.topLeft(obs.boundingBox), label: top.identifier, conf: top.confidence)
             }
+
+        if doHand {
+            lastHandDets = (handRequest?.results as? [VNRecognizedObjectObservation] ?? []).compactMap { obs in
+                guard let top = obs.labels.first else { return nil }
+                return Detection(rect: Self.topLeft(obs.boundingBox), label: top.identifier, conf: top.confidence)
+            }
+        } else if !tracker.tracks.contains(where: { $0.kind == .person }) {
+            lastHandDets = []
+        }
 
         // 2. Tracking (accessories are attached to people afterwards)
         var snaps = tracker.update(all, time: ts, dt: dt, focalPx: focalPx,
@@ -210,9 +312,24 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         attachAccessories(all, time: ts)
         if doPose { assignPoses(time: ts) }
         if doMask { updateCrowd() }
-        if frameIndex % 2 == 0 { updateBlueLight(original, size: size) }
-        if changed || doPose || frameIndex % 10 == 0 {
+        var luma: (mean: Double, edge: Double)?
+        if frameIndex % 2 == 0 { luma = updateBlueLight(original, size: size) }
+        if lidarActive { measureLidar(time: ts) }
+        if changed || doPose || lidarActive || frameIndex % 10 == 0 {
             snaps = tracker.snapshots(time: ts, egoSpeed: flags.egoSpeed)
+        }
+
+        // 3b. Security rules (zones, loitering, bags, falls, objects in hands, tamper)
+        let zones = flags.zones
+        if zones != lastZones {
+            lastZones = zones
+            security.resetZones()
+        }
+        let (secFrame, perTrack) = security.process(
+            tracks: tracker.tracks, detections: all, handDetections: lastHandDets, time: ts,
+            armed: flags.armed, zones: zones, strict: flags.strict, luma: luma)
+        for i in snaps.indices {
+            if let sec = perTrack[snaps[i].id] { snaps[i].sec = sec }
         }
 
         // 4. Privacy masks: faces, text (= plates) on vehicles, heads of people
@@ -238,6 +355,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                 image = pixellated.cropped(to: r).composited(over: image)
             }
         }
+        image = applyViewMode(image, gray: original, size: size)
         guard let cg = ciContext.createCGImage(image, from: CGRect(origin: .zero, size: size)) else { return }
         frameLock.lock()
         latestFrame = cg
@@ -266,7 +384,8 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         }
 
         onFrame?(FrameOutput(tracks: snaps, platesMasked: platesMasked, facesMasked: facesMasked,
-                             fps: fpsEMA, imageSize: size, focalPx: focalPx, crowd: crowd, blueFlash: blueFlash))
+                             fps: fpsEMA, imageSize: size, focalPx: focalPx, crowd: crowd, blueFlash: blueFlash,
+                             security: secFrame, lidarActive: lidarActive))
     }
 
     // MARK: verification
@@ -287,6 +406,9 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             "cat": ["cat", "feline", "kitten", "animal", "pet"],
             "bird": ["bird", "animal", "pigeon", "crow"],
             "horse": ["horse", "equine", "animal", "equestrian"],
+            "airplane": ["aircraft", "airplane", "airliner", "jet", "aviation", "airport", "sky", "plane",
+                         "helicopter", "glider", "blue_sky", "cloudy", "cloud", "contrail"],
+            "kite": ["kite", "sky", "cloud", "paraglider", "parachute", "drone"],
             "traffic light": ["traffic", "signal", "light", "street", "road", "intersection"],
             "stop sign": ["sign", "signage", "traffic", "street", "road"],
             "fire hydrant": ["hydrant", "street", "sidewalk"],
@@ -400,7 +522,8 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
 
     /// Counts saturated bright blue pixels in a small copy of the frame. Flashing blue lights make
     /// that share jump up and down several times a second; blue sky or a blue car stays steady.
-    private func updateBlueLight(_ image: CIImage, size: CGSize) {
+    @discardableResult
+    private func updateBlueLight(_ image: CIImage, size: CGSize) -> (mean: Double, edge: Double) {
         let w = 48, h = 86
         let scaled = image.transformed(by: CGAffineTransform(scaleX: CGFloat(w) / size.width,
                                                                y: CGFloat(h) / size.height))
@@ -408,21 +531,162 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         ciContext.render(scaled, toBitmap: &px, rowBytes: w * 4, bounds: CGRect(x: 0, y: 0, width: w, height: h),
                          format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
         var blue = 0
+        var lum = [Double](repeating: 0, count: w * h)
         for i in stride(from: 0, to: px.count, by: 4) {
             let r = Int(px[i]), g = Int(px[i + 1]), b = Int(px[i + 2])
             if b > 170 && b > r * 3 / 2 + 20 && b > g + 25 { blue += 1 }
+            lum[i / 4] = (0.299 * Double(r) + 0.587 * Double(g) + 0.114 * Double(b)) / 255
         }
+        // Brightness and edge energy for the tamper check.
+        let mean = lum.reduce(0, +) / Double(lum.count)
+        var edge = 0.0
+        for y in 0..<(h - 1) {
+            for x in 0..<(w - 1) {
+                let i = y * w + x
+                edge += abs(lum[i + 1] - lum[i]) + abs(lum[i + w] - lum[i])
+            }
+        }
+        edge /= Double((w - 1) * (h - 1))
+        let stats = (mean: mean, edge: edge)
         blueSeries.append(Double(blue) / Double(w * h))
         if blueSeries.count > 30 { blueSeries.removeFirst() }   // ~2 s at 15 samples/s
         guard blueSeries.count >= 20, let hi = blueSeries.max(), let lo = blueSeries.min(), hi > 0.004,
               hi - lo > 0.003 else {
             blueFlash = false
-            return
+            return stats
         }
         let mid = (hi + lo) / 2
         var rises = 0
         for i in 1..<blueSeries.count where blueSeries[i - 1] < mid && blueSeries[i] >= mid { rises += 1 }
         blueFlash = rises >= 3
+        return stats
+    }
+
+    // MARK: LiDAR
+
+    /// Median LiDAR depth in the middle of every box (Pro models only).
+    private func measureLidar(time: Double) {
+        guard let buf = latestDepth else { return }
+        CVPixelBufferLockBaseAddress(buf, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buf, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buf) else { return }
+        let bw = CVPixelBufferGetWidth(buf), bh = CVPixelBufferGetHeight(buf)
+        let row = CVPixelBufferGetBytesPerRow(buf)
+        func depth(_ x: CGFloat, _ y: CGFloat) -> Float? {
+            // Portrait image point → depth map point (the map is landscape unless the connection rotated it).
+            let u = depthRotated ? x : y
+            let v = depthRotated ? y : 1 - x
+            let px = min(bw - 1, max(0, Int(u * CGFloat(bw))))
+            let py = min(bh - 1, max(0, Int(v * CGFloat(bh))))
+            let val = base.advanced(by: py * row).assumingMemoryBound(to: Float32.self)[px]
+            return val.isFinite && val > 0.2 && val < 15 ? val : nil
+        }
+        for t in tracker.tracks where t.misses == 0 {
+            let inner = t.rect.insetBy(dx: t.rect.width * 0.3, dy: t.rect.height * 0.3)
+            var vals: [Float] = []
+            for i in 0..<5 {
+                for j in 0..<5 {
+                    let x = inner.minX + inner.width * CGFloat(i) / 4
+                    let y = inner.minY + inner.height * CGFloat(j) / 4
+                    if let d = depth(x, y) { vals.append(d) }
+                }
+            }
+            guard vals.count >= 8 else { continue }
+            let m = Double(vals.sorted()[vals.count / 2])
+            t.lidarDist = t.lidarDist.map { $0 * 0.7 + m * 0.3 } ?? m
+            t.lidarTime = time
+        }
+    }
+
+    // MARK: view modes
+
+    private func applyViewMode(_ image: CIImage, gray original: CIImage, size: CGSize) -> CIImage {
+        let extent = image.extent
+        switch flags.viewMode {
+        case .normal:
+            return image
+        case .thermal:
+            // Not a real thermal camera: brightness mapped to an "ironbow" palette.
+            return image
+                .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0, kCIInputContrastKey: 1.35])
+                .applyingFilter("CIColorMap", parameters: ["inputGradientImage": ironbow])
+                .cropped(to: extent)
+        case .edge:
+            let edges = image.applyingFilter("CIEdges", parameters: [kCIInputIntensityKey: 6.0])
+                .applyingFilter("CIColorMatrix", parameters: [
+                    "inputRVector": CIVector(x: 0.1, y: 0.1, z: 0.1, w: 0),
+                    "inputGVector": CIVector(x: 0.4, y: 0.9, z: 0.4, w: 0),
+                    "inputBVector": CIVector(x: 0.1, y: 0.2, z: 0.1, w: 0),
+                ])
+            let dark = image.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: -2.8])
+            return edges.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: dark])
+                .cropped(to: extent)
+        case .night:
+            let green = image
+                .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0, kCIInputContrastKey: 1.25])
+                .applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: 1.2])
+                .applyingFilter("CIColorMatrix", parameters: [
+                    "inputRVector": CIVector(x: 0.15, y: 0.15, z: 0.15, w: 0),
+                    "inputGVector": CIVector(x: 0.35, y: 0.55, z: 0.1, w: 0),
+                    "inputBVector": CIVector(x: 0.1, y: 0.15, z: 0.05, w: 0),
+                ])
+            let noise = CIFilter(name: "CIRandomGenerator")?.outputImage?
+                .transformed(by: CGAffineTransform(translationX: CGFloat.random(in: 0...500),
+                                                   y: CGFloat.random(in: 0...500)))
+                .applyingFilter("CIColorMatrix", parameters: [
+                    "inputRVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+                    "inputGVector": CIVector(x: 0.12, y: 0, z: 0, w: 0),
+                    "inputBVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+                    "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+                ])
+            var out = green
+            if let n = noise {
+                out = n.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: green])
+            }
+            return out.applyingFilter("CIVignette", parameters: [kCIInputIntensityKey: 1.4, kCIInputRadiusKey: 2.0])
+                .cropped(to: extent)
+        case .depth:
+            guard let buf = latestDepth else { return image }
+            var d = CIImage(cvPixelBuffer: buf)
+            if !depthRotated { d = d.oriented(.right) }
+            d = d.transformed(by: CGAffineTransform(scaleX: size.width / d.extent.width,
+                                                    y: size.height / d.extent.height))
+            let s: CGFloat = 1.0 / 8.0   // 0 … 8 m across the colour ramp
+            let colored = d
+                .applyingFilter("CIColorMatrix", parameters: [
+                    "inputRVector": CIVector(x: s, y: 0, z: 0, w: 0),
+                    "inputGVector": CIVector(x: s, y: 0, z: 0, w: 0),
+                    "inputBVector": CIVector(x: s, y: 0, z: 0, w: 0),
+                    "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+                ])
+                .applyingFilter("CIColorClamp")
+                .applyingFilter("CIColorMap", parameters: ["inputGradientImage": depthRamp])
+                .applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0.7)])
+            let base = image.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0])
+            return colored.applyingFilter("CISourceOverCompositing", parameters: [kCIInputBackgroundImageKey: base])
+                .cropped(to: extent)
+        }
+    }
+
+    /// 256×1 colour ramp for CIColorMap.
+    static func gradient(_ stops: [(Double, (Double, Double, Double))]) -> CIImage {
+        var px = [UInt8](repeating: 255, count: 256 * 4)
+        for i in 0..<256 {
+            let t = Double(i) / 255
+            var a = stops[0], b = stops[stops.count - 1]
+            for k in 0..<(stops.count - 1) where stops[k].0 <= t && t <= stops[k + 1].0 {
+                a = stops[k]; b = stops[k + 1]
+            }
+            let (ta, ca) = a, (tb, cb) = b
+            let (ra, ga, ba) = ca, (rb, gb, bb) = cb
+            let f = tb > ta ? (t - ta) / (tb - ta) : 0
+            px[i * 4] = UInt8(max(0, min(255, 255 * (ra + (rb - ra) * f))))
+            px[i * 4 + 1] = UInt8(max(0, min(255, 255 * (ga + (gb - ga) * f))))
+            px[i * 4 + 2] = UInt8(max(0, min(255, 255 * (ba + (bb - ba) * f))))
+        }
+        let data = Data(px)
+        return CIImage(bitmapData: data, bytesPerRow: 256 * 4, size: CGSize(width: 256, height: 1),
+                       format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
     }
 
     private func describePeople(image: CIImage, size: CGSize) {

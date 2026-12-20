@@ -27,6 +27,12 @@ struct FillMapper {
         CGPoint(x: offset.x + n.x * image.width * scale, y: offset.y + n.y * image.height * scale)
     }
 
+    /// View point → normalized image point (inverse of `point`).
+    func normalized(_ v: CGPoint) -> CGPoint {
+        CGPoint(x: min(1, max(0, (v.x - offset.x) / (image.width * scale))),
+                y: min(1, max(0, (v.y - offset.y) / (image.height * scale))))
+    }
+
     func rect(_ n: CGRect) -> CGRect {
         CGRect(x: offset.x + n.minX * image.width * scale,
                y: offset.y + n.minY * image.height * scale,

@@ -28,6 +28,8 @@ GPS, Tempo, Kompass, Akku, Temperatur          ├─ Wetter, Ort, Sonne, Tempol
 | Über Claude (pro Fahrzeug, einmal) | Marke, Modell, Generation, Baujahre, Farbe, Karosserie, Fahrzeugklasse, Antrieb, Zustand, Ansicht, Ausstattung (Dachreling, Anhängerkupplung …), Parkt/Fährt-Schätzung, Sicherheit der Erkennung |
 | Eigenes Auto (Host-Scan) | Hinweise aus dem Innenraum (Lenkradlogo, Tacho, Display …) bis zur sicheren Erkennung |
 | Umgebung | Temperatur, gefühlte Temperatur, Wetter, Regenwahrscheinlichkeit, Wind, Feuchte, Bewölkung, Sonnenhöhe und -richtung, Sonnenuntergang, Restlicht, Straße, Ortsteil, PLZ, Tempolimit, Straßentyp, Spuren, Belag |
+| Sicherheit (Beta) | Wachmodus, Stolperdraht-Linien und Zonen mit Zählern, Herumlungern (> 60 s in einer Zone), abgestellte Taschen, gestürzte Person, Kamera-Manipulation (Linse abgedeckt, Bild unscharf), Gegenstände in der Hand mit Gefahrenstufe, Ziel-Verfolgung mit Zoom-Fenster, Flugobjekt ohne Transponder |
+| Ansichten | Wärmebild-Simulation (kein echtes Wärmebild), Kanten-Ansicht, Nachtsicht, LiDAR-Tiefenbild (nur Pro-Modelle) |
 | Handy | Position, Genauigkeit, Tempo, Fahrtrichtung, Kompass, Höhe, Akku, Temperaturzustand |
 
 ## Rechtliches und Datenschutz (fest eingebaut)
@@ -40,6 +42,7 @@ GPS, Tempo, Kompass, Akku, Temperatur          ├─ Wetter, Ort, Sonne, Tempol
 - Das Geräusch-Radar ordnet Geräusche nur auf dem Handy ein. Es wird nichts aufgenommen, gespeichert oder gesendet; Sprach-Klassen werden verworfen.
 - Die Verfolger-Erkennung merkt sich Marke, Modell und Farbe nur im Arbeitsspeicher der laufenden Sitzung. Fahrzeuge werden nicht über Tage hinweg verfolgt.
 - Für den Himmel sendet der Server deine auf ca. 1 km gerundete Position an adsb.lol bzw. airplanes.live. Satellitenbahnen kommen von CelesTrak und werden lokal berechnet.
+- Sicherheits-Alarme laufen nur auf dem Handy. Gegenstände in der Hand werden nur live angezeigt; zu Personen wird dabei nichts gespeichert oder an Claude gesendet. Ein „POSSIBLE WEAPON“ ist ein Hinweis zum Hinschauen, keine Feststellung.
 - Wetter, Ort und Tempolimit fragt der Server bei Open-Meteo, Nominatim und Overpass (OpenStreetMap) ab. Diese Dienste sehen dabei deine Position. Abschalten mit `SPOTTER_LOOKUPS=0`.
 
 ## 1. PC-Server einrichten
@@ -118,6 +121,11 @@ Hinweis: Bei privaten Repositories zählen Mac-Builds gegen das kostenlose Actio
 - **Detailansicht und Websuche:** Auf eine Box oder ein Bild unter „Recent Reads“ tippen. Es öffnet sich alles, was die App über das Objekt weiß. Mit **Im Internet nachschlagen** sucht der Server im Netz (braucht Claude-Zugang).
 - **Himmel:** Handy in den Himmel halten. Flugzeuge erscheinen als Raute, die ISS mit Fadenkreuz, Satelliten als Kreis. Der Kompass sollte kalibriert sein (einmal eine Acht in die Luft zeichnen). Die Satellitenbahnen lädt der Server beim ersten Mal im Hintergrund, das kann 1–2 Minuten dauern.
 - **Geräusch-Radar und Himmel** lassen sich in den Einstellungen unter „Extras“ abschalten.
+- **Wachmodus:** Handy ruhig hinstellen (Stativ, Halterung). Nach etwa 8 Sekunden ohne Bewegung steht oben rechts **GUARD // ARMED**. Erst dann sind Zonen, Herumlungern, abgestellte Taschen und Kamera-Manipulation scharf. Sobald du das Handy bewegst, ist der Wachmodus wieder aus.
+- **Zonen:** Unten auf **ZONE** tippen, **LINE** (Stolperdraht) oder **ZONE** (Rechteck) wählen und mit dem Finger ziehen. **CLEAR** löscht alle, **DONE** beendet das Zeichnen.
+- **Ziel verfolgen:** Doppelt auf eine Box tippen. Oben rechts erscheint ein Zoom-Fenster (**TARGET LOCKED**). Nochmal doppelt tippen oder auf ✕ beendet es.
+- **Ansicht:** **VIEW** schaltet durch Normal, Wärmebild-Simulation, Kanten und Nachtsicht (mit LiDAR auch Tiefenbild).
+- **LiDAR** (iPhone Pro): in den Einstellungen einschalten und die App neu starten. Dann misst die App die Entfernung bis ca. 5 m genau („LIDAR“ hinter der Zahl).
 - **Host-Scan:** Auf **SCAN** tippen und Lenkrad, Tacho, Display und Schaltknauf filmen. Die Hinweise sammeln sich, bis das Auto sicher erkannt ist.
 - **Aufnehmen fürs Video:** Die iOS-Bildschirmaufnahme (Kontrollzentrum) nimmt das HUD mit verpixeltem Bild auf.
 
@@ -134,6 +142,7 @@ tools/      fake_phone.py (simuliert die App)
 
 ## Bausteine und Lizenzen
 
+- Gegenstände in der Hand (optional): Ultralytics YOLO-World v2 (AGPL-3.0) mit fester Klassenliste. Klappt der Export im Build nicht, nutzt die App nur die Klassen von YOLO11s.
 - Objekterkennung: Ultralytics YOLO11s (AGPL-3.0). Für private Nutzung oder ein offenes Projekt passt das. Wer die App verkaufen will, braucht eine Ultralytics-Lizenz oder ein anderes Modell.
 - Apple Vision (Gesichter, Text, Personen, Szene, Gegenprüfung), Core ML, AVFoundation.
 - Apple SoundAnalysis (Geräusch-Klassifikator), CoreMotion (Lage im Raum).
@@ -148,6 +157,10 @@ Ein Treffer wird erst angezeigt, wenn er mehrere Bilder lang stabil ist und eine
 - Personen: Apples Personenerkennung muss zustimmen. Eine Hand oder ein Arm allein reicht nicht.
 - Seltene Klassen wie Zug brauchen eine deutlich höhere Sicherheit.
 - Sagt Claude später „kein Fahrzeug“, verschwindet die Box.
+- Sicherheits-Alarme brauchen den Wachmodus (Handy steht still) und müssen mehrere Sekunden bestehen. Mit „Strenge Alarm-Prüfung“ (Standard: an) dauert jede Bestätigung etwa 1,5-mal so lange.
+- Gefährliche Gegenstände in der Hand müssen in mindestens 75 % der Prüfungen über 1,5 s und mit hoher Sicherheit erkannt werden. Sie erscheinen immer als „POSSIBLE …“ in Gelb.
+- Ein Sturz zählt nur, wenn die Person vorher aufrecht war, innerhalb von 1,5 s kippt und mindestens 2 s liegen bleibt.
+- „NO TRANSPONDER“ erscheint erst, wenn ein erkanntes Flugzeug über 5 s keinem ADS-B-Flugzeug in der Nähe zugeordnet werden kann. Kleine Flugzeuge, Segelflieger und Drohnen senden oft kein ADS-B; das ist also kein Beweis für etwas Ungewöhnliches.
 
 ## Ideen für später
 

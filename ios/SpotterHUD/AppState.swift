@@ -12,6 +12,9 @@ enum SettingsKey {
     static let aircraft = "skyAircraft"
     static let satellites = "skySatellites"
     static let starlink = "skyStarlink"
+    static let strict = "strictAlarms"
+    static let lidar = "useLidar"
+    static let zones = "zones"
 }
 
 /// Central state. All @Published properties are only changed on the main thread.
@@ -43,6 +46,17 @@ final class AppState: ObservableObject {
     @Published var sounds: [AudioRadar.Sound] = []
     @Published var blueFlash = false
     @Published var audioStatus: String?
+    @Published var security = SecurityFrame()
+    @Published var armed = false
+    @Published var lidarActive = false
+    @Published var viewMode = ViewMode.normal
+    @Published var zones: [Zone] = []
+    @Published var editingZones = false
+    @Published var lockedId: Int?
+    @Published var lockImage: UIImage?
+    @Published var lockLost = false
+    /// Aircraft seen by the camera: matching ADS-B callsign, or "NO TRANSPONDER".
+    @Published var airMatch: [Int: String] = [:]
     let sky = SkyTracker()
 
     let sessionId = UUID().uuidString
@@ -53,6 +67,7 @@ final class AppState: ObservableObject {
     private let audio = AudioRadar()
     private var alertCooldown: [String: Date] = [:]
     private var sirenAt = Date.distantPast
+    private var lockLostAt: Date?
     private var timers: [Timer] = []
     private var started = false
     private var seenVehicleIds = Set<Int>()
@@ -70,7 +85,23 @@ final class AppState: ObservableObject {
         UserDefaults.standard.register(defaults: [SettingsKey.sendCrops: true, SettingsKey.unit: "01",
                                                   SettingsKey.audio: true, SettingsKey.sky: true,
                                                   SettingsKey.aircraft: true, SettingsKey.satellites: false,
-                                                  SettingsKey.starlink: false])
+                                                  SettingsKey.starlink: false, SettingsKey.strict: true,
+                                                  SettingsKey.lidar: false])
+        flags.useLidar = UserDefaults.standard.bool(forKey: SettingsKey.lidar)
+        flags.strict = UserDefaults.standard.bool(forKey: SettingsKey.strict)
+        if let data = UserDefaults.standard.data(forKey: SettingsKey.zones),
+           let z = try? JSONDecoder().decode([Zone].self, from: data) {
+            zones = z
+            flags.zones = z
+        }
+        sky.onArmed = { [weak self] on in
+            self?.flags.armed = on
+            self?.armed = on
+        }
+        sky.onMoved = { [weak self] in
+            self?.raise("GUARD:moved", "GUARD // DISARMED // CAMERA MOVED", cooldown: 60, log: false, critical: false)
+        }
+        sky.start()
         flags.sendCrops = UserDefaults.standard.bool(forKey: SettingsKey.sendCrops)
 
         pipeline.onFrame = { [weak self] out in
@@ -102,6 +133,7 @@ final class AppState: ObservableObject {
                 self?.telemetry = t
                 self?.flags.egoSpeed = t.speed
                 if let lat = t.lat, let lon = t.lon { self?.sky.observer = (lat, lon, t.alt ?? 0) }
+                self?.sky.egoSpeed = t.speed
             }
         }
         audio.onSounds = { [weak self] s in self?.sounds = s }
@@ -132,6 +164,7 @@ final class AppState: ObservableObject {
             Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
                 self?.link.send(["type": "ping", "t": Date().timeIntervalSince1970])
             },
+            Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in self?.updateLock() },
         ]
     }
 
@@ -149,11 +182,8 @@ final class AppState: ObservableObject {
         sky.showAircraft = d.bool(forKey: SettingsKey.aircraft)
         sky.showSatellites = d.bool(forKey: SettingsKey.satellites)
         sky.showStarlink = d.bool(forKey: SettingsKey.starlink)
-        if d.bool(forKey: SettingsKey.sky) {
-            sky.start()
-        } else {
-            sky.stop()
-        }
+        sky.enabled = d.bool(forKey: SettingsKey.sky)
+        flags.strict = d.bool(forKey: SettingsKey.strict)
         link.send(["type": "settings", "sky": d.bool(forKey: SettingsKey.sky)])
     }
 
@@ -167,14 +197,70 @@ final class AppState: ObservableObject {
         objectWillChange.send()
     }
 
+    // MARK: zones, view modes, target lock
+
+    func addZone(_ shape: Zone.Shape, from a: CGPoint, to b: CGPoint) {
+        let letters = "ABCDEFGHIJ".map { String($0) }
+        guard let id = letters.first(where: { l in !zones.contains { $0.id == l } }) else { return }
+        zones.append(Zone(id: id, shape: shape, ax: Double(a.x), ay: Double(a.y), bx: Double(b.x), by: Double(b.y)))
+        saveZones()
+    }
+
+    func clearZones() {
+        zones = []
+        saveZones()
+    }
+
+    private func saveZones() {
+        flags.zones = zones
+        UserDefaults.standard.set(try? JSONEncoder().encode(zones), forKey: SettingsKey.zones)
+    }
+
+    func cycleViewMode() {
+        var next = ViewMode(rawValue: (viewMode.rawValue + 1) % ViewMode.allCases.count) ?? .normal
+        if next == .depth && !lidarActive { next = .normal }
+        viewMode = next
+        flags.viewMode = next
+    }
+
+    func lock(_ id: Int) {
+        lockedId = id
+        lockLost = false
+        lockLostAt = nil
+        lockImage = nil
+    }
+
+    func unlock() {
+        lockedId = nil
+        lockImage = nil
+        lockLost = false
+    }
+
+    /// Zoomed picture of the locked target (from the masked frame) about 8 times a second.
+    private func updateLock() {
+        guard let id = lockedId else { return }
+        if let t = tracks.first(where: { $0.id == id }) {
+            lockLost = false
+            lockLostAt = nil
+            let side = max(t.rect.width * imageSize.width, t.rect.height * imageSize.height) * 1.3
+            let w = side / imageSize.width, h = side / imageSize.height
+            let r = CGRect(x: t.rect.midX - w / 2, y: t.rect.midY - h / 2, width: w, height: h)
+            if let img = pipeline.cropLatest(r) { lockImage = img }
+        } else {
+            lockLost = true
+            lockLostAt = lockLostAt ?? Date()
+            if let l = lockLostAt, Date().timeIntervalSince(l) > 6 { unlock() }
+        }
+    }
+
     // MARK: alerts
 
-    func raise(_ key: String, _ text: String, cooldown: TimeInterval = 20, log: Bool = true) {
+    func raise(_ key: String, _ text: String, cooldown: TimeInterval = 20, log: Bool = true, critical: Bool = true) {
         let now = Date()
         if let last = alertCooldown[key], now.timeIntervalSince(last) < cooldown { return }
         alertCooldown[key] = now
         alerts.removeAll { $0.key == key }
-        alerts.insert(HUDAlert(key: key, text: text, time: now), at: 0)
+        alerts.insert(HUDAlert(key: key, text: text, time: now, critical: critical), at: 0)
         if alerts.count > 3 { alerts.removeLast(alerts.count - 3) }
         if log { link.send(["type": "event", "kind": key.components(separatedBy: ":")[0], "text": text]) }
     }
@@ -278,9 +364,37 @@ final class AppState: ObservableObject {
         for t in out.tracks where t.crossing {
             raise("CROSS:\(t.id)", "\(t.code) // CROSSING AHEAD", cooldown: 15)
         }
+        security = out.security
+        lidarActive = out.lidarActive
+        for a in out.security.alerts {
+            raise(a.key, a.text, cooldown: 30, critical: a.critical)
+        }
+        checkAircraft(out.tracks)
         for t in out.tracks where t.kind == .vehicle && !seenVehicleIds.contains(t.id) {
             seenVehicleIds.insert(t.id)
             vehiclesTotal += 1
+        }
+    }
+
+    /// Aircraft the camera sees, compared with the public ADS-B positions.
+    private func checkAircraft(_ list: [TrackSnapshot]) {
+        let planes = list.filter { $0.label == "airplane" || $0.label == "kite" }
+        guard !planes.isEmpty, sky.enabled, sky.aircraftFresh else {
+            if !airMatch.isEmpty && planes.isEmpty { airMatch = [:] }
+            return
+        }
+        for t in planes where t.age > 3 {
+            let c = CGPoint(x: t.rect.midX, y: t.rect.midY)
+            let near = sky.aircraftPoints.min { hypot($0.point.x - c.x, $0.point.y - c.y) < hypot($1.point.x - c.x, $1.point.y - c.y) }
+            if let n = near, hypot(n.point.x - c.x, n.point.y - c.y) < 0.12 {
+                airMatch[t.id] = n.name
+            } else {
+                airMatch[t.id] = "NO TRANSPONDER"
+                if t.age > 5 {
+                    raise("UFO:\(t.id)", "NO TRANSPONDER // \(t.code) // UNIDENTIFIED FLYING OBJECT", cooldown: 120,
+                          critical: false)
+                }
+            }
         }
     }
 
