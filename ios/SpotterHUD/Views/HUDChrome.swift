@@ -61,7 +61,7 @@ struct HUDChrome: View {
                     HUDButton(title: "READS", on: showReads) { showReads.toggle() }
                 }
                 Spacer()
-                Text("\(state.night ? "NIGHT // " : "")\(Fmt.n(state.fps)) FPS // \(state.detInfo)\(state.weaponModel ? " +WPN" : "") // \(state.visionEnabled ? "VISION ON" : "VISION OFF")")
+                Text("\(state.power.saving ? "ECO // " : "")\(state.night ? "NIGHT // " : "")\(Fmt.n(state.fps)) FPS // \(state.detInfo)\(state.weaponModel ? " +WPN" : "") // \(state.visionEnabled ? "VISION ON" : "VISION OFF")")
                     .font(HUD.mono(8)).foregroundColor(HUD.dim)
                     .lineLimit(2)
                     .minimumScaleFactor(0.7)
@@ -100,7 +100,7 @@ struct HeaderLeft: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text("SPOTTER // MOBILE UNIT \(state.unit)").font(HUD.mono(11, .bold)).foregroundColor(HUD.white)
-            TimelineView(.periodic(from: .now, by: 0.05)) { ctx in
+            TimelineView(.periodic(from: .now, by: 0.1)) { ctx in
                 Text(Fmt.clock.string(from: ctx.date)).font(HUD.mono(10)).foregroundColor(HUD.white)
             }
             if !compact {

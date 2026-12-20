@@ -61,9 +61,9 @@ final class SkyTracker: ObservableObject {
         guard timer == nil, motion.isDeviceMotionAvailable,
               CMMotionManager.availableAttitudeReferenceFrames().contains(.xTrueNorthZVertical) else { return }
         available = true
-        motion.deviceMotionUpdateInterval = 1.0 / 30.0
+        motion.deviceMotionUpdateInterval = 1.0 / 15.0
         motion.startDeviceMotionUpdates(using: .xTrueNorthZVertical)
-        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 15.0, repeats: true) { [weak self] _ in self?.tick() }
+        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 10.0, repeats: true) { [weak self] _ in self?.tick() }
     }
 
     func stop() {

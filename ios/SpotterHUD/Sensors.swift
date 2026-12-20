@@ -10,10 +10,11 @@ final class Sensors: NSObject, CLLocationManagerDelegate {
 
     func start() {
         manager.delegate = self
-        manager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
+        // "Best" instead of "BestForNavigation" (that one is meant for phones on a charger).
+        manager.desiredAccuracy = kCLLocationAccuracyBest
         manager.activityType = .automotiveNavigation
         manager.distanceFilter = kCLDistanceFilterNone
-        manager.headingFilter = 2
+        manager.headingFilter = 3
         manager.headingOrientation = .portrait
         manager.requestWhenInUseAuthorization()
         UIDevice.current.isBatteryMonitoringEnabled = true
@@ -25,6 +26,13 @@ final class Sensors: NSObject, CLLocationManagerDelegate {
         guard status == .authorizedWhenInUse || status == .authorizedAlways else { return }
         manager.startUpdatingLocation()
         if CLLocationManager.headingAvailable() { manager.startUpdatingHeading() }
+    }
+
+    /// Energy saving: coarser GPS and fewer updates.
+    func setSaving(_ on: Bool) {
+        manager.desiredAccuracy = on ? kCLLocationAccuracyNearestTenMeters : kCLLocationAccuracyBest
+        manager.distanceFilter = on ? 5 : kCLDistanceFilterNone
+        manager.headingFilter = on ? 8 : 3
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {

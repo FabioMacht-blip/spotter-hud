@@ -349,6 +349,21 @@ struct RecentRead: Identifiable {
 }
 
 /// Values shared between the main thread and the camera queue.
+/// Energy level of the camera pipeline.
+enum PowerLevel: Int {
+    case eco, balanced, max, hot
+    /// Camera frame-rate cap.
+    var fps: Int {
+        switch self {
+        case .eco: return 15
+        case .balanced: return 20
+        case .max: return 30
+        case .hot: return 10
+        }
+    }
+    var saving: Bool { self == .eco || self == .hot }
+}
+
 final class SharedFlags {
     private let lock = NSLock()
     private var _ego: Double?

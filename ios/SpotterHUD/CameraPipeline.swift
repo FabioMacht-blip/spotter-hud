@@ -48,6 +48,10 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private var frameMsEMA: Double = 0
     private var zoomCount = 0
     private var heavy = false
+    /// Requested energy level (set from AppState) and the one applied to the camera.
+    private var power = PowerLevel.balanced
+    private var appliedPower: PowerLevel?
+    private var lean: Bool { heavy || power.saving }
     private var usingFast = false
     private var autoFast = false
     private var fovDeg: Double = 0
@@ -139,6 +143,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                     self.loadModel()
                     self.configure()
                     self.configured = true
+                    self.applyPower()
                 }
                 if !self.session.isRunning { self.session.startRunning() }
             }
@@ -147,6 +152,32 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
 
     func stop() {
         queue.async { if self.session.isRunning { self.session.stopRunning() } }
+    }
+
+    func setPower(_ p: PowerLevel) {
+        queue.async { self.power = p; self.applyPower() }
+    }
+
+    /// Energy saving: 720p instead of 1080p and a frame-rate cap (fewer frames = less of everything).
+    private func applyPower() {
+        guard configured, appliedPower != power, let d = captureDevice else { return }
+        appliedPower = power
+        if !lidarActive {
+            let preset: AVCaptureSession.Preset = power.saving ? .hd1280x720 : .hd1920x1080
+            if session.sessionPreset != preset, session.canSetSessionPreset(preset) {
+                session.beginConfiguration()
+                session.sessionPreset = preset
+                session.commitConfiguration()
+            }
+        }
+        let fps = Double(power.fps)
+        if (try? d.lockForConfiguration()) != nil {
+            if d.activeFormat.videoSupportedFrameRateRanges.contains(where: { $0.minFrameRate <= fps && fps <= $0.maxFrameRate }) {
+                d.activeVideoMinFrameDuration = CMTime(value: 1, timescale: CMTimeScale(power.fps))
+            }
+            d.unlockForConfiguration()
+        }
+        if usingFast != (!flags.detectMax || autoFast || power.saving) { selectModel() }
     }
 
     /// Hide a track for good (e.g. the server says the crop is not a vehicle).
@@ -223,7 +254,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
 
     /// Accurate model unless switched off in the settings or the phone is too slow for it.
     private func selectModel() {
-        let wantFast = !flags.detectMax || autoFast
+        let wantFast = !flags.detectMax || autoFast || power.saving
         let pick = (wantFast ? fast : accurate) ?? accurate ?? fast
         usingFast = pick.map { p in fast.map { $0.full === p.full } ?? false } ?? false
         detectRequest = pick?.full
@@ -351,7 +382,8 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         // Display and masking run at ≤ 1280 px on the long side (same look and cost as before).
         let ds = min(1.0, 1280.0 / Double(max(width, height)))
         let dispSize = CGSize(width: (Double(width) * ds).rounded(), height: (Double(height) * ds).rounded())
-        if flags.detectMax == usingFast && !(autoFast && flags.detectMax) { selectModel() }
+        let wantFast = !flags.detectMax || autoFast || power.saving
+        if wantFast != usingFast && (wantFast ? fast : accurate) != nil { selectModel() }
 
         // 1. Exactly one big model run per frame, in turn: full frame on every second frame; in between
         // the zoom tile or the zoom on a person. The Kalman filter carries the boxes in between.
@@ -361,8 +393,8 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             .prefix(3))
         let odd = frameIndex % 2 == 1
         let zoomTurn = (frameIndex / 2) % 2 == 1
-        let doHand = odd && !people.isEmpty && (zoomTurn || heavy || tileRequest == nil)
-        let doTile = odd && !doHand && tileRequest != nil && !heavy
+        let doHand = odd && !people.isEmpty && (zoomTurn || lean || tileRequest == nil)
+        let doTile = odd && !doHand && tileRequest != nil && !lean
         let doFull = !odd || (!doHand && !doTile)
 
         // Apple's checks only when there is something for them to do.
@@ -379,7 +411,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         }
         let doScene = ts - lastSceneTS > 2.0
         if doScene { requests.append(sceneRequest); lastSceneTS = ts }
-        let poseEvery = heavy ? 4 : 3
+        let poseEvery = lean ? 4 : 3
         let doPose = frameIndex % poseEvery == 1 && tracker.tracks.contains { $0.kind == .person && $0.hits >= 3 }
         if doPose { requests.append(poseRequest) }
         // Night: detect on a brightened, denoised copy (the models see much more in it).
@@ -573,7 +605,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     /// Only boxes with enough pixels go to the classifier (it is unreliable on tiny crops;
     /// small, far objects are confirmed by the tracker over time instead). Up to two per frame.
     private func verifyObjects(handler: VNImageRequestHandler, size: CGSize) -> Bool {
-        let list = heavy && frameIndex % 2 == 1 ? [] : tracker.needsVerification(time: lastTS, minWidthPx: 64, minHeightPx: 48,
+        let list = lean && frameIndex % 2 == 1 ? [] : tracker.needsVerification(time: lastTS, minWidthPx: 64, minHeightPx: 48,
                                              frameWidthPx: Double(size.width), frameHeightPx: Double(size.height))
         var changed = false
         for t in list.prefix(1) {
@@ -685,7 +717,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                     (t.appearance == nil || (t.published && time - t.appearanceTime > 0.5))
             }
             .sorted { ($0.appearance == nil ? 0 : 1) < ($1.appearance == nil ? 0 : 1) }
-            .prefix(heavy ? 1 : 2)
+            .prefix(lean ? 1 : 2)
         for t in todo {
             let r = Self.ciRect(t.rect.insetBy(dx: t.rect.width * 0.1, dy: t.rect.height * 0.1), size: size)
                 .intersection(image.extent)

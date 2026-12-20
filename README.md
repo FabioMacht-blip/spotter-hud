@@ -182,6 +182,11 @@ Die fertige `weapons.pt` als Release mit dem Tag `weapon-model` hochladen und de
 - **Debug** (Einstellungen): graue Boxen zeigen Treffer, die noch nicht angezeigt werden, mit Klasse, Sicherheit, Anzahl Bilder (H), Trefferquote (R) und Grund (WAIT, LOWCONF, CHECK, FAILED, LOST). Die cyanfarbene Box ist die Zoom-Kachel.
 - **Nacht** (automatisch): Bei Dunkelheit hellt die App das Bild für die Erkennung auf, entrauscht es und erhöht die Belichtung; unten rechts steht `NIGHT`.
 
+## Akku und Anzeige
+
+- **Energie** (Einstellungen): *Sparsam* (720p, 15 Bilder/s, YOLO11s, Geräusch-Radar aus, gröberes GPS), *Auto* (Standard: 20 Bilder/s, spart automatisch bei Stromsparmodus, Akku unter 30 % oder wenn das iPhone heiß wird) und *Maximal* (30 Bilder/s). Beim Sparen steht unten „ECO“. Ab kritischer Hitze läuft die App immer mit 10 Bildern/s.
+- **Kompakte Anzeige** (Standard): Schilder überlappen nie; die große Infokarte gibt es nur für das anvisierte Ziel und Alarme. HOST und READS liegen auf Knöpfen unten.
+
 ## Ideen für später
 
 - Eigene Aufnahme direkt in der App (Video mit HUD, ohne Statusleiste)

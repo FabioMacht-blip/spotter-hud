@@ -18,6 +18,7 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.debug) private var debug = false
     @AppStorage(SettingsKey.autoNight) private var autoNight = true
     @AppStorage(SettingsKey.compact) private var compact = true
+    @AppStorage(SettingsKey.power) private var power = "auto"
 
     var body: some View {
         NavigationView {
@@ -43,6 +44,12 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Picker("Energie", selection: $power) {
+                        Text("Sparsam").tag("eco")
+                        Text("Auto").tag("auto")
+                        Text("Maximal").tag("max")
+                    }
+                    .onChange(of: power) { _ in state.updatePower() }
                     Toggle("Kompakte Anzeige (mehr Überblick)", isOn: $compact)
                     Toggle("Genaues Erkennungsmodell (YOLO11m)", isOn: $detectMax)
                     Toggle("Nachtmodus automatisch", isOn: $autoNight)

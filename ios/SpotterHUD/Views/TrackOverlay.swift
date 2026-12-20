@@ -21,7 +21,9 @@ struct TrackOverlay: View {
             }
             ZoneLayer(zones: state.zones, stats: state.security.zoneStats, armed: state.armed, mapper: mapper)
             UnattendedLayer(items: state.security.unattended, mapper: mapper)
-            DangerLayer(tracks: state.tracks.filter { ($0.sec.holding.first?.threat ?? 0) >= 2 }, mapper: mapper)
+            // Only when needed: its pulse animation redraws at full display rate.
+            let danger = state.tracks.filter { ($0.sec.holding.first?.threat ?? 0) >= 2 }
+            if !danger.isEmpty { DangerLayer(tracks: danger, mapper: mapper) }
             BodyLayer(tracks: state.tracks, mapper: mapper)
             ForEach(state.tracks) { t in
                 TrackMarker(track: t, frame: mapper.rect(t.rect), locked: state.lockedId == t.id,

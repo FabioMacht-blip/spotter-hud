@@ -19,6 +19,7 @@ enum SettingsKey {
     static let debug = "debugMode"
     static let autoNight = "autoNight"
     static let compact = "compactHUD"
+    static let power = "powerMode"
 }
 
 /// Central state. All @Published properties are only changed on the main thread.
@@ -38,6 +39,7 @@ final class AppState: ObservableObject {
     @Published var facesMasked = 0
     @Published var vehiclesTotal = 0
     @Published var hostScan = false
+    @Published var power = PowerLevel.balanced
     @Published var showSettings = false
     @Published var statusMessage: String?
     @Published var visionEnabled = false
@@ -168,6 +170,8 @@ final class AppState: ObservableObject {
 
         sensors.start()
         pipeline.start()
+        updatePower()
+        pipeline.setPower(power)
         applyFeatureSettings()
         reconnect()
 
@@ -176,6 +180,7 @@ final class AppState: ObservableObject {
             Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.sendTracks() },
             Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
                 self?.link.send(["type": "ping", "t": Date().timeIntervalSince1970])
+                self?.updatePower()
             },
             Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in self?.updateLock() },
         ]
@@ -189,9 +194,32 @@ final class AppState: ObservableObject {
     }
 
     /// Microphone and sky view follow the switches in the settings.
+    /// Energy level: chosen in the settings; "Auto" saves on Low Power Mode, low battery or heat.
+    func updatePower() {
+        let mode = UserDefaults.standard.string(forKey: SettingsKey.power) ?? "auto"
+        let info = ProcessInfo.processInfo
+        let dev = UIDevice.current
+        let onBattery = dev.batteryState == .unplugged
+        let lowBattery = onBattery && dev.batteryLevel >= 0 && dev.batteryLevel < 0.3
+        let hot = info.thermalState == .serious || info.thermalState == .critical
+        var level: PowerLevel
+        switch mode {
+        case "eco": level = .eco
+        case "max": level = .max
+        default: level = info.isLowPowerModeEnabled || lowBattery || hot ? .eco : .balanced
+        }
+        if info.thermalState == .critical { level = .hot }
+        guard level != power else { return }
+        let changedSaving = level.saving != power.saving
+        power = level
+        pipeline.setPower(level)
+        sensors.setSaving(level.saving)
+        if changedSaving { applyFeatureSettings() }
+    }
+
     func applyFeatureSettings() {
         let d = UserDefaults.standard
-        if d.bool(forKey: SettingsKey.audio) { audio.start() } else { audio.stop(); sounds = [] }
+        if d.bool(forKey: SettingsKey.audio) && !power.saving { audio.start() } else { audio.stop(); sounds = [] }
         sky.showAircraft = d.bool(forKey: SettingsKey.aircraft)
         sky.showSatellites = d.bool(forKey: SettingsKey.satellites)
         sky.showStarlink = d.bool(forKey: SettingsKey.starlink)
