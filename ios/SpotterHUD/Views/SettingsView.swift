@@ -19,6 +19,8 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.autoNight) private var autoNight = true
     @AppStorage(SettingsKey.compact) private var compact = true
     @AppStorage(SettingsKey.power) private var power = "auto"
+    @AppStorage(SettingsKey.livePC) private var livePC = false
+    @AppStorage(SettingsKey.proLook) private var proLook = true
 
     var body: some View {
         NavigationView {
@@ -37,10 +39,12 @@ struct SettingsView: View {
                         Text(state.linkUp ? "verbunden" : "nicht verbunden")
                             .foregroundColor(state.linkUp ? .green : .secondary)
                     }
+                    Toggle("Livebild an Leitstelle", isOn: $livePC)
+                        .onChange(of: livePC) { _ in state.applyFeatureSettings() }   // off means off at once
                 } header: {
                     Text("PC-Server")
                 } footer: {
-                    Text("Adresse und Port 8765 werden automatisch ergänzt. Über Tailscale funktioniert das auch unterwegs über Mobilfunk.")
+                    Text("Das Livebild geht nur an deinen PC, nur solange dort die Leitstelle mit der Live-Ansicht offen ist, und nur mit verpixelten Köpfen und Kennzeichen. Der PC speichert es nicht. Adresse und Port 8765 werden automatisch ergänzt. Über Tailscale funktioniert das auch unterwegs über Mobilfunk.")
                 }
 
                 Section {
@@ -50,6 +54,7 @@ struct SettingsView: View {
                         Text("Maximal").tag("max")
                     }
                     .onChange(of: power) { _ in state.updatePower() }
+                    Toggle("Profi-Look (ruhige Rahmen und Schilder)", isOn: $proLook)
                     Toggle("Kompakte Anzeige (mehr Überblick)", isOn: $compact)
                     Toggle("Genaues Erkennungsmodell (YOLO11m)", isOn: $detectMax)
                     Toggle("Nachtmodus automatisch", isOn: $autoNight)

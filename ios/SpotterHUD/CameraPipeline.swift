@@ -112,6 +112,10 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private var focalPx: Double = 1000
     private var lastSceneTS: Double = 0
     private var lastHostTS: Double = 0
+    private var lastLiveTS: Double = 0
+    private let liveQueue = DispatchQueue(label: "spotter.live", qos: .utility)
+    /// Masked picture for the control room on the PC (small JPEG).
+    var onLivePicture: ((Data) -> Void)?
     /// Face / plate masks from the last two detection rounds (normalized, top-left origin).
     private var maskHistory: [[CGRect]] = []
     private var platesMasked = 0
@@ -549,7 +553,13 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             CATransaction.commit()
         }
 
-        // 6. Crops for the server (taken from the masked image only)
+        // 6. Live view and crops for the server (taken from the masked image only)
+        if flags.liveToPC, ts - lastLiveTS > (power.saving ? 0.5 : 0.2) {
+            lastLiveTS = ts
+            liveQueue.async { [weak self] in
+                if let jpeg = Self.livePicture(cg) { self?.onLivePicture?(jpeg) }
+            }
+        }
         if flags.sendCrops { sendCrops(snaps, from: cg) }
         if flags.hostScan, ts - lastHostTS > 3.0 {
             lastHostTS = ts
@@ -571,6 +581,19 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                              detMs: detMsEMA, model: usingFast ? "11S" : "11M", night: night && flags.autoNight,
                              debug: flags.debug ? tracker.debugBoxes(time: ts) : [],
                              weaponModel: weaponRequest != nil))
+    }
+
+    /// Picture for the control room: at most 960 px on the long side.
+    private static func livePicture(_ cg: CGImage) -> Data? {
+        let k = min(1, 960 / CGFloat(max(cg.width, cg.height)))
+        let size = CGSize(width: (CGFloat(cg.width) * k).rounded(), height: (CGFloat(cg.height) * k).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let small = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            UIImage(cgImage: cg).draw(in: CGRect(origin: .zero, size: size))
+        }
+        return small.jpegData(compressionQuality: 0.55)
     }
 
     // MARK: verification

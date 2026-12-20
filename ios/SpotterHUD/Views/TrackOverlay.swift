@@ -125,19 +125,26 @@ struct TrackMarker: View {
     var color: Color {
         if track.sec.fallen || (track.sec.holding.first?.threat ?? 0) >= 2 { return HUD.red }
         switch track.kind {
-        case .vehicle: return HUD.white
-        case .person: return HUD.amber
-        case .object: return HUD.green
+        case .vehicle: return HUD.pro ? HUD.vehicle : HUD.white
+        case .person: return HUD.pro ? HUD.person : HUD.amber
+        case .object: return HUD.pro ? HUD.object : HUD.green
         }
     }
 
     var body: some View {
         ZStack {
-            Brackets(length: track.kind == .vehicle ? 16 : 9)
-                .stroke(color, lineWidth: track.kind == .vehicle ? 1.6 : 1)
-                .frame(width: frame.width, height: frame.height)
-                .position(x: frame.midX, y: frame.midY)
-            if track.kind == .vehicle {
+            if HUD.pro {
+                RoundedRectangle(cornerRadius: 3)
+                    .stroke(color, lineWidth: 2)
+                    .frame(width: frame.width, height: frame.height)
+                    .position(x: frame.midX, y: frame.midY)
+            } else {
+                Brackets(length: track.kind == .vehicle ? 16 : 9)
+                    .stroke(color, lineWidth: track.kind == .vehicle ? 1.6 : 1)
+                    .frame(width: frame.width, height: frame.height)
+                    .position(x: frame.midX, y: frame.midY)
+            }
+            if track.kind == .vehicle && !HUD.pro {
                 Crosshair()
                     .stroke(HUD.red, lineWidth: 1.6)
                     .frame(width: 16, height: 16)
@@ -173,7 +180,30 @@ struct TrackLabel: View {
         return "~\(Fmt.n(v)) KM/H"
     }
 
-    var panelWidth: CGFloat { detailed ? 196 : 136 }
+    /// One-line tag of the professional look: what it is and how far away.
+    private var tag: String {
+        let name: String
+        switch track.kind {
+        case .vehicle: name = info?.title ?? track.label.uppercased()
+        case .person: name = "PERSON"
+        case .object: name = track.label.uppercased()
+        }
+        guard let d = track.distM else { return name }
+        return "\(name)  \(Fmt.n(d)) M"
+    }
+
+    private var tagColor: Color {
+        switch track.kind {
+        case .vehicle: return HUD.vehicle
+        case .person: return HUD.person
+        case .object: return HUD.object
+        }
+    }
+
+    var panelWidth: CGFloat {
+        if detailed { return 196 }
+        return HUD.pro ? min(170, CGFloat(tag.count) * 6.6 + 12) : 136
+    }
     struct Row: Identifiable {
         let key: String
         let value: String
@@ -281,6 +311,22 @@ struct TrackLabel: View {
     }
 
     var body: some View {
+        if HUD.pro && !detailed {
+            Text(tag)
+                .font(HUD.mono(9, .semibold))
+                .foregroundColor(.black)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .padding(.horizontal, 5)
+                .frame(width: panelWidth, height: estimatedHeight, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 3).fill(tagColor))
+                .offset(x: origin.x, y: origin.y)
+        } else {
+            panel
+        }
+    }
+
+    private var panel: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(title)
                 .font(HUD.mono(detailed ? 10 : 9, .semibold))
@@ -310,6 +356,7 @@ struct TrackLabel: View {
     }
 
     var estimatedHeight: CGFloat {
+        if HUD.pro && !detailed { return 17 }
         if track.kind == .object { return 20 }
         if !detailed { return 30 }
         return 22 + CGFloat(rows.count) * 12.5

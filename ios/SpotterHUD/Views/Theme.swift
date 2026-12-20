@@ -8,8 +8,15 @@ enum HUD {
     static let dim = Color.white.opacity(0.55)
     static let panel = Color.black.opacity(0.62)
 
+    /// Calm look of professional camera systems (filled tags, plain frames); off = the classic HUD.
+    static var pro = true
+    static let vehicle = Color(red: 0.22, green: 0.53, blue: 0.90)
+    static let person = Color(red: 0.79, green: 0.52, blue: 0.0)
+    static let object = Color(red: 0.10, green: 0.62, blue: 0.44)
+
     static func mono(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
-        .system(size: size, weight: weight, design: .monospaced)
+        pro ? Font.system(size: size + 0.5, weight: weight).monospacedDigit()
+            : Font.system(size: size, weight: weight, design: .monospaced)
     }
 }
 

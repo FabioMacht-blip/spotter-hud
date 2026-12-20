@@ -20,6 +20,8 @@ enum SettingsKey {
     static let autoNight = "autoNight"
     static let compact = "compactHUD"
     static let power = "powerMode"
+    static let livePC = "liveToConsole"
+    static let proLook = "proLook"
 }
 
 /// Central state. All @Published properties are only changed on the main thread.
@@ -40,6 +42,8 @@ final class AppState: ObservableObject {
     @Published var vehiclesTotal = 0
     @Published var hostScan = false
     @Published var power = PowerLevel.balanced
+    /// Somebody has the live view open on the PC and gets the masked picture.
+    @Published var watched = false
     @Published var showSettings = false
     @Published var statusMessage: String?
     @Published var visionEnabled = false
@@ -98,7 +102,9 @@ final class AppState: ObservableObject {
                                                   SettingsKey.aircraft: true, SettingsKey.satellites: false,
                                                   SettingsKey.starlink: false, SettingsKey.strict: true,
                                                   SettingsKey.lidar: false, SettingsKey.detectMax: true,
-                                                  SettingsKey.debug: false, SettingsKey.autoNight: true])
+                                                  SettingsKey.debug: false, SettingsKey.autoNight: true,
+                                                  SettingsKey.livePC: false, SettingsKey.proLook: true])
+        HUD.pro = UserDefaults.standard.bool(forKey: SettingsKey.proLook)
         flags.detectMax = UserDefaults.standard.bool(forKey: SettingsKey.detectMax)
         flags.debug = UserDefaults.standard.bool(forKey: SettingsKey.debug)
         flags.autoNight = UserDefaults.standard.bool(forKey: SettingsKey.autoNight)
@@ -140,6 +146,10 @@ final class AppState: ObservableObject {
                 }
             }
         }
+        pipeline.onLivePicture = { [weak self] jpeg in
+            // Checked again here: switching it off takes effect at once.
+            if self?.flags.liveToPC == true { self?.link.sendPicture(jpeg) }
+        }
         pipeline.onHostFrame = { [weak self] jpeg in
             self?.link.send(["type": "host_frame", "jpeg": jpeg.base64EncodedString()])
         }
@@ -160,7 +170,10 @@ final class AppState: ObservableObject {
         link.onStatus = { [weak self] up in
             DispatchQueue.main.async {
                 self?.linkUp = up
-                if !up { self?.rttMs = nil }
+                if !up {
+                    self?.rttMs = nil
+                    self?.setWatched(false)
+                }
             }
         }
         link.onOpen = { [weak self] in self?.sendHello() }
@@ -193,7 +206,13 @@ final class AppState: ObservableObject {
         applyFeatureSettings()
     }
 
-    /// Microphone and sky view follow the switches in the settings.
+    /// The PC asks for the live picture; it is only sent if that is allowed in the settings.
+    private func setWatched(_ on: Bool) {
+        let ok = on && UserDefaults.standard.bool(forKey: SettingsKey.livePC)
+        flags.liveToPC = ok
+        if watched != ok { watched = ok }
+    }
+
     /// Energy level: chosen in the settings; "Auto" saves on Low Power Mode, low battery or heat.
     func updatePower() {
         let mode = UserDefaults.standard.string(forKey: SettingsKey.power) ?? "auto"
@@ -217,8 +236,15 @@ final class AppState: ObservableObject {
         if changedSaving { applyFeatureSettings() }
     }
 
+    /// Microphone, sky view, look and live picture follow the switches in the settings.
     func applyFeatureSettings() {
         let d = UserDefaults.standard
+        let live = d.bool(forKey: SettingsKey.livePC)
+        if !live { setWatched(false) }
+        if HUD.pro != d.bool(forKey: SettingsKey.proLook) {
+            HUD.pro.toggle()
+            objectWillChange.send()
+        }
         if d.bool(forKey: SettingsKey.audio) && !power.saving { audio.start() } else { audio.stop(); sounds = [] }
         sky.showAircraft = d.bool(forKey: SettingsKey.aircraft)
         sky.showSatellites = d.bool(forKey: SettingsKey.satellites)
@@ -228,7 +254,7 @@ final class AppState: ObservableObject {
         flags.detectMax = d.bool(forKey: SettingsKey.detectMax)
         flags.debug = d.bool(forKey: SettingsKey.debug)
         flags.autoNight = d.bool(forKey: SettingsKey.autoNight)
-        link.send(["type": "settings", "sky": d.bool(forKey: SettingsKey.sky)])
+        link.send(["type": "settings", "sky": d.bool(forKey: SettingsKey.sky), "live": live])
     }
 
     /// Quick buttons in the HUD (saved like the switches in the settings).
@@ -363,7 +389,8 @@ final class AppState: ObservableObject {
     private func sendHello() {
         link.send(["type": "hello", "session": sessionId, "device": Self.deviceModel(),
                    "tz": TimeZone.current.identifier, "unit": unit,
-                   "sky": UserDefaults.standard.bool(forKey: SettingsKey.sky)])
+                   "sky": UserDefaults.standard.bool(forKey: SettingsKey.sky),
+                   "live": UserDefaults.standard.bool(forKey: SettingsKey.livePC)])
     }
 
     private func sendTelemetry() {
@@ -373,6 +400,14 @@ final class AppState: ObservableObject {
         put("lat", t.lat); put("lon", t.lon); put("acc", t.acc); put("speed", t.speed)
         put("course", t.course); put("alt", t.alt); put("heading", t.heading)
         if let b = t.battery { m["battery"] = Double(b) }
+        // State for the control room.
+        put("fps", fps)
+        m["armed"] = armed
+        m["night"] = night
+        m["power"] = power.saving ? "eco" : (power == .max ? "max" : "balanced")
+        m["zones"] = zones.map { z -> [String: Any] in
+            ["id": z.id, "shape": z.shape.rawValue, "ax": z.ax, "ay": z.ay, "bx": z.bx, "by": z.by]
+        }
         link.send(m)
     }
 
@@ -475,6 +510,8 @@ final class AppState: ObservableObject {
         switch m["type"] as? String {
         case "welcome":
             visionEnabled = (m["vision"] as? Bool) ?? false
+        case "live":
+            setWatched(m["on"] as? Bool ?? false)
         case "pong":
             if let t = m["t"] as? Double { rttMs = Int((Date().timeIntervalSince1970 - t) * 1000) }
         case "enrichment":

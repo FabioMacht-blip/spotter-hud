@@ -378,6 +378,7 @@ final class SharedFlags {
     private var _detectMax = true
     private var _debug = false
     private var _autoNight = true
+    private var _liveToPC = false
 
     var egoSpeed: Double? {
         get { lock.lock(); defer { lock.unlock() }; return _ego }
@@ -418,6 +419,11 @@ final class SharedFlags {
     var debug: Bool {
         get { lock.lock(); defer { lock.unlock() }; return _debug }
         set { lock.lock(); _debug = newValue; lock.unlock() }
+    }
+    /// Masked live picture for the control room: allowed in the settings AND somebody is watching.
+    var liveToPC: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _liveToPC }
+        set { lock.lock(); _liveToPC = newValue; lock.unlock() }
     }
     var autoNight: Bool {
         get { lock.lock(); defer { lock.unlock() }; return _autoNight }

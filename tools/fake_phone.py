@@ -1,6 +1,7 @@
-"""Simulates the iPhone app so the server and monitor can be tested without a phone.
+"""Simulates the iPhone app so the server and the control room can be tested without a phone.
 
     python tools/fake_phone.py --token <TOKEN> [--host 127.0.0.1:8765] [--seconds 30] [--image car.jpg]
+        [--live picture.jpg] [--alarms]
 
 Without --image no crops are sent and without --search no searches (so no Claude calls are made).
 """
@@ -24,12 +25,25 @@ async def main(args):
     session = str(uuid.uuid4())
     async with websockets.connect(url, max_size=8 * 1024 * 1024) as ws:
         await ws.send(json.dumps({"type": "hello", "session": session, "device": "fake-phone",
-                                  "tz": "Europe/Berlin", "sky": args.sky}))
+                                  "tz": "Europe/Berlin", "sky": args.sky, "unit": args.unit,
+                                  "live": bool(args.live)}))
         print("<-", await ws.recv())
+
+        watched = asyncio.Event()
+
+        async def live():
+            """Sends the test picture only while a control room is watching, like the app."""
+            jpeg = open(args.live, "rb").read()
+            while True:
+                await watched.wait()
+                await ws.send(jpeg)
+                await asyncio.sleep(0.2)
 
         async def reader():
             async for msg in ws:
                 m = json.loads(msg)
+                if m.get("type") == "live":
+                    watched.set() if m["on"] else watched.clear()
                 if m.get("type") in ("aircraft", "satellites"):
                     names = [x.get("callsign") or x.get("name") for x in m["data"]][:6]
                     print(f"<- {m['type']}: {len(m['data'])} {names}")
@@ -37,6 +51,9 @@ async def main(args):
                     print("<-", json.dumps(m)[:300])
 
         rtask = asyncio.create_task(reader())
+        ltask = asyncio.create_task(live()) if args.live else None
+        alarms = [("ZONE", "ZONE A // VEH 002 // IN"), ("UNATTENDED", "UNATTENDED // SUITCASE // 45 S"),
+                  ("TAMPER", "CAMERA TAMPER // BLURRED"), ("ZONE", "ZONE A // VEH 003 // IN")] if args.alarms else []
         cars = {i: {"label": random.choice(["car", "car", "truck", "bus"]), "dist": random.uniform(8, 60)}
                 for i in range(1, 6)}
         t0 = time.time()
@@ -48,7 +65,12 @@ async def main(args):
             lon = START[1] + 0.00003 * el
             await ws.send(json.dumps({"type": "telemetry", "lat": lat, "lon": lon, "acc": 5, "speed": 3.2,
                                       "course": 90, "alt": 34, "heading": 92, "battery": 0.81,
-                                      "thermal": "NOMINAL"}))
+                                      "thermal": "NOMINAL", "fps": 20, "armed": True, "night": False,
+                                      "power": "balanced",
+                                      "zones": [{"id": "A", "shape": "area", "ax": 0.08, "ay": 0.55, "bx": 0.6, "by": 0.9}]}))
+            if alarms and el > 2:
+                k, text = alarms.pop(0)
+                await ws.send(json.dumps({"type": "event", "kind": k, "text": text}))
             items = []
             for i, c in cars.items():
                 c["dist"] = max(4, c["dist"] - random.uniform(-0.5, 1.0))
@@ -74,6 +96,8 @@ async def main(args):
             await asyncio.sleep(1)
         await asyncio.sleep(2)
         rtask.cancel()
+        if ltask:
+            ltask.cancel()
     print("done, session", session)
 
 
@@ -83,6 +107,9 @@ if __name__ == "__main__":
     p.add_argument("--token", required=True)
     p.add_argument("--seconds", type=int, default=30)
     p.add_argument("--image")
+    p.add_argument("--live", help="JPEG to send as live picture while the control room is watching")
+    p.add_argument("--alarms", action="store_true", help="raise a few test alarms")
+    p.add_argument("--unit", default="01")
     p.add_argument("--search", action="store_true", help="send dossier searches (uses Claude web search if on)")
     p.add_argument("--sky", action="store_true", help="ask for aircraft and satellites around the test position")
     asyncio.run(main(p.parse_args()))

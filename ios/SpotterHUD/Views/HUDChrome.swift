@@ -180,6 +180,8 @@ struct HeaderRight: View {
                 }
             }
             .font(HUD.mono(11, .bold))
+            // Always visible while the PC gets the live picture.
+            if state.watched { Text("LIVE AN PC").foregroundColor(HUD.red).font(HUD.mono(9, .bold)) }
             Text("VEHICLES \(vehicles.count)  MOVING \(moving)")
             if compact {
                 Text("PEDS \(state.tracks.filter { $0.kind == .person }.count)  SESSION \(state.vehiclesTotal)")
@@ -431,10 +433,7 @@ struct SkyButton: View {
         Button { state.toggleSky(key) } label: {
             Text(title)
                 .font(HUD.mono(8, .bold))
-                .foregroundColor(on ? HUD.green : HUD.dim)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
-                .overlay(Rectangle().stroke(on ? HUD.green : HUD.dim, lineWidth: 0.8))
+                .modifier(HUDButtonLook(on: on))
         }
     }
 }
@@ -450,6 +449,24 @@ struct HUDButton: View {
         Button(action: action) {
             Text(title)
                 .font(HUD.mono(8, .bold))
+                .modifier(HUDButtonLook(on: on))
+        }
+    }
+}
+
+struct HUDButtonLook: ViewModifier {
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        if HUD.pro {
+            content
+                .fixedSize()
+                .foregroundColor(on ? .black : HUD.white)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 5).fill(on ? Color.white : Color.black.opacity(0.6)))
+        } else {
+            content
                 .foregroundColor(on ? HUD.green : HUD.dim)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)

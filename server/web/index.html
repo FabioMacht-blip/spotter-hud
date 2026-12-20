@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spotter Leitstelle</title>
+<link rel="icon" href="/console/icon.svg">
+<link rel="stylesheet" href="/console/app.css">
+</head>
+<body>
+<form id="login" hidden>
+  <img src="/console/icon.svg" alt="" width="44" height="44">
+  <h1>Spotter Leitstelle</h1>
+  <label for="token">Token</label>
+  <input id="token" type="password" autocomplete="current-password" required>
+  <p class="hint">Der Token steht im Fenster des Servers.</p>
+  <p id="loginError" class="error" role="alert"></p>
+  <button class="primary">Anmelden</button>
+</form>
+
+<div id="app" hidden>
+  <nav aria-label="Bereiche">
+    <div class="brand"><img src="/console/icon.svg" alt="" width="28" height="28"><span>Spotter</span></div>
+    <button data-view="live">Live</button>
+    <button data-view="alarms">Alarme <b id="badge" hidden></b></button>
+    <button data-view="search">Suche</button>
+    <button data-view="stats">Auswertung</button>
+    <button data-view="system">System</button>
+    <div class="foot">
+      <button id="sound" aria-pressed="false">Alarmton aus</button>
+      <button id="logout">Abmelden</button>
+    </div>
+  </nav>
+
+  <main>
+    <header>
+      <h1 id="title">Live</h1>
+      <div id="dayPick" class="day">
+        <button id="dayPrev" aria-label="Vorheriger Tag">‹</button>
+        <input id="day" type="date" aria-label="Tag">
+        <button id="dayNext" aria-label="Nächster Tag">›</button>
+      </div>
+      <p id="link" class="status"></p>
+      <time id="clock"></time>
+    </header>
+
+    <section id="live">
+      <div class="liveGrid">
+        <div id="wall"></div>
+        <div class="side">
+          <section class="panel" id="unitPanel"><h2>Gerät</h2><dl id="unitInfo"></dl></section>
+          <section class="panel grow"><h2>Im Bild <span id="inViewCount"></span></h2><div id="inView" class="rows"></div></section>
+        </div>
+        <section class="panel" id="livePanel"><h2>Letzte Alarme</h2><div id="liveAlarms" class="rows"></div></section>
+      </div>
+      <section class="panel"><h2>Heute</h2><div id="liveTimeline" class="timeline"></div></section>
+    </section>
+
+    <section id="alarms" hidden>
+      <div class="filters" id="alarmFilter" role="group" aria-label="Status"></div>
+      <p class="others" id="others"></p>
+      <div class="split">
+        <section class="panel"><div id="alarmList" class="rows"></div></section>
+        <section class="panel" id="alarmDetail"></section>
+      </div>
+    </section>
+
+    <section id="search" hidden>
+      <form id="searchForm" class="filters">
+        <label>Art<select id="sKind"><option value="vehicle">Fahrzeuge</option><option value="object">Objekte</option></select></label>
+        <label>Klasse<select id="sLabel"></select></label>
+        <label>Farbe<select id="sColor"></select></label>
+        <label>Von<input id="sStart" type="time"></label>
+        <label>Bis<input id="sEnd" type="time"></label>
+        <label class="wide">Marke, Modell oder Nummer<input id="sText" type="search" placeholder="z. B. BMW 3er"></label>
+        <button type="reset">Zurücksetzen</button>
+      </form>
+      <p class="hint" id="searchInfo"></p>
+      <div id="results"></div>
+    </section>
+
+    <section id="stats" hidden>
+      <div id="figures"></div>
+      <section class="panel"><h2>Neu erkannt pro Stunde</h2><div id="legend"></div><div id="hours"></div></section>
+      <div class="split even">
+        <section class="panel"><h2>Fahrzeuge nach Klasse</h2><div id="classes"></div></section>
+        <section class="panel"><h2>Alarme nach Art</h2><div id="kinds"></div></section>
+      </div>
+      <details class="panel"><summary>Stundenwerte als Tabelle</summary><div class="scroll"><table id="hourTable"></table></div></details>
+    </section>
+
+    <section id="system" hidden>
+      <div class="split even">
+        <section class="panel"><h2>Geräte</h2><div id="devices" class="rows"></div></section>
+        <section class="panel"><h2>Server</h2><dl id="server"></dl></section>
+      </div>
+      <section class="panel">
+        <h2>Automatisches Löschen</h2>
+        <p class="hint">Gilt für Positionen, Fahrzeugbilder, Ereignisse, Alarme und Suchen. Gelöschtes lässt sich nicht wiederherstellen. Für Videoaufnahmen nennen die deutschen Datenschutzbehörden 72 Stunden als Richtwert.</p>
+        <div class="filters" id="retention" role="group" aria-label="Löschfrist"></div>
+        <div id="retentionAsk"></div>
+      </section>
+      <section class="panel"><h2>Protokoll <span id="auditState"></span></h2><div class="scroll"><table id="audit"></table></div></section>
+    </section>
+  </main>
+</div>
+<div id="tip" hidden></div>
+<div id="toast" role="status" hidden></div>
+<script src="/console/app.js"></script>
+</body>
+</html>

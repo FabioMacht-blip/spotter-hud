@@ -1,18 +1,25 @@
 """Spotter HUD server: receives live tracking data from the iPhone app, enriches it and stores it.
 
-Run:  python server.py        (then start monitor.py in a second terminal)
+Run:  python server.py --open     (opens the control room in the browser)
+      python monitor.py           (optional: text view in a second terminal)
 """
 import asyncio
 import base64
 import json
 import logging
 import socket
+import sys
+import threading
 import time
+import urllib.request
+import webbrowser
+from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
 
 import config
+import console
 from db import DB
 from enrich import Vision
 from environment import EnvService, haversine_m
@@ -22,7 +29,20 @@ log = logging.getLogger("spotter")
 db = DB(config.DB_PATH)
 vision = Vision(db)
 sky = SkyService()
-app = FastAPI(title="Spotter HUD server")
+hub = console.Hub(db)
+hub.vision_state = lambda: {"vision": vision.enabled, "vision_calls": db.vision_calls_today(),
+                            "vision_max": config.MAX_CALLS_PER_DAY, "model": config.MODEL}
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    task = asyncio.create_task(hub.background())
+    yield
+    task.cancel()
+
+
+app = FastAPI(title="Spotter HUD server", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app.include_router(console.make_router(hub))
 
 MAX_JPEG = 3 * 1024 * 1024
 HOST_LOCK_CONF = 0.9
@@ -56,6 +76,14 @@ class Conn:
         self.host_evidence: list[dict] = []
         self.host_best: dict = {}
         self.tasks: set[asyncio.Task] = set()
+        # control room
+        self.unit = "01"
+        self.device = ""
+        self.connected_at = self.seen_at = time.time()
+        self.last_tel: dict = {}
+        self.env_data: dict = {}
+        self.live_allowed = False
+        self.live_on = False
 
     async def send(self, obj: dict):
         try:
@@ -73,6 +101,7 @@ class Conn:
     def event(self, kind: str, text: str):
         if self.session:
             db.event(self.session, kind, text)
+            hub.event(self.session, kind, text, self.pos)
         log.info("%-6s %s", kind, text)
 
 
@@ -89,16 +118,26 @@ async def ws_endpoint(ws: WebSocket, token: str = Query("")):
         return
     await ws.accept()
     c = Conn(ws)
+    uid = hub.add_unit(c)
     log.info("phone connected from %s", ws.client)
     try:
         while True:
-            raw = await ws.receive_text()
+            packet = await ws.receive()
+            if packet["type"] == "websocket.disconnect":
+                break
+            c.seen_at = time.time()
+            if packet.get("bytes"):
+                if c.live_on:
+                    hub.frame(uid, packet["bytes"])     # masked live picture, memory only
+                continue
             try:
-                msg = json.loads(raw)
+                msg = json.loads(packet.get("text") or "")
             except json.JSONDecodeError:
                 continue
             try:
                 await handle(c, msg)
+                if msg.get("type") == "tracks" and c.session:
+                    hub.tracks(uid, msg.get("items"))
             except Exception:
                 log.exception("error while handling %s", msg.get("type"))
     except WebSocketDisconnect:
@@ -109,6 +148,7 @@ async def ws_endpoint(ws: WebSocket, token: str = Query("")):
             t.cancel()
         await c.env.close()
         c.event("LINK", "phone disconnected")
+        await hub.remove_unit(uid)
 
 
 async def handle(c: Conn, m: dict):
@@ -119,11 +159,15 @@ async def handle(c: Conn, m: dict):
     if kind == "hello":
         c.session = str(m.get("session"))[:64]
         c.tz = str(m.get("tz") or "UTC")
+        c.unit = str(m.get("unit") or "01")[:4]
+        c.device = str(m.get("device", ""))[:40]
+        c.live_allowed = m.get("live") is True
         db.session(c.session, str(m.get("device", "")), c.tz)
         c.event("LINK", f"session {c.session[:8]} from {m.get('device', '?')}")
         await c.send({"type": "welcome", "vision": vision.enabled, "vision_reason": vision.disabled_reason,
                       "model": config.MODEL, "lookups": config.ONLINE_LOOKUPS})
         set_sky(c, bool(m.get("sky", False)))
+        await hub.sync_unit(c)
         return
     if not c.session:
         return  # ignore everything until hello
@@ -134,6 +178,7 @@ async def handle(c: Conn, m: dict):
             c.pos = (float(lat), float(lon))
         if isinstance(m.get("alt"), (int, float)):
             c.alt = float(m["alt"])
+        c.last_tel = m
         now = time.time()
         if now - c.tel_at >= 2:
             c.tel_at = now
@@ -173,6 +218,9 @@ async def handle(c: Conn, m: dict):
 
     elif kind == "settings":
         set_sky(c, bool(m.get("sky", False)))
+        if "live" in m:
+            c.live_allowed = m["live"] is True
+            await hub.sync_unit(c)
 
     elif kind == "event":
         k = str(m.get("kind", "")).upper()
@@ -219,6 +267,7 @@ async def handle(c: Conn, m: dict):
 async def refresh_env(c: Conn):
     try:
         data = await c.env.refresh(c.pos, c.tz)
+        c.env_data = data if isinstance(data, dict) else {}
         db.environment(c.session, data)
         await c.send({"type": "environment", "data": data})
     finally:
@@ -369,7 +418,20 @@ def local_addresses() -> list[str]:
     return sorted(ip for ip in ips if not ip.startswith("127."))
 
 
+def already_running() -> bool:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{config.PORT}/health", timeout=1) as res:
+            return json.load(res).get("ok") is True
+    except (OSError, ValueError):
+        return False
+
+
 if __name__ == "__main__":
+    console_url = f"http://127.0.0.1:{config.PORT}/"
+    if already_running():
+        print("Der Spotter-Server läuft schon. Ich öffne nur die Leitstelle.")
+        webbrowser.open(console_url)
+        sys.exit()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     print("=" * 60)
@@ -383,5 +445,9 @@ if __name__ == "__main__":
           f"  (max {config.MAX_CALLS_PER_DAY} Aufrufe/Tag, heute {db.vision_calls_today()})")
     print(f" Online-Abfragen (Wetter/Ort/Tempolimit/Himmel): {'an' if config.ONLINE_LOOKUPS else 'aus'}")
     print(f" Websuche: {'an' if config.SEARCH and vision.enabled else 'aus'}")
+    print(f" Leitstelle: {console_url}  (Anmeldung mit dem Token)")
     print("=" * 60)
+    if "--open" in sys.argv:
+        # The one-time code logs this browser window in, so the token stays out of the address bar.
+        threading.Timer(1.5, webbrowser.open, (f"{console_url}#k={hub.new_code()}",)).start()
     uvicorn.run(app, host=config.HOST, port=config.PORT, log_level="warning")

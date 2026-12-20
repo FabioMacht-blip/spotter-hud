@@ -11,6 +11,7 @@ final class ServerLink: NSObject, URLSessionWebSocketDelegate {
     private var url: URL?
     private let queue = DispatchQueue(label: "spotter.link")
     private var connected = false
+    private var pictureInFlight = false
     private var generation = 0
 
     override init() {
@@ -60,11 +61,26 @@ final class ServerLink: NSObject, URLSessionWebSocketDelegate {
         }
     }
 
+    /// Live picture. Skipped while the previous one is still on its way, so a slow network never piles up.
+    func sendPicture(_ jpeg: Data) {
+        queue.async {
+            guard self.connected, !self.pictureInFlight, let task = self.task else { return }
+            self.pictureInFlight = true
+            task.send(.data(jpeg)) { [weak self] error in
+                self?.queue.async {
+                    self?.pictureInFlight = false
+                    if error != nil { self?.dropped() }
+                }
+            }
+        }
+    }
+
     // MARK: internals (on `queue`)
 
     private func openSocket() {
         generation += 1
         task?.cancel(with: .goingAway, reason: nil)
+        pictureInFlight = false
         setOpen(false)
         guard let url else { return }
         let t = urlSession.webSocketTask(with: url)

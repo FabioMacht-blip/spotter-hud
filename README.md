@@ -1,6 +1,6 @@
 # Spotter HUD
 
-Live-HUD fürs iPhone: Die App erkennt und verfolgt Fahrzeuge, Personen und Objekte in Echtzeit, verpixelt Kennzeichen und Gesichter und zeigt alles in einem HUD an. Ein Server auf deinem PC ergänzt die Daten (Marke und Modell über Claude, Wetter, Ort, Sonne, Tempolimit), speichert sie und zeigt sie live im Terminal.
+Live-HUD fürs iPhone: Die App erkennt und verfolgt Fahrzeuge, Personen und Objekte in Echtzeit, verpixelt Kennzeichen und Gesichter und zeigt alles in einem HUD an. Ein Server auf deinem PC ergänzt die Daten (Marke und Modell über Claude, Wetter, Ort, Sonne, Tempolimit), speichert sie und zeigt alles in einer Leitstelle im Browser: Livebild, Alarme, Suche und Auswertung.
 
 ```
 iPhone-App (Sideloadly)                        PC (Windows)
@@ -8,7 +8,8 @@ Kamera → YOLO11s (Core ML) → Tracker      ──►  server.py
        → Prüfung → Verpixeln → HUD             ├─ Claude: Marke/Modell/Details, eigenes Auto, Websuche
 GPS, Tempo, Kompass, Akku, Temperatur          ├─ Wetter, Ort, Sonne, Tempolimit
        ◄── Fahrzeugdaten, Umgebung ───         ├─ SQLite (server/data/spotter.db)
-                                               └─ monitor.py (Live-Terminal)
+       ─── verpixeltes Livebild (Option) ──►   ├─ Leitstelle im Browser (http://localhost:8765)
+                                               └─ monitor.py (Live-Terminal, optional)
               Verbindung: WLAN oder Tailscale (auch unterwegs)
 ```
 
@@ -42,7 +43,12 @@ GPS, Tempo, Kompass, Akku, Temperatur          ├─ Wetter, Ort, Sonne, Tempol
 - Das Geräusch-Radar ordnet Geräusche nur auf dem Handy ein. Es wird nichts aufgenommen, gespeichert oder gesendet; Sprach-Klassen werden verworfen.
 - Die Verfolger-Erkennung merkt sich Marke, Modell und Farbe nur im Arbeitsspeicher der laufenden Sitzung. Fahrzeuge werden nicht über Tage hinweg verfolgt.
 - Für den Himmel sendet der Server deine auf ca. 1 km gerundete Position an adsb.lol bzw. airplanes.live. Satellitenbahnen kommen von CelesTrak und werden lokal berechnet.
-- Sicherheits-Alarme laufen nur auf dem Handy. Gegenstände in der Hand werden nur live angezeigt; zu Personen wird dabei nichts gespeichert oder an Claude gesendet. Ein „POSSIBLE WEAPON“ ist ein Hinweis zum Hinschauen, keine Feststellung.
+- Sicherheits-Alarme entstehen auf dem Handy. An den PC geht davon eine kurze Textzeile mit Art, Uhrzeit und Position des Handys (z. B. „THREAT // POSSIBLE KNIFE“), die in der Alarmliste gespeichert wird. Bilder oder Beschreibungen von Personen werden nicht gespeichert und nicht an Claude gesendet. Ein „POSSIBLE WEAPON“ ist ein Hinweis zum Hinschauen, keine Feststellung.
+- **Livebild zum PC:** standardmäßig aus. Eingeschaltet sendet das Handy nur, solange in der Leitstelle die Live-Ansicht offen ist, und nur das bereits verpixelte Bild. Der Server hält es nur im Arbeitsspeicher und speichert es nie. Auf dem Handy steht dann „LIVE AN PC“. Die Verpixelung kann einzelne Köpfe oder Kennzeichen verfehlen.
+- Die Suche in der Leitstelle gilt für Fahrzeuge und Objekte an einem Tag. Personen werden nur gezählt, Kennzeichen gibt es nicht.
+- Anmeldungen, Live-Zugriffe, bearbeitete Alarme, Exporte und Löschungen stehen in einem Protokoll. Nachträgliche Änderungen einzelner Einträge fallen auf.
+- Automatisches Löschen ist einstellbar (24 Stunden bis 30 Tage), steht am Anfang aber auf „Nie“. Für Videoaufnahmen nennt die [Orientierungshilfe der DSK](https://datenschutzkonferenz-online.de/media/oh/20200903_oh_vü_dsk.pdf) 72 Stunden als Richtwert.
+- Die Verbindung zwischen Handy, PC und Browser ist nicht selbst verschlüsselt (http). Nur im eigenen WLAN oder über Tailscale nutzen, nie per Portfreigabe ins Internet stellen.
 - Wetter, Ort und Tempolimit fragt der Server bei Open-Meteo, Nominatim und Overpass (OpenStreetMap) ab. Diese Dienste sehen dabei deine Position. Abschalten mit `SPOTTER_LOOKUPS=0`.
 
 ## 1. PC-Server einrichten
@@ -69,11 +75,11 @@ Starten:
 .venv\Scripts\python server.py
 ```
 
-Oder einfach `start_pc.cmd` im Hauptordner doppelklicken (oder eine Desktop-Verknüpfung darauf legen): Es holt die neueste Version und öffnet Server und Live-Terminal zusammen.
+Oder einfach `start_pc.cmd` im Hauptordner doppelklicken (oder eine Desktop-Verknüpfung darauf legen): Es holt die neueste Version, startet den Server und öffnet die Leitstelle im Browser. Läuft der Server schon, öffnet sich nur die Leitstelle.
 
 Der Server zeigt beim Start seine Adressen und den **Token**, den du in der App einträgst. Wenn Windows nach der Firewall fragt: privates Netzwerk erlauben.
 
-Live-Terminal (zweites Fenster):
+Live-Terminal (optional, zweites Fenster):
 
 ```powershell
 .venv\Scripts\python monitor.py
@@ -96,7 +102,7 @@ Live-Terminal (zweites Fenster):
 Ohne Handy testen:
 
 ```powershell
-.venv\Scripts\python ..\tools\fake_phone.py --host 127.0.0.1:8765 --token DEIN_TOKEN
+.venv\Scripts\python ..\tools\fake_phone.py --host 127.0.0.1:8765 --token DEIN_TOKEN --alarms
 ```
 
 ## 2. Verbindung Handy ↔ PC
@@ -116,7 +122,17 @@ Die `.ipa` wird kostenlos auf einem Mac-Server von GitHub gebaut:
 
 Hinweis: Bei privaten Repositories zählen Mac-Builds gegen das kostenlose Actions-Kontingent von GitHub, bei öffentlichen nicht.
 
-## 4. App benutzen
+## 4. Leitstelle am PC
+
+Im Browser `http://localhost:8765` öffnen und mit dem Token anmelden (`start_pc.cmd` und `server.py --open` melden dich selbst an).
+
+- **Live:** Kamerabild mit Boxen und Zonen, Gerätedaten, Liste der Objekte, letzte Alarme und Tagesverlauf. Für das Bild am iPhone in den Einstellungen **Livebild an Leitstelle** einschalten, sonst siehst du nur Boxen und Daten.
+- **Alarme:** neu, in Bearbeitung, zurückgestellt, geschlossen (echter Alarm, Fehlalarm, Test), mit Notiz und Export als CSV-Tabelle. Gleiche Meldungen kurz hintereinander werden zusammengefasst.
+- **Suche:** Fahrzeuge und Objekte eines Tages nach Klasse, Farbe, Uhrzeit, Marke und Modell.
+- **Auswertung:** Zahlen pro Stunde, Fahrzeugklassen, Alarmarten, Anteil der Fehlalarme.
+- **System:** Geräte, Speicher, automatisches Löschen, Protokoll.
+
+## 5. App benutzen
 
 - Beim ersten Start öffnen sich die Einstellungen: Server-Adresse und Token eintragen und auf **Verbinden** tippen. Später geht das über das Zahnrad unten links.
 - Kamera, Standort und „Lokales Netzwerk“ erlauben.
@@ -134,7 +150,7 @@ Hinweis: Bei privaten Repositories zählen Mac-Builds gegen das kostenlose Actio
 ## Projektstruktur
 
 ```
-server/     server.py (WebSocket-Server), monitor.py (Terminal), enrich.py (Claude),
+server/     server.py (WebSocket-Server), console.py und web/ (Leitstelle), monitor.py (Terminal), enrich.py (Claude),
             environment.py (Wetter/Sonne/Ort/Tempolimit), sky.py (Flugzeuge/Satelliten),
             db.py (SQLite), config.py
 ios/        SpotterHUD/ (Swift-Quellcode), project.yml (XcodeGen)
@@ -185,13 +201,14 @@ Die fertige `weapons.pt` als Release mit dem Tag `weapon-model` hochladen und de
 ## Akku und Anzeige
 
 - **Energie** (Einstellungen): *Sparsam* (720p, 15 Bilder/s, YOLO11s, Geräusch-Radar aus, gröberes GPS), *Auto* (Standard: 20 Bilder/s, spart automatisch bei Stromsparmodus, Akku unter 30 % oder wenn das iPhone heiß wird) und *Maximal* (30 Bilder/s). Beim Sparen steht unten „ECO“. Ab kritischer Hitze läuft die App immer mit 10 Bildern/s.
+- **Profi-Look** (Standard): ruhige farbige Rahmen und Schilder (Blau Fahrzeuge, Ocker Personen, Grün Objekte). Ausgeschaltet erscheint das klassische HUD.
 - **Kompakte Anzeige** (Standard): Schilder überlappen nie; die große Infokarte gibt es nur für das anvisierte Ziel und Alarme. HOST und READS liegen auf Knöpfen unten.
 
 ## Ideen für später
 
 - Eigene Aufnahme direkt in der App (Video mit HUD, ohne Statusleiste)
 - Ein besseres Modell für Kennzeichen-Bereiche, um noch zuverlässiger zu verpixeln
-- Web-Dashboard mit Karte der Fahrten und Statistik
+- Karte der Fahrten in der Leitstelle
 - Erkennung von Verkehrsschildern
 - Spotter-Sammelalbum mit Seltenheitsstufen
 - Bordcomputer-Daten über einen OBD2-Bluetooth-Adapter
