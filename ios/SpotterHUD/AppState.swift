@@ -107,6 +107,9 @@ final class AppState: ObservableObject {
                                                   SettingsKey.debug: false, SettingsKey.autoNight: true,
                                                   SettingsKey.livePC: false, SettingsKey.proLook: true])
         HUD.pro = UserDefaults.standard.bool(forKey: SettingsKey.proLook)
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-demo") { startDemo(); return }
+        #endif
         flags.detectMax = UserDefaults.standard.bool(forKey: SettingsKey.detectMax)
         flags.debug = UserDefaults.standard.bool(forKey: SettingsKey.debug)
         flags.autoNight = UserDefaults.standard.bool(forKey: SettingsKey.autoNight)
@@ -566,3 +569,48 @@ final class AppState: ObservableObject {
         return "\(id) iOS \(UIDevice.current.systemVersion)"
     }
 }
+
+#if DEBUG
+/// Made-up scene for the UI test in the simulator (no camera there). Not part of the Release build.
+private extension AppState {
+    func startDemo() {
+        let size = CGSize(width: 720, height: 1280)
+        let img = UIGraphicsImageRenderer(size: size).image { c in
+            UIColor.darkGray.setFill()
+            c.fill(CGRect(origin: .zero, size: size))
+        }
+        if let cg = img.cgImage { pipeline.showDemo(cg) }
+        let t0 = Date()
+        timers = [
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+                let t = Date().timeIntervalSince(t0)
+                self?.apply(FrameOutput(tracks: Self.demoTracks(t), platesMasked: 1, facesMasked: 2, fps: 20, imageSize: size))
+            },
+            Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in self?.updateLock() },
+        ]
+    }
+
+    static func demoTracks(_ t: Double) -> [TrackSnapshot] {
+        let dx = CGFloat(sin(t) * 0.01)
+        func pose(_ r: CGRect) -> [String: CGPoint] {
+            let at = { (x: CGFloat, y: CGFloat) in CGPoint(x: r.minX + r.width * x, y: r.minY + r.height * y) }
+            return ["nose": at(0.5, 0.1), "neck": at(0.5, 0.2), "root": at(0.5, 0.5),
+                    "lShoulder": at(0.3, 0.22), "rShoulder": at(0.7, 0.22), "lElbow": at(0.2, 0.36), "rElbow": at(0.8, 0.36),
+                    "lWrist": at(0.2, 0.5), "rWrist": at(0.8, 0.5), "lHip": at(0.4, 0.52), "rHip": at(0.6, 0.52),
+                    "lKnee": at(0.4, 0.75), "rKnee": at(0.6, 0.75), "lAnkle": at(0.4, 0.97), "rAnkle": at(0.6, 0.97)]
+        }
+        func person(_ id: Int, _ r: CGRect) -> TrackSnapshot {
+            TrackSnapshot(id: id, code: String(format: "PED %03d", id), kind: .person, label: "person", rect: r, conf: 0.8,
+                          distM: 6, closingMS: 0.8, motion: "MOVING", age: t,
+                          person: PersonAttributes(upper: "BLUE", lower: "BLACK", shoes: "WHITE", carrying: ["BACKPACK"],
+                                                   posture: "WALKING", pose: pose(r)),
+                          lateralMS: 0.5, predicted: CGPoint(x: r.midX + 0.1, y: r.maxY))
+        }
+        return [person(1, CGRect(x: 0.4 + dx, y: 0.35, width: 0.2, height: 0.3)),
+                person(2, CGRect(x: 0.2 - dx, y: 0.42, width: 0.1, height: 0.15)),
+                TrackSnapshot(id: 3, code: "VEH 001", kind: .vehicle, label: "car",
+                              rect: CGRect(x: 0.64, y: 0.48, width: 0.22, height: 0.1), conf: 0.9, distM: 14,
+                              closingMS: 0, motion: "STATIONARY", age: t)]
+    }
+}
+#endif

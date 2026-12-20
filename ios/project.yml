@@ -33,7 +33,8 @@ targets:
         CODE_SIGNING_REQUIRED: "NO"
         CODE_SIGN_IDENTITY: ""
         ENABLE_BITCODE: "NO"
-    scheme: {}
+    scheme:
+      testTargets: [SpotterUITests]
     info:
       path: SpotterHUD/Info.plist
       properties:
@@ -55,3 +56,15 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
+  # Taps through the HUD in the simulator with a made-up scene (see .github/workflows/ui-test.yml).
+  SpotterUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [SpotterUITests]
+    dependencies:
+      - target: SpotterHUD
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: de.local.spotterhud.uitests
+        GENERATE_INFOPLIST_FILE: "YES"
+        TEST_TARGET_NAME: SpotterHUD

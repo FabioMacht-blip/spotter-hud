@@ -189,6 +189,16 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         queue.async { self.tracker.track(id: trackId)?.rejected = true }
     }
 
+    #if DEBUG
+    /// Still picture for the UI test in the simulator.
+    func showDemo(_ cg: CGImage) {
+        frameLock.lock()
+        latestFrame = cg
+        frameLock.unlock()
+        displayLayer?.contents = cg
+    }
+    #endif
+
     /// Crop of the newest masked frame (for the dossier / search).
     func cropLatest(_ rect: CGRect) -> UIImage? {
         frameLock.lock()

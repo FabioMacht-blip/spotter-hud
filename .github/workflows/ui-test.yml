@@ -1,0 +1,46 @@
+# Taps through the app in the iPhone simulator (made-up scene, no camera, no models).
+name: UI test (simulator)
+
+on:
+  push:
+    paths: ["ios/**", ".github/workflows/ui-test.yml"]
+  workflow_dispatch:
+
+jobs:
+  tap:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate Xcode project (without the models)
+        working-directory: ios
+        run: |
+          mkdir -p Models/detector.mlmodelc Models/detector_fast.mlmodelc Models/Extra
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Test
+        working-directory: ios
+        run: |
+          set -o pipefail
+          ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for k in sorted(d) if 'iOS' in k for x in d[k] if 'Pro' in x['name'] and 'iPhone' in x['name']][-1])")
+          xcodebuild test -project SpotterHUD.xcodeproj -scheme SpotterHUD -configuration Debug \
+            -destination "id=$ID" -derivedDataPath build -resultBundlePath result.xcresult \
+            CODE_SIGNING_ALLOWED=NO | grep -vE "^(    |Compile|Swift|Process|Copy|Link|Create|Write|Touch|Register|Validate)"
+
+      - name: Crash reports and screenshots
+        if: always()
+        working-directory: ios
+        run: |
+          mkdir -p out
+          cp ~/Library/Logs/DiagnosticReports/SpotterHUD* out/ 2>/dev/null || echo "no crash report"
+          xcrun xcresulttool export attachments --path result.xcresult --output-path out/shots || true
+          for f in out/SpotterHUD*; do [ -f "$f" ] && echo "== $f" && head -c 12000 "$f"; done; true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-test
+          path: ios/out
+          retention-days: 7
