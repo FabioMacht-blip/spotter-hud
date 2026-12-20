@@ -33,7 +33,8 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
 
     private let queue = DispatchQueue(label: "spotter.pipeline", qos: .userInitiated)
     private let output = AVCaptureVideoDataOutput()
-    private let ciContext = CIContext(options: [.cacheIntermediates: false])
+    // No colour management: the frame is only passed through, pixelated and scaled (much cheaper).
+    private let ciContext = CIContext(options: [.cacheIntermediates: false, .workingColorSpace: NSNull()])
     /// Accurate (YOLO11m) and fast (YOLO11s) detector, each as full-frame and zoom-tile request.
     private var accurate: (full: VNCoreMLRequest, tile: VNCoreMLRequest)?
     private var fast: (full: VNCoreMLRequest, tile: VNCoreMLRequest)?
@@ -43,6 +44,10 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     /// are seen about 1.7 times larger here.
     static let tile = CGRect(x: 0.2, y: 0.22, width: 0.6, height: 0.6)
     private var detMsEMA: Double = 0
+    /// Whole frame processing time (ms) – drives the automatic load control.
+    private var frameMsEMA: Double = 0
+    private var zoomCount = 0
+    private var heavy = false
     private var usingFast = false
     private var autoFast = false
     private var fovDeg: Double = 0
@@ -324,6 +329,14 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
                        from connection: AVCaptureConnection) {
         guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        let frameStart = CACurrentMediaTime()
+        defer {
+            let ms = (CACurrentMediaTime() - frameStart) * 1000
+            frameMsEMA = frameMsEMA == 0 ? ms : frameMsEMA * 0.95 + ms * 0.05
+            // Load control with hysteresis: above ~24 fps worth of work, skip the extras.
+            if !heavy && frameMsEMA > 42 { heavy = true }
+            if heavy && frameMsEMA < 30 { heavy = false }
+        }
         let ts = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
         let dt = lastTS > 0 ? max(0.005, min(0.5, ts - lastTS)) : 1.0 / 30.0
         lastTS = ts
@@ -340,21 +353,35 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         let dispSize = CGSize(width: (Double(width) * ds).rounded(), height: (Double(height) * ds).rounded())
         if flags.detectMax == usingFast && !(autoFast && flags.detectMax) { selectModel() }
 
-        // 1. Vision requests
-        var requests: [VNRequest] = []
-        let doTile = tileRequest != nil && frameIndex % 2 == 1
-        let doMask = frameIndex % 3 == 0
-        if doMask { requests += [faceRequest, textRequest, humanRequest, humanFullRequest] }
-        let doScene = ts - lastSceneTS > 1.0
-        if doScene { requests.append(sceneRequest); lastSceneTS = ts }
-        let doPose = frameIndex % 2 == 0 && tracker.tracks.contains { $0.kind == .person && $0.hits >= 3 }
-        if doPose { requests.append(poseRequest) }
-        // Zoom on people for objects in their hands (weapons are small): one person per pass, in turn.
+        // 1. Exactly one big model run per frame, in turn: full frame on every second frame; in between
+        // the zoom tile or the zoom on a person. The Kalman filter carries the boxes in between.
         let people = Array(tracker.tracks
             .filter { $0.kind == .person && $0.published && !$0.rejected && $0.misses <= 2 }
             .sorted { $0.area > $1.area }
             .prefix(3))
-        let doHand = !people.isEmpty && frameIndex % 2 == 0
+        let odd = frameIndex % 2 == 1
+        let zoomTurn = (frameIndex / 2) % 2 == 1
+        let doHand = odd && !people.isEmpty && (zoomTurn || heavy || tileRequest == nil)
+        let doTile = odd && !doHand && tileRequest != nil && !heavy
+        let doFull = !odd || (!doHand && !doTile)
+
+        // Apple's checks only when there is something for them to do.
+        var requests: [VNRequest] = []
+        let anyPerson = tracker.tracks.contains { $0.kind == .person && !$0.rejected }
+        let unconfirmedPerson = tracker.tracks.contains { $0.kind == .person && $0.verified != true && $0.hits >= 2 }
+        let anyVehicle = tracker.tracks.contains { $0.kind == .vehicle && !$0.rejected }
+        let doMask = frameIndex % 3 == 0
+        if doMask {
+            requests.append(faceRequest)                          // faces: always (privacy)
+            if anyVehicle { requests.append(textRequest) }        // plates
+            if anyPerson { requests.append(humanRequest) }        // confirmation and crowd
+            if unconfirmedPerson { requests.append(humanFullRequest) }
+        }
+        let doScene = ts - lastSceneTS > 2.0
+        if doScene { requests.append(sceneRequest); lastSceneTS = ts }
+        let poseEvery = heavy ? 4 : 3
+        let doPose = frameIndex % poseEvery == 1 && tracker.tracks.contains { $0.kind == .person && $0.hits >= 3 }
+        if doPose { requests.append(poseRequest) }
         // Night: detect on a brightened, denoised copy (the models see much more in it).
         let raw = CIImage(cvPixelBuffer: pb)
         var detPB = pb
@@ -362,14 +389,16 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         if night, flags.autoNight, let b = boost(raw, size: size) { detPB = b; boosted = true }
         let handler = VNImageRequestHandler(cvPixelBuffer: detPB, orientation: .up, options: [:])
         let t0 = CACurrentMediaTime()
-        let fullReq = detectRequest, tileReq = doTile ? tileRequest : nil
+        let fullReq = doFull ? detectRequest : nil, tileReq = doTile ? tileRequest : nil
         var detReqs: [VNRequest] = []
         if let d = fullReq { detReqs.append(d) }
         if let t = tileReq { detReqs.append(t) }
         try? handler.perform(detReqs)
         let ms = (CACurrentMediaTime() - t0) * 1000 / Double(max(1, detReqs.count))
-        detMsEMA = detMsEMA == 0 ? ms : detMsEMA * 0.95 + ms * 0.05
-        if !usingFast && fast != nil && frameIndex > 120 && detMsEMA > 75 {
+        if !detReqs.isEmpty {
+            detMsEMA = detMsEMA == 0 ? ms : detMsEMA * 0.95 + ms * 0.05
+        }
+        if !usingFast && fast != nil && frameIndex > 150 && (detMsEMA > 45 || (heavy && detMsEMA > 32)) {
             autoFast = true      // phone too slow for the accurate model
             selectModel()
         }
@@ -388,15 +417,15 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         let all = ObjectTracker.merge(fullDets + tileDets)
 
         if doHand {
-            let pass = frameIndex / 2
-            let p = people[(pass / 2) % people.count]
+            zoomCount += 1
             // In turn: own weapon model (if trained), open-vocabulary hand-held model, COCO model.
             var models: [(String, VNCoreMLRequest, Double)] = []
             if let r = weaponRequest { models.append(("w", r, 448.0 / 800.0)) }
             if let r = handRequest { models.append(("h", r, 448.0 / 800.0)) }
             if let r = cropRequest { models.append(("c", r, 576.0 / 1024.0)) }
             if !models.isEmpty {
-                let (tag, req, aspect) = models[pass % models.count]
+                let (tag, req, aspect) = models[zoomCount % models.count]
+                let p = people[(zoomCount / models.count) % people.count]
                 let roi = Self.personROI(p.rect, aspect: aspect, size: size)
                 req.regionOfInterest = CGRect(x: roi.minX, y: 1 - roi.maxY, width: roi.width, height: roi.height)
                 try? handler.perform([req])
@@ -408,13 +437,15 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                 personDets["\(p.id)-\(tag)"] = (ts, dets)
             }
         }
-        personDets = personDets.filter { ts - $0.value.time < 0.8 }
+        personDets = personDets.filter { ts - $0.value.time < 1.5 }
         lastHandDets = personDets.values.flatMap { $0.dets }
 
         // 2. Tracking (accessories are attached to people afterwards)
+        // Tracks outside the area that was searched this frame are only predicted, not counted as missed.
+        let coverage = doFull ? CGRect(x: 0, y: 0, width: 1, height: 1) : (doTile ? Self.tile : .zero)
         var snaps = tracker.update(all, time: ts, dt: dt, focalPx: focalPx,
                                    frameHeightPx: Double(height), frameWidthPx: Double(width),
-                                   egoSpeed: flags.egoSpeed)
+                                   egoSpeed: flags.egoSpeed, coverage: coverage)
 
         // 3. Independent checks against false detections
         var changed = false
@@ -544,10 +575,10 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     /// Only boxes with enough pixels go to the classifier (it is unreliable on tiny crops;
     /// small, far objects are confirmed by the tracker over time instead). Up to two per frame.
     private func verifyObjects(handler: VNImageRequestHandler, size: CGSize) -> Bool {
-        let list = tracker.needsVerification(time: lastTS, minWidthPx: 64, minHeightPx: 48,
+        let list = heavy && frameIndex % 2 == 1 ? [] : tracker.needsVerification(time: lastTS, minWidthPx: 64, minHeightPx: 48,
                                              frameWidthPx: Double(size.width), frameHeightPx: Double(size.height))
         var changed = false
-        for t in list.prefix(2) {
+        for t in list.prefix(1) {
             let r = t.rect.insetBy(dx: -t.rect.width * 0.1, dy: -t.rect.height * 0.1)
                 .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
             guard r.width > 0.01, r.height > 0.01 else { continue }
@@ -656,7 +687,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                     (t.appearance == nil || (t.published && time - t.appearanceTime > 0.5))
             }
             .sorted { ($0.appearance == nil ? 0 : 1) < ($1.appearance == nil ? 0 : 1) }
-            .prefix(3)
+            .prefix(heavy ? 1 : 2)
         for t in todo {
             let r = Self.ciRect(t.rect.insetBy(dx: t.rect.width * 0.1, dy: t.rect.height * 0.1), size: size)
                 .intersection(image.extent)

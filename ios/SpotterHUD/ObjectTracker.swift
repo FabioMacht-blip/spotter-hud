@@ -90,6 +90,7 @@ final class ObjectTracker {
         var verifyTime: Double = 0
         var kx: Kalman1D, ky: Kalman1D, kw: Kalman1D, kh: Kalman1D
         var kd: Kalman1D?
+        var kdTime: Double = 0
         var appearance: Appearance?
         var appearanceTime: Double = 0
         var born: Double
@@ -286,16 +287,18 @@ final class ObjectTracker {
     }
 
     func update(_ detections: [Detection], time: Double, dt: Double, focalPx: Double,
-                frameHeightPx: Double, frameWidthPx: Double, egoSpeed: Double?) -> [TrackSnapshot] {
+                frameHeightPx: Double, frameWidthPx: Double, egoSpeed: Double?,
+                coverage: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)) -> [TrackSnapshot] {
         self.focalPx = focalPx
         self.frameWidthPx = frameWidthPx
         self.frameHeightPx = frameHeightPx
         let dets = detections.filter { ObjectTracker.kind(for: $0.label) != nil && $0.conf >= 0.22 }
         // Kalman prediction for every track; matching uses the predicted boxes.
+        func covered(_ t: Track) -> Bool { coverage.contains(CGPoint(x: t.rect.midX, y: t.rect.midY)) }
         for t in tracks {
-            t.frames += 1
             t.kx.predict(dt); t.ky.predict(dt); t.kw.predict(dt); t.kh.predict(dt)
             t.syncRect()
+            if covered(t) { t.frames += 1 }
         }
         let predicted = tracks.map { $0.rect }
 
@@ -354,7 +357,7 @@ final class ObjectTracker {
         }
 
         // Unmatched tracks coast along their (slowing) velocity; shown tracks survive short occlusions.
-        for (ti, t) in tracks.enumerated() where !usedT.contains(ti) {
+        for (ti, t) in tracks.enumerated() where !usedT.contains(ti) && covered(t) {
             t.misses += 1
             t.kx.v *= 0.9; t.ky.v *= 0.9; t.kw.v *= 0.8; t.kh.v *= 0.8
             t.syncRect()
@@ -570,13 +573,15 @@ final class ObjectTracker {
         let d = h * focalPx / hpx
         guard d.isFinite, d < 500 else { return }
         // Kalman filter on distance: smoother distance and a much steadier approach speed.
+        let now = t.lastSeen
         if var k = t.kd {
-            k.predict(max(dt, 0.001))
+            k.predict(max(now - t.kdTime, 0.001))
             k.update(d, r: pow(0.08 * d + 0.2, 2))
             t.kd = k
         } else {
             t.kd = Kalman1D(d, q: 9, posVar: pow(0.1 * d, 2), velVar: 25)
         }
+        t.kdTime = now
         if let k = t.kd {
             t.dist = max(0.5, k.x)
             t.closing = t.hits > 3 ? -k.v : nil

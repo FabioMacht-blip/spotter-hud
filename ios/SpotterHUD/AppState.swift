@@ -75,6 +75,7 @@ final class AppState: ObservableObject {
     private var alertCooldown: [String: Date] = [:]
     private var sirenAt = Date.distantPast
     private var lockLostAt: Date?
+    private var lastSlowUI = Date.distantPast
     private var timers: [Timer] = []
     private var started = false
     private var seenVehicleIds = Set<Int>()
@@ -365,15 +366,24 @@ final class AppState: ObservableObject {
     // MARK: incoming
 
     private func apply(_ out: FrameOutput) {
-        tracks = out.tracks
-        fps = out.fps
-        imageSize = out.imageSize
-        platesMasked = out.platesMasked
-        facesMasked = out.facesMasked
-        crowd = out.crowd
+        // Only publish what changed: every published value redraws the HUD.
+        if tracks != out.tracks { tracks = out.tracks }
+        if imageSize != out.imageSize { imageSize = out.imageSize }
+        if crowd != out.crowd { crowd = out.crowd }
         sky.focalPx = out.focalPx
         sky.imageSize = out.imageSize
-        alerts.removeAll { Date().timeIntervalSince($0.time) > 8 }
+        let now = Date()
+        if now.timeIntervalSince(lastSlowUI) > 0.5 {
+            // Counters and timing text twice a second are plenty.
+            lastSlowUI = now
+            fps = out.fps
+            if platesMasked != out.platesMasked { platesMasked = out.platesMasked }
+            if facesMasked != out.facesMasked { facesMasked = out.facesMasked }
+            if !out.model.isEmpty { detInfo = "YOLO\(out.model) \(Int(out.detMs)) MS" }
+            if alerts.contains(where: { now.timeIntervalSince($0.time) > 8 }) {
+                alerts.removeAll { now.timeIntervalSince($0.time) > 8 }
+            }
+        }
         if out.blueFlash != blueFlash {
             blueFlash = out.blueFlash
             if blueFlash { checkEmergency() }
@@ -381,12 +391,11 @@ final class AppState: ObservableObject {
         for t in out.tracks where t.crossing {
             raise("CROSS:\(t.id)", "\(t.code) // CROSSING AHEAD", cooldown: 15)
         }
-        security = out.security
-        if !out.model.isEmpty { detInfo = "YOLO\(out.model) \(Int(out.detMs)) MS" }
+        if security != out.security { security = out.security }
         if debugBoxes != out.debug { debugBoxes = out.debug }
         if night != out.night { night = out.night }
         if weaponModel != out.weaponModel { weaponModel = out.weaponModel }
-        lidarActive = out.lidarActive
+        if lidarActive != out.lidarActive { lidarActive = out.lidarActive }
         for a in out.security.alerts {
             if raise(a.key, a.text, cooldown: 30, critical: a.critical), a.key.hasPrefix("WEAPON") {
                 UINotificationFeedbackGenerator().notificationOccurred(.warning)
