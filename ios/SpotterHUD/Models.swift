@@ -195,6 +195,8 @@ struct FrameOutput {
     var blueFlash = false
     var security = SecurityFrame()
     var lidarActive = false
+    var detMs: Double = 0
+    var model = ""
 }
 
 /// Camera look (applied after the privacy masking).
@@ -337,6 +339,7 @@ final class SharedFlags {
     private var _strict = true
     private var _viewMode = ViewMode.normal
     private var _useLidar = false
+    private var _detectMax = true
 
     var egoSpeed: Double? {
         get { lock.lock(); defer { lock.unlock() }; return _ego }
@@ -367,6 +370,11 @@ final class SharedFlags {
     var viewMode: ViewMode {
         get { lock.lock(); defer { lock.unlock() }; return _viewMode }
         set { lock.lock(); _viewMode = newValue; lock.unlock() }
+    }
+    /// Accurate detector model (YOLO11m) instead of the fast one.
+    var detectMax: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _detectMax }
+        set { lock.lock(); _detectMax = newValue; lock.unlock() }
     }
     var useLidar: Bool {
         get { lock.lock(); defer { lock.unlock() }; return _useLidar }

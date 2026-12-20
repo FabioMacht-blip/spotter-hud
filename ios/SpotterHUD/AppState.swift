@@ -15,6 +15,7 @@ enum SettingsKey {
     static let strict = "strictAlarms"
     static let lidar = "useLidar"
     static let zones = "zones"
+    static let detectMax = "detectMax"
 }
 
 /// Central state. All @Published properties are only changed on the main thread.
@@ -47,6 +48,7 @@ final class AppState: ObservableObject {
     @Published var blueFlash = false
     @Published var audioStatus: String?
     @Published var security = SecurityFrame()
+    @Published var detInfo = ""
     @Published var armed = false
     @Published var lidarActive = false
     @Published var viewMode = ViewMode.normal
@@ -86,7 +88,8 @@ final class AppState: ObservableObject {
                                                   SettingsKey.audio: true, SettingsKey.sky: true,
                                                   SettingsKey.aircraft: true, SettingsKey.satellites: false,
                                                   SettingsKey.starlink: false, SettingsKey.strict: true,
-                                                  SettingsKey.lidar: false])
+                                                  SettingsKey.lidar: false, SettingsKey.detectMax: true])
+        flags.detectMax = UserDefaults.standard.bool(forKey: SettingsKey.detectMax)
         flags.useLidar = UserDefaults.standard.bool(forKey: SettingsKey.lidar)
         flags.strict = UserDefaults.standard.bool(forKey: SettingsKey.strict)
         if let data = UserDefaults.standard.data(forKey: SettingsKey.zones),
@@ -184,6 +187,7 @@ final class AppState: ObservableObject {
         sky.showStarlink = d.bool(forKey: SettingsKey.starlink)
         sky.enabled = d.bool(forKey: SettingsKey.sky)
         flags.strict = d.bool(forKey: SettingsKey.strict)
+        flags.detectMax = d.bool(forKey: SettingsKey.detectMax)
         link.send(["type": "settings", "sky": d.bool(forKey: SettingsKey.sky)])
     }
 
@@ -365,6 +369,7 @@ final class AppState: ObservableObject {
             raise("CROSS:\(t.id)", "\(t.code) // CROSSING AHEAD", cooldown: 15)
         }
         security = out.security
+        if !out.model.isEmpty { detInfo = "YOLO\(out.model) \(Int(out.detMs)) MS" }
         lidarActive = out.lidarActive
         for a in out.security.alerts {
             raise(a.key, a.text, cooldown: 30, critical: a.critical)

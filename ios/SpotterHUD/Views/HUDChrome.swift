@@ -45,7 +45,7 @@ struct HUDChrome: View {
                 HUDButton(title: state.viewMode == .normal ? "VIEW" : String(state.viewMode.title.prefix(7)),
                           on: state.viewMode != .normal) { state.cycleViewMode() }
                 Spacer()
-                Text("\(Fmt.n(state.fps)) FPS // \(state.visionEnabled ? "VISION ON" : "VISION OFF")")
+                Text("\(Fmt.n(state.fps)) FPS // \(state.detInfo) // \(state.visionEnabled ? "VISION ON" : "VISION OFF")")
                     .font(HUD.mono(8)).foregroundColor(HUD.dim)
             }
         }

@@ -18,6 +18,9 @@ targets:
       - path: Models/detector.mlmodelc
         type: folder
         buildPhase: resources
+      - path: Models/detector_fast.mlmodelc
+        type: folder
+        buildPhase: resources
       # Optional open-vocabulary model for objects in hands (empty if the CI export failed).
       - path: Models/Extra
         type: folder

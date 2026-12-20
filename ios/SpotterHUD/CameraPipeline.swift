@@ -34,10 +34,27 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private let queue = DispatchQueue(label: "spotter.pipeline", qos: .userInitiated)
     private let output = AVCaptureVideoDataOutput()
     private let ciContext = CIContext(options: [.cacheIntermediates: false])
+    /// Accurate (YOLO11m) and fast (YOLO11s) detector, each as full-frame and zoom-tile request.
+    private var accurate: (full: VNCoreMLRequest, tile: VNCoreMLRequest)?
+    private var fast: (full: VNCoreMLRequest, tile: VNCoreMLRequest)?
     private var detectRequest: VNCoreMLRequest?
+    private var tileRequest: VNCoreMLRequest?
+    /// Centre tile (normalized, top-left origin, 9:16 like the frame): far objects near the horizon
+    /// are seen about 1.7 times larger here.
+    static let tile = CGRect(x: 0.2, y: 0.22, width: 0.6, height: 0.6)
+    private var detMsEMA: Double = 0
+    private var usingFast = false
+    private var autoFast = false
+    private var fovDeg: Double = 0
     private let faceRequest = VNDetectFaceRectanglesRequest()
     /// Upper-body detector (default mode): finds people even when only head and torso are visible.
     private let humanRequest = VNDetectHumanRectanglesRequest()
+    /// Full-body detector: finds whole people further away.
+    private let humanFullRequest: VNDetectHumanRectanglesRequest = {
+        let r = VNDetectHumanRectanglesRequest()
+        r.upperBodyOnly = false
+        return r
+    }()
     private let textRequest: VNDetectTextRectanglesRequest = {
         let r = VNDetectTextRectanglesRequest()
         r.reportCharacterBoxes = false
@@ -134,23 +151,32 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         return UIImage(cgImage: crop)
     }
 
+    private static func requests(_ name: String) -> (full: VNCoreMLRequest, tile: VNCoreMLRequest)? {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "mlmodelc") else { return nil }
+        let cfg = MLModelConfiguration()
+        cfg.computeUnits = .all
+        guard let ml = try? MLModel(contentsOf: url, configuration: cfg),
+              let vn = try? VNCoreMLModel(for: ml) else { return nil }
+        // Low bar here on purpose: the tracker collects evidence over several frames.
+        vn.featureProvider = ThresholdProvider(iou: 0.5, confidence: 0.22)
+        let full = VNCoreMLRequest(model: vn)
+        full.imageCropAndScaleOption = .scaleFill
+        let tile = VNCoreMLRequest(model: vn)
+        tile.imageCropAndScaleOption = .scaleFill
+        // Vision's region of interest has its origin bottom-left.
+        tile.regionOfInterest = CGRect(x: CameraPipeline.tile.minX, y: 1 - CameraPipeline.tile.maxY,
+                                       width: CameraPipeline.tile.width, height: CameraPipeline.tile.height)
+        return (full, tile)
+    }
+
     private func loadModel() {
-        guard let url = Bundle.main.url(forResource: "detector", withExtension: "mlmodelc") else {
+        accurate = Self.requests("detector")
+        fast = Self.requests("detector_fast")
+        if accurate == nil && fast == nil {
             onStatus?("MODELL FEHLT (detector.mlmodelc)")
             return
         }
-        do {
-            let cfg = MLModelConfiguration()
-            cfg.computeUnits = .all
-            let ml = try MLModel(contentsOf: url, configuration: cfg)
-            let vn = try VNCoreMLModel(for: ml)
-            vn.featureProvider = ThresholdProvider()
-            let req = VNCoreMLRequest(model: vn)
-            req.imageCropAndScaleOption = .scaleFill
-            detectRequest = req
-        } catch {
-            onStatus?("MODELL-FEHLER: \(error.localizedDescription)")
-        }
+        selectModel()
         // Optional second model; the app works without it (then only COCO classes are recognised in hands).
         if let url = Bundle.main.url(forResource: "handheld", withExtension: "mlmodelc", subdirectory: "Extra"),
            let ml = try? MLModel(contentsOf: url),
@@ -160,6 +186,15 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             req.imageCropAndScaleOption = .scaleFill
             handRequest = req
         }
+    }
+
+    /// Accurate model unless switched off in the settings or the phone is too slow for it.
+    private func selectModel() {
+        let wantFast = !flags.detectMax || autoFast
+        let pick = (wantFast ? fast : accurate) ?? accurate ?? fast
+        usingFast = pick.map { p in fast.map { $0.full === p.full } ?? false } ?? false
+        detectRequest = pick?.full
+        tileRequest = pick?.tile
     }
 
     /// LiDAR camera with a ~720p video format that also delivers depth, if this iPhone has one.
@@ -188,9 +223,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         } catch {
             return nil
         }
-        let w = Double(dims(fmt).width)
-        let fov = Double(fmt.videoFieldOfView)
-        if fov > 1 { focalPx = (w / 2) / tan(fov * .pi / 360.0) }
+        fovDeg = Double(fmt.videoFieldOfView)
         return d
     }
 
@@ -203,7 +236,8 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             chosen = d
             lidarActive = true
         } else {
-            session.sessionPreset = .hd1280x720
+            // 1080p gives the zoom tile real detail; the display is scaled down to 720p.
+            session.sessionPreset = session.canSetSessionPreset(.hd1920x1080) ? .hd1920x1080 : .hd1280x720
             chosen = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
         }
         guard let device = chosen, let input = try? AVCaptureDeviceInput(device: device),
@@ -240,9 +274,8 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                 lidarActive = false
             }
         } else {
-            // Horizontal FOV of the sensor = vertical FOV of the portrait image (1280 px long side).
-            let fov = Double(device.activeFormat.videoFieldOfView)
-            if fov > 1 { focalPx = 640.0 / tan(fov * .pi / 360.0) }
+            // Horizontal FOV of the sensor = vertical FOV of the portrait image.
+            fovDeg = Double(device.activeFormat.videoFieldOfView)
         }
     }
 
@@ -267,27 +300,51 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         let width = CVPixelBufferGetWidth(pb)
         let height = CVPixelBufferGetHeight(pb)
         let size = CGSize(width: width, height: height)
+        // Focal length in pixels of this buffer (the long side spans the sensor's horizontal FOV).
+        if fovDeg > 1 { focalPx = Double(max(width, height)) / 2 / tan(fovDeg * .pi / 360.0) }
+        // Display and masking run at ≤ 1280 px on the long side (same look and cost as before).
+        let ds = min(1.0, 1280.0 / Double(max(width, height)))
+        let dispSize = CGSize(width: (Double(width) * ds).rounded(), height: (Double(height) * ds).rounded())
+        if flags.detectMax == usingFast && !(autoFast && flags.detectMax) { selectModel() }
 
         // 1. Vision requests
         var requests: [VNRequest] = []
-        if let d = detectRequest { requests.append(d) }
+        let doTile = tileRequest != nil && frameIndex % 2 == 1
         let doMask = frameIndex % 3 == 0
-        if doMask { requests += [faceRequest, textRequest, humanRequest] }
+        if doMask { requests += [faceRequest, textRequest, humanRequest, humanFullRequest] }
         let doScene = ts - lastSceneTS > 1.0
         if doScene { requests.append(sceneRequest); lastSceneTS = ts }
-        let doPose = frameIndex % 2 == 0 && tracker.tracks.contains { $0.kind == .person && $0.verified == true }
+        let doPose = frameIndex % 2 == 0 && tracker.tracks.contains { $0.kind == .person && $0.hits >= 3 }
         if doPose { requests.append(poseRequest) }
         let doHand = handRequest != nil && frameIndex % 3 == 1 &&
-            tracker.tracks.contains { $0.kind == .person && $0.verified == true }
+            tracker.tracks.contains { $0.kind == .person && $0.published && !$0.rejected }
         if doHand, let h = handRequest { requests.append(h) }
         let handler = VNImageRequestHandler(cvPixelBuffer: pb, orientation: .up, options: [:])
+        let t0 = CACurrentMediaTime()
+        let fullReq = detectRequest, tileReq = doTile ? tileRequest : nil
+        var detReqs: [VNRequest] = []
+        if let d = fullReq { detReqs.append(d) }
+        if let t = tileReq { detReqs.append(t) }
+        try? handler.perform(detReqs)
+        let ms = (CACurrentMediaTime() - t0) * 1000 / Double(max(1, detReqs.count))
+        detMsEMA = detMsEMA == 0 ? ms : detMsEMA * 0.95 + ms * 0.05
+        if !usingFast && fast != nil && frameIndex > 120 && detMsEMA > 75 {
+            autoFast = true      // phone too slow for the accurate model
+            selectModel()
+        }
         try? handler.perform(requests)
 
-        let all: [Detection] = (detectRequest?.results as? [VNRecognizedObjectObservation] ?? [])
-            .compactMap { obs in
-                guard let top = obs.labels.first else { return nil }
-                return Detection(rect: Self.topLeft(obs.boundingBox), label: top.identifier, conf: top.confidence)
-            }
+        let fullDets: [Detection] = Self.detections(fullReq?.results)
+        let tileDets: [Detection] = doTile ? Self.detections(tileReq?.results).compactMap { d in
+            // Tile result → full-frame coordinates; boxes cut by the tile edge are left to the full frame.
+            let t = Self.tile
+            let r = CGRect(x: t.minX + d.rect.minX * t.width, y: t.minY + d.rect.minY * t.height,
+                           width: d.rect.width * t.width, height: d.rect.height * t.height)
+            let e: CGFloat = 0.008
+            if d.rect.minX < e || d.rect.minY < e || d.rect.maxX > 1 - e || d.rect.maxY > 1 - e { return nil }
+            return Detection(rect: r, label: d.label, conf: d.conf)
+        } : []
+        let all = ObjectTracker.merge(fullDets + tileDets)
 
         if doHand {
             lastHandDets = (handRequest?.results as? [VNRecognizedObjectObservation] ?? []).compactMap { obs in
@@ -305,8 +362,8 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
 
         // 3. Independent checks against false detections
         var changed = false
-        if doMask { changed = verifyPeople() || changed }
-        changed = verifyObjects(handler: handler) || changed
+        if doMask || doPose { changed = verifyPeople(useHumans: doMask, usePose: doPose) || changed }
+        changed = verifyObjects(handler: handler, size: size) || changed
         let original = CIImage(cvPixelBuffer: pb)
         if frameIndex % 10 == 0 { describePeople(image: original, size: size) }
         attachAccessories(all, time: ts)
@@ -335,28 +392,30 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         // 4. Privacy masks: faces, text (= plates) on vehicles, heads of people
         if doMask { updateMasks(snaps) }
         var masks = maskHistory.flatMap { $0 }
-        // Heads are masked for every person-like track until Apple's human detector has ruled it out
-        // three times (real faces are masked by the face detector anyway).
-        for t in tracker.tracks where t.kind == .person && t.hits >= 3 && (t.verified == true || t.humanMisses < 3) {
+        // Heads are masked for every person-like track (privacy first; a masked hand does no harm).
+        for t in tracker.tracks where t.kind == .person && t.hits >= 2 {
             let r = t.rect
             let head = CGRect(x: r.minX, y: r.minY, width: r.width, height: r.height * 0.3)
             masks.append(head.insetBy(dx: -head.width * 0.15, dy: -head.height * 0.15))
         }
 
-        // 5. Render the masked frame
-        var image = original
+        // 5. Render the masked frame (at display size)
+        let base = ds < 1 ? original.transformed(by: CGAffineTransform(scaleX: dispSize.width / size.width,
+                                                                       y: dispSize.height / size.height))
+                          : original
+        var image = base
         if !masks.isEmpty {
-            let scale = max(14.0, Double(width) / 40.0)
-            let pixellated = original.clampedToExtent()
+            let scale = max(14.0, Double(dispSize.width) / 40.0)
+            let pixellated = base.clampedToExtent()
                 .applyingFilter("CIPixellate", parameters: [kCIInputScaleKey: scale])
             for m in masks {
-                let r = Self.ciRect(m, size: size).intersection(original.extent)
+                let r = Self.ciRect(m, size: dispSize).intersection(base.extent)
                 if r.isNull || r.isEmpty { continue }
                 image = pixellated.cropped(to: r).composited(over: image)
             }
         }
-        image = applyViewMode(image, gray: original, size: size)
-        guard let cg = ciContext.createCGImage(image, from: CGRect(origin: .zero, size: size)) else { return }
+        image = applyViewMode(image, gray: base, size: dispSize)
+        guard let cg = ciContext.createCGImage(image, from: CGRect(origin: .zero, size: dispSize)) else { return }
         frameLock.lock()
         latestFrame = cg
         frameLock.unlock()
@@ -384,8 +443,9 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         }
 
         onFrame?(FrameOutput(tracks: snaps, platesMasked: platesMasked, facesMasked: facesMasked,
-                             fps: fpsEMA, imageSize: size, focalPx: focalPx, crowd: crowd, blueFlash: blueFlash,
-                             security: secFrame, lidarActive: lidarActive))
+                             fps: fpsEMA, imageSize: dispSize, focalPx: focalPx * ds, crowd: crowd,
+                             blueFlash: blueFlash, security: secFrame, lidarActive: lidarActive,
+                             detMs: detMsEMA, model: usingFast ? "11S" : "11M"))
     }
 
     // MARK: verification
@@ -417,43 +477,75 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     }()
 
     /// Runs Apple's scene classifier on the box of one unverified vehicle/object per frame.
-    private func verifyObjects(handler: VNImageRequestHandler) -> Bool {
-        guard let t = tracker.needsVerification().first else { return false }
-        let r = t.rect.insetBy(dx: -t.rect.width * 0.1, dy: -t.rect.height * 0.1)
-            .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
-        guard r.width > 0.02, r.height > 0.02 else { return false }
-        verifyRequest.regionOfInterest = CGRect(x: r.minX, y: 1 - r.maxY, width: r.width, height: r.height)
-        do { try handler.perform([verifyRequest]) } catch { return false }
-        let words = Self.evidence[t.label] ?? []
-        var score: Float = 0
-        for obs in verifyRequest.results ?? [] where obs.confidence > 0.02 {
-            let tokens = obs.identifier.lowercased().split(separator: "_").map(String.init)
-            if tokens.contains(where: { words.contains($0) }) { score = max(score, obs.confidence) }
+    /// Only boxes with enough pixels go to the classifier (it is unreliable on tiny crops;
+    /// small, far objects are confirmed by the tracker over time instead). Up to two per frame.
+    private func verifyObjects(handler: VNImageRequestHandler, size: CGSize) -> Bool {
+        let list = tracker.needsVerification(time: lastTS, minWidthPx: 64, minHeightPx: 48,
+                                             frameWidthPx: Double(size.width), frameHeightPx: Double(size.height))
+        var changed = false
+        for t in list.prefix(2) {
+            let r = t.rect.insetBy(dx: -t.rect.width * 0.1, dy: -t.rect.height * 0.1)
+                .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+            guard r.width > 0.01, r.height > 0.01 else { continue }
+            verifyRequest.regionOfInterest = CGRect(x: r.minX, y: 1 - r.maxY, width: r.width, height: r.height)
+            do { try handler.perform([verifyRequest]) } catch { continue }
+            let words = Self.evidence[t.label] ?? []
+            var score: Float = 0
+            for obs in verifyRequest.results ?? [] where obs.confidence > 0.02 {
+                let tokens = obs.identifier.lowercased().split(separator: "_").map(String.init)
+                if tokens.contains(where: { words.contains($0) }) { score = max(score, obs.confidence) }
+            }
+            // A confident detector result wins over a weak classifier result.
+            let ok = score >= 0.08 || (t.meanConf >= 0.75 && score >= 0.02) || t.meanConf >= 0.88
+            t.verified = ok
+            t.verifyArea = t.area
+            t.verifyTime = lastTS
+            changed = true
         }
-        // A very confident detector result wins over a weak classifier result.
-        let ok = score >= 0.08 || (t.meanConf >= 0.85 && score >= 0.02)
-        t.verified = ok
-        t.verifyArea = t.area
-        return true
+        return changed
     }
 
     /// People count only when Apple's human detector agrees (a hand is not a person).
-    private func verifyPeople() -> Bool {
-        let humans = (humanRequest.results ?? []).map { Self.topLeft($0.boundingBox) }
+    /// A person counts as confirmed when Apple's human detector (upper or full body) or the body-pose
+    /// detector agrees. Small, far people are also accepted by the tracker after a stable track.
+    private func verifyPeople(useHumans: Bool, usePose: Bool) -> Bool {
+        var humans: [CGRect] = []
+        if useHumans {
+            humans = ((humanRequest.results ?? []) + (humanFullRequest.results ?? [])).map { Self.topLeft($0.boundingBox) }
+        }
+        var skeletons: [[CGPoint]] = []
+        if usePose {
+            for obs in poseRequest.results ?? [] {
+                guard let pts = try? obs.recognizedPoints(.all) else { continue }
+                let good = pts.values.filter { $0.confidence > 0.3 }.map { CGPoint(x: $0.location.x, y: 1 - $0.location.y) }
+                if good.count >= 6 { skeletons.append(good) }
+            }
+        }
         var changed = false
         for t in tracker.tracks where t.kind == .person && t.verified != true {
-            let match = humans.contains { h in
+            let byHuman = humans.contains { h in
                 ObjectTracker.iou(h, t.rect) >= 0.25 ||
-                    (t.rect.contains(CGPoint(x: h.midX, y: h.midY)) && h.width * h.height >= t.area * 0.35)
+                    (t.rect.contains(CGPoint(x: h.midX, y: h.midY)) && h.width * h.height >= t.area * 0.3)
             }
-            if match {
+            let zone = t.rect.insetBy(dx: -t.rect.width * 0.1, dy: -t.rect.height * 0.05)
+            let byPose = skeletons.contains { pts in
+                Double(pts.filter { zone.contains($0) }.count) >= Double(pts.count) * 0.7
+            }
+            if byHuman || byPose {
                 t.verified = true
                 changed = true
-            } else {
+            } else if useHumans {
                 t.humanMisses += 1
             }
         }
         return changed
+    }
+
+    static func detections(_ results: [VNObservation]?) -> [Detection] {
+        (results as? [VNRecognizedObjectObservation] ?? []).compactMap { obs in
+            guard let top = obs.labels.first else { return nil }
+            return Detection(rect: topLeft(obs.boundingBox), label: top.identifier, conf: top.confidence)
+        }
     }
 
     // MARK: people (on-device only)
@@ -468,7 +560,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
 
     /// Gives every confirmed person the body skeleton that lies inside its box.
     private func assignPoses(time: Double) {
-        let people = tracker.tracks.filter { $0.kind == .person && $0.verified == true }
+        let people = tracker.tracks.filter { $0.kind == .person && $0.published && !$0.rejected }
         var taken = Set<Int>()
         for obs in poseRequest.results ?? [] {
             guard let pts = try? obs.recognizedPoints(.all) else { continue }
@@ -505,7 +597,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             let cy = min(CrowdInfo.rows - 1, max(0, Int(r.maxY * CGFloat(CrowdInfo.rows))))
             crowd.heat[cy * CrowdInfo.cols + cx] = min(1, crowd.heat[cy * CrowdInfo.cols + cx] + 0.25)
         }
-        let movers = tracker.tracks.filter { $0.kind == .person && $0.verified == true && $0.misses == 0 }
+        let movers = tracker.tracks.filter { $0.kind == .person && $0.published && !$0.rejected && $0.misses == 0 }
         guard movers.count >= 2 else { crowd.flow = "--"; return }
         let dx = movers.map { Double($0.relVel.dx) }.reduce(0, +) / Double(movers.count)
         let closing = movers.compactMap { $0.closing }.reduce(0, +) / Double(movers.count)
@@ -690,7 +782,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     }
 
     private func describePeople(image: CIImage, size: CGSize) {
-        for t in tracker.tracks where t.kind == .person && t.verified == true && t.misses == 0 {
+        for t in tracker.tracks where t.kind == .person && t.published && !t.rejected && t.misses == 0 {
             let r = t.rect
             func region(_ y0: CGFloat, _ y1: CGFloat, _ x0: CGFloat, _ x1: CGFloat) -> CGRect {
                 CGRect(x: r.minX + r.width * x0, y: r.minY + r.height * y0,

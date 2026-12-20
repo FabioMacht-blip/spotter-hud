@@ -70,7 +70,7 @@ final class SecurityEngine {
         out.armed = armed
 
         let visible = tracks.filter { $0.published && !$0.rejected && $0.misses <= 5 }
-        let people = visible.filter { $0.kind == .person && $0.verified == true }
+        let people = visible.filter { $0.kind == .person }
 
         // 1. Tripwires and watch areas (phone must be still, otherwise the lines move with the image)
         if armed && !zones.isEmpty {

@@ -149,12 +149,19 @@ tools/      fake_phone.py (simuliert die App)
 - Claude API (Anthropic), Open-Meteo, OpenStreetMap (Nominatim, Overpass), astral.
 - adsb.lol und airplanes.live (ADS-B, ODbL), CelesTrak (Satellitenbahnen), sgp4.
 
+## Erkennung
+
+- Das Modell sieht das Kamerabild im Hochformat mit 1024×576 Pixeln, also unverzerrt. Standard ist YOLO11m (genau). Ist das iPhone dafür zu langsam, schaltet die App automatisch auf YOLO11s um. Unten rechts steht, welches Modell läuft und wie viele Millisekunden es braucht.
+- Jedes zweite Bild wird zusätzlich die Bildmitte vergrößert untersucht. So werden weit entfernte Autos und Personen am Horizont etwa 1,7-mal größer gesehen.
+- Kurz verdeckte Objekte behalten ihre ID bis zu 2 Sekunden.
+
 ## Gegen Fehlerkennungen
 
-Ein Treffer wird erst angezeigt, wenn er mehrere Bilder lang stabil ist und eine zweite, unabhängige Prüfung besteht:
+Ein Treffer wird erst angezeigt, wenn er mehrere Bilder lang stabil ist und bestätigt wurde:
 
-- Fahrzeuge und Objekte: Apples Bildklassifizierung muss im Ausschnitt etwas Passendes sehen (z. B. Auto, Reifen, Straße). Sonst bleibt der Treffer verborgen.
-- Personen: Apples Personenerkennung muss zustimmen. Eine Hand oder ein Arm allein reicht nicht.
+- Große Fahrzeuge und Objekte: Apples Bildklassifizierung muss im Ausschnitt etwas Passendes sehen (z. B. Auto, Reifen, Straße). Sonst bleibt der Treffer verborgen.
+- Große Personen: Apples Personen- oder Skeletterkennung muss zustimmen. Eine Hand oder ein Arm allein reicht nicht.
+- Kleine, weit entfernte Objekte: Hier funktionieren Apples Prüfungen nicht zuverlässig. Sie werden deshalb angezeigt, wenn sie in den meisten Bildern mit guter Sicherheit gefunden werden (Personen zusätzlich nur aufrecht).
 - Seltene Klassen wie Zug brauchen eine deutlich höhere Sicherheit.
 - Sagt Claude später „kein Fahrzeug“, verschwindet die Box.
 - Sicherheits-Alarme brauchen den Wachmodus (Handy steht still) und müssen mehrere Sekunden bestehen. Mit „Strenge Alarm-Prüfung“ (Standard: an) dauert jede Bestätigung etwa 1,5-mal so lange.

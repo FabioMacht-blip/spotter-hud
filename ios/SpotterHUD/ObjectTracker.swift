@@ -7,10 +7,11 @@ struct Detection {
     let conf: Float
 }
 
-/// Small SORT-style tracker: constant-velocity prediction + greedy IoU matching.
-/// Tracks must pass a confidence bar and (for vehicles, objects and people) an independent
-/// on-device check before they are shown; failed tracks stay alive internally but hidden,
-/// so the same false detection does not pop up again as a new track.
+/// SORT-style tracker: constant-velocity prediction, matching by overlap or (for small and fast
+/// objects) by distance, label voting, and coasting through short occlusions.
+/// A track is shown when it is confirmed either by an independent on-device check (big boxes)
+/// or by being stable over many frames (small, far objects, where those checks are unreliable).
+/// Rejected tracks stay alive internally but hidden, so the same false detection does not pop up again.
 final class ObjectTracker {
     final class Track {
         let id: Int
@@ -23,6 +24,10 @@ final class ObjectTracker {
         var confSum: Float
         var hits = 1
         var misses = 0
+        /// Frames since the track started (for the hit ratio).
+        var frames = 1
+        var labelVotes: [String: Float] = [:]
+        var verifyTime: Double = 0
         let born: Double
         var lastSeen: Double
         var motionEMA: Double = 0
@@ -61,10 +66,12 @@ final class ObjectTracker {
             self.confSum = det.conf
             self.born = time
             self.lastSeen = time
+            self.labelVotes = [det.label: det.conf]
         }
 
         var area: CGFloat { rect.width * rect.height }
         var meanConf: Float { confSum / Float(hits) }
+        var hitRatio: Double { Double(hits) / Double(max(1, frames)) }
     }
 
     static let vehicleLabels: Set<String> = ["car", "truck", "bus", "motorcycle", "bicycle", "train"]
@@ -75,16 +82,19 @@ final class ObjectTracker {
                                                "cell phone", "skateboard", "sports ball"]
 
     /// Minimum detector confidence to start a track. Rare or easily confused classes need more.
+    /// Kept low so far objects are picked up; they still have to be confirmed before they are shown.
     static let startConf: [String: Float] = [
-        "car": 0.5, "truck": 0.6, "bus": 0.65, "motorcycle": 0.55, "bicycle": 0.5, "train": 0.8,
-        "person": 0.55, "bench": 0.7, "dog": 0.6, "cat": 0.6, "bird": 0.6, "horse": 0.7,
-        "airplane": 0.45, "kite": 0.55,
+        "car": 0.3, "truck": 0.38, "bus": 0.42, "motorcycle": 0.33, "bicycle": 0.33, "train": 0.7,
+        "person": 0.3, "bench": 0.6, "dog": 0.45, "cat": 0.45, "bird": 0.5, "horse": 0.55,
+        "airplane": 0.35, "kite": 0.45,
     ]
     /// Minimum average confidence over the track's life before it is shown.
     static let showConf: [String: Float] = [
-        "car": 0.5, "truck": 0.55, "bus": 0.6, "motorcycle": 0.5, "bicycle": 0.45, "train": 0.75,
-        "person": 0.5, "bench": 0.65, "airplane": 0.45,
+        "car": 0.42, "truck": 0.47, "bus": 0.5, "motorcycle": 0.43, "bicycle": 0.42, "train": 0.7,
+        "person": 0.42, "bench": 0.6, "airplane": 0.4, "dog": 0.5, "cat": 0.5,
     ]
+    /// Groups whose labels the detector often swaps for the same object.
+    static let labelGroups: [Set<String>] = [["car", "truck", "bus"], ["motorcycle", "bicycle"]]
 
     /// The 80 classes of the main detector (COCO). Anything else comes from the hand-held model.
     static let cocoLabels: Set<String> = [
@@ -117,11 +127,26 @@ final class ObjectTracker {
     private var counters: [ObjectKind: Int] = [:]
     private var focalPx: Double = 1000
     private var frameWidthPx: Double = 720
+    private var frameHeightPx: Double = 1280
 
-    private static func compatible(_ a: String, _ b: String) -> Bool {
+    static func compatible(_ a: String, _ b: String) -> Bool {
         if a == b { return true }
-        let cars: Set<String> = ["car", "truck", "bus"]
-        return cars.contains(a) && cars.contains(b)
+        return labelGroups.contains { $0.contains(a) && $0.contains(b) }
+    }
+
+    /// Removes duplicate boxes (same object found by the full frame and the zoom tile, or as both
+    /// "car" and "truck"); the more confident one wins.
+    static func merge(_ dets: [Detection]) -> [Detection] {
+        var out: [Detection] = []
+        for d in dets.sorted(by: { $0.conf > $1.conf }) {
+            let dup = out.contains { o in
+                compatible(o.label, d.label) && (iou(o.rect, d.rect) > 0.55 ||
+                    (iou(o.rect, d.rect) > 0.3 && o.rect.intersection(d.rect).width * o.rect.intersection(d.rect).height
+                        > 0.8 * min(o.rect.width * o.rect.height, d.rect.width * d.rect.height)))
+            }
+            if !dup { out.append(d) }
+        }
+        return out
     }
 
     static func iou(_ a: CGRect, _ b: CGRect) -> CGFloat {
@@ -138,33 +163,62 @@ final class ObjectTracker {
 
     func track(id: Int) -> Track? { tracks.first { $0.id == id } }
 
-    /// Tracks that still need the on-device check (largest first).
-    func needsVerification() -> [Track] {
+    /// Tracks that still need the on-device check (largest first). Only boxes with enough pixels;
+    /// a failed check is repeated when the object got clearly bigger or after 2.5 s.
+    func needsVerification(time: Double, minWidthPx: Double, minHeightPx: Double,
+                           frameWidthPx: Double, frameHeightPx: Double) -> [Track] {
         tracks.filter { t in
-            !t.rejected && t.kind != .person && t.hits >= 4 && t.misses == 0 &&
-                (t.verified == nil || (t.verified == false && t.area > t.verifyArea * 2.5))
+            guard !t.rejected, t.kind != .person, t.hits >= 3, t.misses == 0,
+                  Double(t.rect.width) * frameWidthPx >= minWidthPx,
+                  Double(t.rect.height) * frameHeightPx >= minHeightPx else { return false }
+            if t.verified == nil { return true }
+            return t.verified == false && (t.area > t.verifyArea * 1.8 || time - t.verifyTime > 2.5)
         }
         .sorted { $0.area > $1.area }
+    }
+
+    /// Confirmation over time: small boxes (where Apple's checks don't work) that were found in most
+    /// frames with good confidence. Big boxes always need the independent check.
+    private func stableSmall(_ t: Track) -> Bool {
+        let hPx = Double(t.rect.height) * frameHeightPx
+        let wPx = Double(t.rect.width) * frameWidthPx
+        let show = ObjectTracker.showConf[t.label, default: 0.6]
+        switch t.kind {
+        case .person:
+            // Hands and arms close to the camera are big boxes; far people are small and upright.
+            let upright = t.rect.height / max(t.rect.width, 0.001) * 16 / 9 >= 1.2
+            return hPx < 0.28 * frameHeightPx && upright && t.hits >= 10 && t.hitRatio >= 0.45
+                && t.meanConf >= show + 0.03
+        case .vehicle, .object:
+            return (wPx < 64 || hPx < 48) && t.hits >= 8 && t.hitRatio >= 0.45 && t.meanConf >= show + 0.05
+        }
     }
 
     func update(_ detections: [Detection], time: Double, dt: Double, focalPx: Double,
                 frameHeightPx: Double, frameWidthPx: Double, egoSpeed: Double?) -> [TrackSnapshot] {
         self.focalPx = focalPx
         self.frameWidthPx = frameWidthPx
-        let dets = detections.filter { ObjectTracker.kind(for: $0.label) != nil && $0.conf >= 0.3 }
+        self.frameHeightPx = frameHeightPx
+        let dets = detections.filter { ObjectTracker.kind(for: $0.label) != nil && $0.conf >= 0.22 }
         let cdt = CGFloat(dt)
         let predicted = tracks.map { $0.rect.offsetBy(dx: $0.vel.dx * cdt, dy: $0.vel.dy * cdt) }
+        for t in tracks { t.frames += 1 }
 
-        // Candidate pairs, best first.
+        // Candidate pairs, best first: overlap, or for small/fast objects closeness relative to the box size.
         var pairs: [(Int, Int, CGFloat)] = []
         for (ti, t) in tracks.enumerated() {
+            let p = predicted[ti]
+            let size = max(p.width, p.height * 16 / 9)     // in units of the frame width
+            let gate = max(0.035, size * 0.6) + CGFloat(t.misses) * 0.004
             for (di, d) in dets.enumerated() where ObjectTracker.compatible(t.label, d.label) {
-                let overlap = ObjectTracker.iou(predicted[ti], d.rect)
-                if overlap >= 0.2 {
-                    pairs.append((ti, di, overlap))
+                let overlap = ObjectTracker.iou(p, d.rect)
+                let bonus: CGFloat = t.published ? 0.02 : 0
+                if overlap >= 0.15 {
+                    pairs.append((ti, di, overlap + bonus))
                 } else {
-                    let dc = hypot(predicted[ti].midX - d.rect.midX, predicted[ti].midY - d.rect.midY)
-                    if dc < 0.06 { pairs.append((ti, di, 0.19 - dc)) }
+                    let dc = hypot(p.midX - d.rect.midX, (p.midY - d.rect.midY) * 16 / 9)
+                    let ratio = (d.rect.width * d.rect.height) / max(p.width * p.height, 0.000001)
+                    if dc < gate, ratio > 0.4, ratio < 2.5 { pairs.append((ti, di, 0.14 * (1 - dc / gate) + bonus)) }
                 }
             }
         }
@@ -184,7 +238,9 @@ final class ObjectTracker {
             t.rect = ObjectTracker.lerp(t.rect, d.rect, 0.65)
             t.conf = t.conf * 0.7 + d.conf * 0.3
             t.confSum += d.conf
-            if d.conf > 0.6 { t.label = d.label }
+            // Label by vote over the track's life (stops car/truck flicker).
+            t.labelVotes[d.label, default: 0] += d.conf
+            if let best = t.labelVotes.max(by: { $0.value < $1.value })?.key { t.label = best }
             t.hits += 1
             t.misses = 0
             t.lastSeen = time
@@ -204,12 +260,27 @@ final class ObjectTracker {
             t.relVel = CGVector(dx: t.relVel.dx * 0.8 + rv.dx * 0.2, dy: t.relVel.dy * 0.8 + rv.dy * 0.2)
         }
 
-        // Unmatched tracks coast along their velocity and expire.
+        // Unmatched tracks coast along their (slowing) velocity; shown tracks survive short occlusions.
         for (ti, t) in tracks.enumerated() where !usedT.contains(ti) {
             t.misses += 1
             t.rect = predicted[ti]
+            t.vel = CGVector(dx: t.vel.dx * 0.9, dy: t.vel.dy * 0.9)
         }
-        tracks.removeAll { time - $0.lastSeen > (($0.rejected) ? 2.0 : 1.0) }
+        tracks.removeAll { t in
+            let keep: Double = t.rejected ? 2.0 : (t.published ? 2.0 : 0.7)
+            return time - t.lastSeen > keep || t.rect.maxX < -0.05 || t.rect.minX > 1.05
+        }
+        // Two tracks on the same object: keep the older one.
+        var drop = Set<Int>()
+        for i in tracks.indices {
+            for j in tracks.indices where j > i && !drop.contains(tracks[i].id) && !drop.contains(tracks[j].id) {
+                let a = tracks[i], b = tracks[j]
+                guard a.kind == b.kind, ObjectTracker.iou(a.rect, b.rect) > 0.6 else { continue }
+                let loser = (a.published && !b.published) || (a.published == b.published && a.born <= b.born) ? b : a
+                drop.insert(loser.id)
+            }
+        }
+        if !drop.isEmpty { tracks.removeAll { drop.contains($0.id) } }
 
         // New tracks (need a class-specific confidence; IDs are only assigned once shown).
         for (di, d) in dets.enumerated() where !usedD.contains(di) {
@@ -241,14 +312,16 @@ final class ObjectTracker {
     }
 
     private func isVisible(_ t: Track) -> Bool {
-        guard !t.rejected, t.hits >= 5, t.misses <= 5,
+        // Once shown, a track stays visible through short gaps (up to ~8 frames).
+        guard !t.rejected, t.hits >= 4, t.misses <= (t.published ? 8 : 3),
               t.meanConf >= ObjectTracker.showConf[t.label, default: 0.6] else { return false }
+        if t.published { return t.verified != false || t.meanConf >= 0.88 }
         switch t.kind {
         case .person:
-            // Only when Apple's human detector agrees (stops hands, arms, mannequins and posters).
-            return t.verified == true
+            // Apple's human or pose detector agrees (stops hands, arms, posters), or a small, stable track.
+            return t.verified == true || (t.verified == nil && stableSmall(t))
         case .vehicle, .object:
-            return t.verified == true || (t.verified == nil && t.meanConf >= 0.8)
+            return t.verified == true || (t.verified == nil && (t.meanConf >= 0.75 || stableSmall(t)))
         }
     }
 

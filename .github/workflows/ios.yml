@@ -18,25 +18,35 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Cache Core ML model
+      - name: Cache Core ML models
         id: model-cache
         uses: actions/cache@v4
         with:
-          path: ios/Models/detector.mlmodelc
-          key: yolo11s-coreml-nms-640-v1
+          path: |
+            ios/Models/detector.mlmodelc
+            ios/Models/detector_fast.mlmodelc
+          key: yolo11ms-coreml-nms-1024x576-v1
 
-      # YOLO11s: clearly fewer false detections than the nano model and still real-time on the Neural Engine.
-      - name: Export YOLO11s to Core ML (with NMS) and compile it
+      # Input 1024x576 (portrait 9:16, like the camera image): nothing gets squashed and far objects stay
+      # big enough. YOLO11m = accurate model, YOLO11s = fallback for older iPhones.
+      - name: Export YOLO11m and YOLO11s to Core ML (with NMS) and compile them
         if: steps.model-cache.outputs.cache-hit != 'true'
         working-directory: ios/Models
         run: |
           python -m pip install --upgrade pip
           # coremltools only supports older PyTorch/NumPy releases; newer ones break the conversion.
           pip install "torch==2.7.1" "torchvision==0.22.1" "numpy<2.3" "coremltools==9.0" ultralytics
-          yolo export model=yolo11s.pt format=coreml nms=True imgsz=640
+          python - <<'PY'
+          from ultralytics import YOLO
+          for name in ("yolo11m", "yolo11s"):
+              YOLO(name + ".pt").export(format="coreml", nms=True, imgsz=[1024, 576])
+          PY
+          xcrun coremlcompiler compile yolo11m.mlpackage .
           xcrun coremlcompiler compile yolo11s.mlpackage .
-          mv yolo11s.mlmodelc detector.mlmodelc
-          rm -rf yolo11s.mlpackage yolo11s.pt
+          rm -rf detector.mlmodelc detector_fast.mlmodelc
+          mv yolo11m.mlmodelc detector.mlmodelc
+          mv yolo11s.mlmodelc detector_fast.mlmodelc
+          rm -rf *.mlpackage *.pt
           ls -la
 
       - name: Cache hand-held object model
@@ -44,7 +54,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ios/Models/Extra/handheld.mlmodelc
-          key: yoloworld-v2s-handheld-coreml-v1
+          key: yoloworld-v2s-handheld-coreml-800x448-v2
 
       # Optional: open-vocabulary YOLO-World with a fixed list of hand-held objects (weapons, phones, headphones ...).
       # If this export fails the app still builds and falls back to the COCO classes of the main model.
@@ -65,7 +75,7 @@ jobs:
           m = YOLOWorld("yolov8s-worldv2.pt")
           m.set_classes(classes)
           m.save("handheld.pt")
-          YOLOWorld("handheld.pt").export(format="coreml", nms=True, imgsz=640)
+          YOLOWorld("handheld.pt").export(format="coreml", nms=True, imgsz=[800, 448])
           PY
           xcrun coremlcompiler compile handheld.mlpackage .
           # Keep only the compiled model: everything else here would be copied into the app.

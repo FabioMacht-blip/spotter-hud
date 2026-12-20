@@ -14,6 +14,7 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.starlink) private var starlink = false
     @AppStorage(SettingsKey.strict) private var strict = true
     @AppStorage(SettingsKey.lidar) private var lidar = false
+    @AppStorage(SettingsKey.detectMax) private var detectMax = true
 
     var body: some View {
         NavigationView {
@@ -39,13 +40,14 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle("Genaues Erkennungsmodell (YOLO11m)", isOn: $detectMax)
                     Toggle("Fahrzeug-Ausschnitte an PC senden", isOn: $sendCrops)
                     TextField("Unit-Nummer", text: $unit)
                         .keyboardType(.numberPad)
                 } header: {
                     Text("Analyse")
                 } footer: {
-                    Text("Ausschnitte werden erst nach dem Verpixeln von Kennzeichen und Gesichtern gesendet. Kennzeichen werden nie ausgelesen oder gespeichert.")
+                    Text("Das genaue Modell findet deutlich mehr kleine und weit entfernte Objekte. Ist das iPhone zu langsam dafür, schaltet die App automatisch auf das schnelle Modell um (unten rechts steht, welches läuft). Ausschnitte werden erst nach dem Verpixeln von Kennzeichen und Gesichtern gesendet. Kennzeichen werden nie ausgelesen oder gespeichert.")
                 }
 
                 Section {
