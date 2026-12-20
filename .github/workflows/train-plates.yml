@@ -1,0 +1,57 @@
+# Trains the small plate finder (YOLO11n) on Open Images V7 "Vehicle registration plate" on a CPU runner.
+# Start it by hand; the result (plates.pt and plates.onnx) is an artifact. Data: Open Images V7, annotations CC BY 4.0.
+name: Train plate finder
+on:
+  workflow_dispatch:
+    inputs:
+      epochs:
+        default: "40"
+      samples:
+        default: "5000"
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: |
+          pip install -q "torch==2.7.1" "torchvision==0.22.1" --index-url https://download.pytorch.org/whl/cpu
+          pip install -q "numpy<2.3" ultralytics fiftyone onnx onnxslim
+      - name: Download plates from Open Images V7
+        run: |
+          python - <<'PY'
+          import fiftyone as fo, fiftyone.zoo as foz
+          for split, n, name in [("train", int("${{ inputs.samples }}"), "train"), ("validation", 600, "val")]:
+              ds = foz.load_zoo_dataset("open-images-v7", split=split, label_types=["detections"],
+                                        classes=["Vehicle registration plate"], max_samples=n, shuffle=True, seed=0,
+                                        dataset_name="plates-" + name)
+              ds.export(export_dir="data", dataset_type=fo.types.YOLOv5Dataset, label_field="ground_truth",
+                        split=name, classes=["Vehicle registration plate"])
+          PY
+          sed -i 's/Vehicle registration plate/plate/' data/dataset.yaml; cat data/dataset.yaml
+          ls data/images/train | wc -l
+      - name: Train
+        run: |
+          python - <<'PY'
+          from ultralytics import YOLO
+          m = YOLO("yolo11n.pt")
+          m.train(data="data/dataset.yaml", epochs=int("${{ inputs.epochs }}"), imgsz=512, batch=32, device="cpu",
+                  workers=4, patience=12, scale=0.6, degrees=3, mosaic=1.0, close_mosaic=5, cache=True,
+                  project="runs", name="plates", exist_ok=True, plots=False)
+          best = YOLO("runs/plates/weights/best.pt")
+          print("mAP50", best.val(data="data/dataset.yaml", imgsz=512).box.map50)
+          import shutil
+          shutil.copy("runs/plates/weights/best.pt", "plates.pt")
+          shutil.move(YOLO("plates.pt").export(format="onnx", imgsz=[384, 640], simplify=True), "plates.onnx")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plate-finder
+          path: |
+            plates.pt
+            plates.onnx
+            runs/plates/results.csv
+          retention-days: 14
