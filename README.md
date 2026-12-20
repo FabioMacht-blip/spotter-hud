@@ -69,6 +69,8 @@ Starten:
 .venv\Scripts\python server.py
 ```
 
+Oder einfach `start_pc.cmd` im Hauptordner doppelklicken (oder eine Desktop-Verknüpfung darauf legen): Es holt die neueste Version und öffnet Server und Live-Terminal zusammen.
+
 Der Server zeigt beim Start seine Adressen und den **Token**, den du in der App einträgst. Wenn Windows nach der Firewall fragt: privates Netzwerk erlauben.
 
 Live-Terminal (zweites Fenster):
