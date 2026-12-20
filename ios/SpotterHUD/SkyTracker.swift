@@ -30,6 +30,11 @@ final class SkyTracker: ObservableObject {
     /// true: device = R · ref, false: device = Rᵀ · ref (decided from gravity, see `deviceVector`).
     private var useR = true
 
+    // What to show (set by AppState from the settings / HUD buttons)
+    var showAircraft = true
+    var showSatellites = true
+    var showStarlink = false
+
     // Inputs set by AppState
     var observer: (lat: Double, lon: Double, alt: Double)?
     var focalPx: Double = 1000
@@ -83,7 +88,7 @@ final class SkyTracker: ObservableObject {
         var out: [SkyMarker] = []
         let now = Date()
         let dtA = now.timeIntervalSince(aircraftAt)
-        if dtA < 60 {
+        if dtA < 60 && showAircraft {
             for ac in aircraft {
                 // Move the aircraft along its track since the data arrived.
                 var lat = ac.lat, lon = ac.lon
@@ -111,8 +116,8 @@ final class SkyTracker: ObservableObject {
             }
         }
         let dtS = now.timeIntervalSince(satellitesAt)
-        if dtS < 60 {
-            for s in satellites {
+        if dtS < 60 && showSatellites {
+            for s in satellites where showStarlink || s.group != "starlink" {
                 guard let pos = Self.interpolate(s.samples, at: dtS) else { continue }
                 let (az, el, range) = pos
                 // Direction only; scale is irrelevant for the projection.

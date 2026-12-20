@@ -9,6 +9,9 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.sendCrops) private var sendCrops = true
     @AppStorage(SettingsKey.audio) private var audio = true
     @AppStorage(SettingsKey.sky) private var sky = true
+    @AppStorage(SettingsKey.aircraft) private var aircraft = true
+    @AppStorage(SettingsKey.satellites) private var satellites = false
+    @AppStorage(SettingsKey.starlink) private var starlink = false
 
     var body: some View {
         NavigationView {
@@ -46,6 +49,13 @@ struct SettingsView: View {
                 Section {
                     Toggle("Geräusch-Radar (Mikrofon)", isOn: $audio)
                     Toggle("Himmel: Flugzeuge und Satelliten", isOn: $sky)
+                    if sky {
+                        Toggle("Flugzeuge anzeigen", isOn: $aircraft)
+                        Toggle("Satelliten anzeigen", isOn: $satellites)
+                        if satellites {
+                            Toggle("Auch Starlink (sehr viele)", isOn: $starlink)
+                        }
+                    }
                 } header: {
                     Text("Extras")
                 } footer: {
@@ -53,6 +63,7 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Spotter")
+            .onDisappear { state.applyFeatureSettings() }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Verbinden") {

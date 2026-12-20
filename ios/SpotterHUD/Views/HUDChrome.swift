@@ -35,6 +35,8 @@ struct HUDChrome: View {
                     Image(systemName: "gearshape").font(.system(size: 15)).foregroundColor(HUD.dim)
                         .padding(6)
                 }
+                SkyButton(title: "AIR", key: SettingsKey.aircraft)
+                SkyButton(title: "SAT", key: SettingsKey.satellites)
                 Spacer()
                 Text("\(Fmt.n(state.fps)) FPS // \(state.visionEnabled ? "VISION ON" : "VISION OFF")")
                     .font(HUD.mono(8)).foregroundColor(HUD.dim)
@@ -350,6 +352,25 @@ struct SkyLine: View {
     var body: some View {
         if sky.aircraftCount + sky.satelliteCount > 0 {
             Text("SKY \(sky.aircraftCount) AC  \(sky.satelliteCount) SAT  \(sky.markers.count) IN VIEW")
+        }
+    }
+}
+
+/// Small on/off button for aircraft or satellites in the bottom bar.
+struct SkyButton: View {
+    @EnvironmentObject var state: AppState
+    let title: String
+    let key: String
+
+    var body: some View {
+        let on = UserDefaults.standard.bool(forKey: key)
+        Button { state.toggleSky(key) } label: {
+            Text(title)
+                .font(HUD.mono(8, .bold))
+                .foregroundColor(on ? HUD.green : HUD.dim)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .overlay(Rectangle().stroke(on ? HUD.green : HUD.dim, lineWidth: 0.8))
         }
     }
 }

@@ -9,6 +9,9 @@ enum SettingsKey {
     static let sendCrops = "sendCrops"
     static let audio = "audioRadar"
     static let sky = "skyView"
+    static let aircraft = "skyAircraft"
+    static let satellites = "skySatellites"
+    static let starlink = "skyStarlink"
 }
 
 /// Central state. All @Published properties are only changed on the main thread.
@@ -65,7 +68,9 @@ final class AppState: ObservableObject {
         guard !started else { return }
         started = true
         UserDefaults.standard.register(defaults: [SettingsKey.sendCrops: true, SettingsKey.unit: "01",
-                                                  SettingsKey.audio: true, SettingsKey.sky: true])
+                                                  SettingsKey.audio: true, SettingsKey.sky: true,
+                                                  SettingsKey.aircraft: true, SettingsKey.satellites: false,
+                                                  SettingsKey.starlink: false])
         flags.sendCrops = UserDefaults.standard.bool(forKey: SettingsKey.sendCrops)
 
         pipeline.onFrame = { [weak self] out in
@@ -141,12 +146,25 @@ final class AppState: ObservableObject {
     func applyFeatureSettings() {
         let d = UserDefaults.standard
         if d.bool(forKey: SettingsKey.audio) { audio.start() } else { audio.stop(); sounds = [] }
+        sky.showAircraft = d.bool(forKey: SettingsKey.aircraft)
+        sky.showSatellites = d.bool(forKey: SettingsKey.satellites)
+        sky.showStarlink = d.bool(forKey: SettingsKey.starlink)
         if d.bool(forKey: SettingsKey.sky) {
             sky.start()
         } else {
             sky.stop()
         }
         link.send(["type": "settings", "sky": d.bool(forKey: SettingsKey.sky)])
+    }
+
+    /// Quick buttons in the HUD (saved like the switches in the settings).
+    func toggleSky(_ key: String) {
+        let d = UserDefaults.standard
+        d.set(!d.bool(forKey: key), forKey: key)
+        sky.showAircraft = d.bool(forKey: SettingsKey.aircraft)
+        sky.showSatellites = d.bool(forKey: SettingsKey.satellites)
+        sky.showStarlink = d.bool(forKey: SettingsKey.starlink)
+        objectWillChange.send()
     }
 
     // MARK: alerts
