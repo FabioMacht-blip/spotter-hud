@@ -1,0 +1,66 @@
+import SwiftUI
+
+@main
+struct SpotterApp: App {
+    @StateObject private var state = AppState()
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environmentObject(state)
+                .preferredColorScheme(.dark)
+                .statusBarHidden(true)
+                .onAppear {
+                    UIApplication.shared.isIdleTimerDisabled = true
+                    state.start()
+                    if (UserDefaults.standard.string(forKey: SettingsKey.host) ?? "").isEmpty {
+                        state.showSettings = true
+                    }
+                }
+        }
+    }
+}
+
+struct RootView: View {
+    @EnvironmentObject var state: AppState
+
+    var body: some View {
+        ZStack {
+            CameraView(pipeline: state.pipeline)
+                .ignoresSafeArea()
+            GeometryReader { geo in
+                TrackOverlay(size: geo.size)
+            }
+            .ignoresSafeArea()
+            HUDChrome()
+        }
+        .background(Color.black)
+        .persistentSystemOverlays(.hidden)
+        .sheet(isPresented: $state.showSettings) {
+            SettingsView().environmentObject(state)
+        }
+    }
+}
+
+final class PreviewUIView: UIView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .black
+        layer.contentsGravity = .resizeAspectFill
+        layer.masksToBounds = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+}
+
+struct CameraView: UIViewRepresentable {
+    let pipeline: CameraPipeline
+
+    func makeUIView(context: Context) -> PreviewUIView {
+        let v = PreviewUIView()
+        pipeline.displayLayer = v.layer
+        return v
+    }
+
+    func updateUIView(_ uiView: PreviewUIView, context: Context) {}
+}

@@ -1,0 +1,49 @@
+# XcodeGen project definition. The CI workflow runs `xcodegen generate` on a Mac runner.
+name: SpotterHUD
+options:
+  bundleIdPrefix: de.local
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  SpotterHUD:
+    type: application
+    platform: iOS
+    sources:
+      - path: SpotterHUD
+      - path: Models/yolo11n.mlmodelc
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: de.local.spotterhud
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGN_IDENTITY: ""
+        ENABLE_BITCODE: "NO"
+    scheme: {}
+    info:
+      path: SpotterHUD/Info.plist
+      properties:
+        CFBundleDisplayName: Spotter
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UIRequiresFullScreen: true
+        UIStatusBarHidden: true
+        UIViewControllerBasedStatusBarAppearance: false
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        NSCameraUsageDescription: "Die Kamera erkennt Fahrzeuge und Objekte live auf dem Gerät."
+        NSLocationWhenInUseUsageDescription: "GPS liefert Position, Tempo und Richtung für das HUD und für Wetter- und Straßendaten."
+        NSLocalNetworkUsageDescription: "Verbindung zu deinem Spotter-Server auf dem PC."
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true

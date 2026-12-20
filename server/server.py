@@ -1,0 +1,234 @@
+"""Spotter HUD server: receives live tracking data from the iPhone app, enriches it and stores it.
+
+Run:  python server.py        (then start monitor.py in a second terminal)
+"""
+import asyncio
+import base64
+import json
+import logging
+import socket
+import time
+
+import uvicorn
+from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
+
+import config
+from db import DB
+from enrich import Vision
+from environment import EnvService
+
+log = logging.getLogger("spotter")
+db = DB(config.DB_PATH)
+vision = Vision(db)
+app = FastAPI(title="Spotter HUD server")
+
+MAX_JPEG = 3 * 1024 * 1024
+HOST_LOCK_CONF = 0.9
+
+
+class Conn:
+    def __init__(self, ws: WebSocket):
+        self.ws = ws
+        self.lock = asyncio.Lock()
+        self.session: str | None = None
+        self.tz = "UTC"
+        self.pos = None
+        self.env = EnvService()
+        self.env_busy = False
+        self.env_at = 0.0
+        self.tel_at = 0.0
+        self.host_busy = False
+        self.host_evidence: list[dict] = []
+        self.host_best: dict = {}
+        self.tasks: set[asyncio.Task] = set()
+
+    async def send(self, obj: dict):
+        try:
+            async with self.lock:
+                await self.ws.send_text(json.dumps(obj))
+        except Exception:  # connection already gone
+            pass
+
+    def spawn(self, coro):
+        t = asyncio.create_task(coro)
+        self.tasks.add(t)
+        t.add_done_callback(self.tasks.discard)
+
+    def event(self, kind: str, text: str):
+        if self.session:
+            db.event(self.session, kind, text)
+        log.info("%-6s %s", kind, text)
+
+
+@app.get("/health")
+def health():
+    return {"ok": True, "vision": vision.enabled, "calls_today": db.vision_calls_today()}
+
+
+@app.websocket("/ws")
+async def ws_endpoint(ws: WebSocket, token: str = Query("")):
+    if token != config.TOKEN:
+        log.warning("rejected connection with wrong token from %s", ws.client)
+        await ws.close(code=4401)
+        return
+    await ws.accept()
+    c = Conn(ws)
+    log.info("phone connected from %s", ws.client)
+    try:
+        while True:
+            raw = await ws.receive_text()
+            try:
+                msg = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            try:
+                await handle(c, msg)
+            except Exception:
+                log.exception("error while handling %s", msg.get("type"))
+    except WebSocketDisconnect:
+        pass
+    finally:
+        for t in list(c.tasks):
+            t.cancel()
+        await c.env.close()
+        c.event("LINK", "phone disconnected")
+
+
+async def handle(c: Conn, m: dict):
+    kind = m.get("type")
+    if kind == "ping":
+        await c.send({"type": "pong", "t": m.get("t")})
+        return
+    if kind == "hello":
+        c.session = str(m.get("session"))[:64]
+        c.tz = str(m.get("tz") or "UTC")
+        db.session(c.session, str(m.get("device", "")), c.tz)
+        c.event("LINK", f"session {c.session[:8]} from {m.get('device', '?')}")
+        await c.send({"type": "welcome", "vision": vision.enabled, "vision_reason": vision.disabled_reason,
+                      "model": config.MODEL, "lookups": config.ONLINE_LOOKUPS})
+        return
+    if not c.session:
+        return  # ignore everything until hello
+
+    if kind == "telemetry":
+        lat, lon = m.get("lat"), m.get("lon")
+        if isinstance(lat, (int, float)) and isinstance(lon, (int, float)):
+            c.pos = (float(lat), float(lon))
+        now = time.time()
+        if now - c.tel_at >= 2:
+            c.tel_at = now
+            db.telemetry(c.session, m)
+            db.touch(c.session)
+        if c.pos and not c.env_busy and now - c.env_at >= 10:
+            c.env_busy, c.env_at = True, now
+            c.spawn(refresh_env(c))
+
+    elif kind == "tracks":
+        for it in m.get("items", []):
+            if "id" not in it:
+                continue
+            if db.upsert_track(c.session, it, c.pos):
+                if it.get("kind") == "vehicle":
+                    dist = it.get("dist")
+                    d = f" @ {dist:.0f} m" if isinstance(dist, (int, float)) else ""
+                    c.event("NEW", f"{it.get('code')} {it.get('label', '')}{d}")
+
+    elif kind == "crop":
+        tid = int(m.get("track", -1))
+        if db.track_kind(c.session, tid) not in (None, "vehicle"):
+            return  # crops are only accepted for vehicles, never for people
+        jpeg = base64.b64decode(m.get("jpeg", ""), validate=False)
+        if not jpeg or len(jpeg) > MAX_JPEG:
+            return
+        folder = config.CROPS / c.session
+        folder.mkdir(exist_ok=True)
+        path = folder / f"{m.get('code', tid)}_{int(time.time())}.jpg".replace(" ", "_")
+        path.write_bytes(jpeg)
+        db.set_crop(c.session, tid, str(path.relative_to(config.DATA)))
+        c.spawn(identify(c, tid, str(m.get("code", "")), str(m.get("label", "vehicle")), jpeg))
+
+    elif kind == "host_frame":
+        if c.host_busy or c.host_best.get("locked"):
+            return
+        jpeg = base64.b64decode(m.get("jpeg", ""), validate=False)
+        if jpeg and len(jpeg) <= MAX_JPEG:
+            c.host_busy = True
+            c.spawn(identify_host(c, jpeg))
+
+    elif kind == "host_reset":
+        c.host_evidence, c.host_best = [], {}
+        await c.send({"type": "host", "data": {"status": "idle", "evidence": [], "locked": False}})
+
+
+async def refresh_env(c: Conn):
+    try:
+        data = await c.env.refresh(c.pos, c.tz)
+        db.environment(c.session, data)
+        await c.send({"type": "environment", "data": data})
+    finally:
+        c.env_busy = False
+
+
+async def identify(c: Conn, tid: int, code: str, label: str, jpeg: bytes):
+    await c.send({"type": "enrichment", "track": tid, "data": {"status": "pending"}})
+    data = await vision.identify_vehicle(jpeg, label)
+    status = data.get("status", "error")
+    db.set_info(c.session, tid, status, data if status == "done" else None)
+    if status == "done":
+        c.event("ID", f"{code} -> {data.get('make')} {data.get('model')} ({data.get('color')}, "
+                      f"{data.get('id_confidence')})")
+    await c.send({"type": "enrichment", "track": tid, "data": data})
+
+
+async def identify_host(c: Conn, jpeg: bytes):
+    try:
+        data = await vision.identify_host(jpeg, c.host_evidence)
+        if data.get("status") != "done":
+            await c.send({"type": "host", "data": {**c.host_best, "status": data.get("status")}})
+            return
+        known = {e["label"].upper() for e in c.host_evidence}
+        for e in data.get("new_evidence", []):
+            label = e.get("label", "").upper().strip()
+            if label and label not in known:
+                known.add(label)
+                c.host_evidence.append({"label": label, "detail": e.get("detail", "").upper(), "t": time.time()})
+                c.event("HOST", f"{label}: {e.get('detail', '')}")
+        conf = float(data.get("confidence") or 0)
+        c.host_best = {
+            "status": "done", "make": data.get("make"), "model": data.get("model"),
+            "generation": data.get("generation"), "confidence": conf,
+            "locked": conf >= HOST_LOCK_CONF, "evidence": c.host_evidence,
+        }
+        db.host(c.session, c.host_best)
+        if c.host_best["locked"]:
+            c.event("HOST", f"LOCKED {data.get('make')} {data.get('model')} ({conf:.2f})")
+        await c.send({"type": "host", "data": c.host_best})
+    finally:
+        c.host_busy = False
+
+
+def local_addresses() -> list[str]:
+    ips = set()
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ips.add(info[4][0])
+    except OSError:
+        pass
+    return sorted(ip for ip in ips if not ip.startswith("127."))
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    print("=" * 60)
+    print(" SPOTTER HUD SERVER")
+    print(f" Port   : {config.PORT}")
+    for ip in local_addresses():
+        tag = "  (Tailscale)" if ip.startswith("100.") else ""
+        print(f" Adresse: {ip}:{config.PORT}{tag}")
+    print(f" Token  : {config.TOKEN}")
+    print(f" Vision : {'an, Modell ' + config.MODEL if vision.enabled else 'aus'}"
+          f"  (max {config.MAX_CALLS_PER_DAY} Aufrufe/Tag, heute {db.vision_calls_today()})")
+    print(f" Online-Abfragen (Wetter/Ort/Tempolimit): {'an' if config.ONLINE_LOOKUPS else 'aus'}")
+    print("=" * 60)
+    uvicorn.run(app, host=config.HOST, port=config.PORT, log_level="warning")

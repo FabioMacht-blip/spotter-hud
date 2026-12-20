@@ -1,0 +1,212 @@
+import Combine
+import SwiftUI
+import UIKit
+
+enum SettingsKey {
+    static let host = "serverHost"
+    static let token = "serverToken"
+    static let unit = "unitNumber"
+    static let sendCrops = "sendCrops"
+}
+
+/// Central state. All @Published properties are only changed on the main thread.
+final class AppState: ObservableObject {
+    @Published var tracks: [TrackSnapshot] = []
+    @Published var vehicleInfo: [Int: VehicleInfo] = [:]
+    @Published var recent: [RecentRead] = []
+    @Published var env = EnvironmentInfo()
+    @Published var host = HostInfo()
+    @Published var telemetry = Telemetry()
+    @Published var scene: [String] = []
+    @Published var linkUp = false
+    @Published var rttMs: Int?
+    @Published var fps: Double = 0
+    @Published var imageSize = CGSize(width: 720, height: 1280)
+    @Published var platesMasked = 0
+    @Published var facesMasked = 0
+    @Published var vehiclesTotal = 0
+    @Published var hostScan = false
+    @Published var showSettings = false
+    @Published var statusMessage: String?
+    @Published var visionEnabled = false
+
+    let sessionId = UUID().uuidString
+    let flags = SharedFlags()
+    lazy var pipeline = CameraPipeline(flags: flags)
+    private let sensors = Sensors()
+    private let link = ServerLink()
+    private var timers: [Timer] = []
+    private var started = false
+    private var seenVehicleIds = Set<Int>()
+    private let decoder: JSONDecoder = {
+        let d = JSONDecoder()
+        d.keyDecodingStrategy = .convertFromSnakeCase
+        return d
+    }()
+
+    var unit: String { UserDefaults.standard.string(forKey: SettingsKey.unit) ?? "01" }
+
+    func start() {
+        guard !started else { return }
+        started = true
+        UserDefaults.standard.register(defaults: [SettingsKey.sendCrops: true, SettingsKey.unit: "01"])
+        flags.sendCrops = UserDefaults.standard.bool(forKey: SettingsKey.sendCrops)
+
+        pipeline.onFrame = { [weak self] out in
+            DispatchQueue.main.async { self?.apply(out) }
+        }
+        pipeline.onScene = { [weak self] labels in
+            DispatchQueue.main.async { self?.scene = labels }
+        }
+        pipeline.onStatus = { [weak self] msg in
+            DispatchQueue.main.async { self?.statusMessage = msg }
+        }
+        pipeline.onCrop = { [weak self] snap, jpeg, image in
+            guard let self else { return }
+            self.link.send(["type": "crop", "track": snap.id, "code": snap.code, "label": snap.label,
+                            "jpeg": jpeg.base64EncodedString()])
+            DispatchQueue.main.async {
+                self.addRecent(RecentRead(id: snap.id, code: snap.code, image: image, time: Date()))
+                if self.vehicleInfo[snap.id] == nil {
+                    self.vehicleInfo[snap.id] = VehicleInfo(status: self.linkUp ? "pending" : "offline")
+                }
+            }
+        }
+        pipeline.onHostFrame = { [weak self] jpeg in
+            self?.link.send(["type": "host_frame", "jpeg": jpeg.base64EncodedString()])
+        }
+        sensors.onUpdate = { [weak self] t in
+            DispatchQueue.main.async {
+                self?.telemetry = t
+                self?.flags.egoSpeed = t.speed
+            }
+        }
+        link.onStatus = { [weak self] up in
+            DispatchQueue.main.async {
+                self?.linkUp = up
+                if !up { self?.rttMs = nil }
+            }
+        }
+        link.onOpen = { [weak self] in self?.sendHello() }
+        link.onMessage = { [weak self] msg in
+            DispatchQueue.main.async { self?.handle(msg) }
+        }
+
+        sensors.start()
+        pipeline.start()
+        reconnect()
+
+        timers = [
+            Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in self?.sendTelemetry() },
+            Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.sendTracks() },
+            Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+                self?.link.send(["type": "ping", "t": Date().timeIntervalSince1970])
+            },
+        ]
+    }
+
+    func reconnect() {
+        let d = UserDefaults.standard
+        link.connect(host: d.string(forKey: SettingsKey.host) ?? "", token: d.string(forKey: SettingsKey.token) ?? "")
+        flags.sendCrops = d.bool(forKey: SettingsKey.sendCrops)
+    }
+
+    func toggleHostScan() {
+        hostScan.toggle()
+        if hostScan && host.locked == true {
+            host = HostInfo()
+            link.send(["type": "host_reset"])
+        }
+        flags.hostScan = hostScan
+    }
+
+    // MARK: outgoing
+
+    private func sendHello() {
+        link.send(["type": "hello", "session": sessionId, "device": Self.deviceModel(),
+                   "tz": TimeZone.current.identifier, "unit": unit])
+    }
+
+    private func sendTelemetry() {
+        let t = telemetry
+        var m: [String: Any] = ["type": "telemetry", "thermal": t.thermal]
+        func put(_ k: String, _ v: Double?) { if let v, v.isFinite { m[k] = v } }
+        put("lat", t.lat); put("lon", t.lon); put("acc", t.acc); put("speed", t.speed)
+        put("course", t.course); put("alt", t.alt); put("heading", t.heading)
+        if let b = t.battery { m["battery"] = Double(b) }
+        link.send(m)
+    }
+
+    private func sendTracks() {
+        guard !tracks.isEmpty else { return }
+        let items: [[String: Any]] = tracks.map { s in
+            var it: [String: Any] = ["id": s.id, "code": s.code, "kind": s.kind.rawValue, "label": s.label,
+                                     "conf": Double(s.conf), "motion": s.motion, "age": s.age,
+                                     "box": [s.rect.minX, s.rect.minY, s.rect.width, s.rect.height].map { Double($0) }]
+            if let d = s.distM, d.isFinite { it["dist"] = d }
+            if let c = s.closingMS, c.isFinite { it["closing"] = c }
+            return it
+        }
+        link.send(["type": "tracks", "t": Date().timeIntervalSince1970, "items": items])
+    }
+
+    // MARK: incoming
+
+    private func apply(_ out: FrameOutput) {
+        tracks = out.tracks
+        fps = out.fps
+        imageSize = out.imageSize
+        platesMasked = out.platesMasked
+        facesMasked = out.facesMasked
+        for t in out.tracks where t.kind == .vehicle && !seenVehicleIds.contains(t.id) {
+            seenVehicleIds.insert(t.id)
+            vehiclesTotal += 1
+        }
+    }
+
+    private func addRecent(_ r: RecentRead) {
+        recent.removeAll { $0.id == r.id }
+        recent.insert(r, at: 0)
+        if recent.count > 4 { recent.removeLast(recent.count - 4) }
+    }
+
+    private func decode<T: Decodable>(_ type: T.Type, _ obj: Any?) -> T? {
+        guard let obj, JSONSerialization.isValidJSONObject(obj),
+              let data = try? JSONSerialization.data(withJSONObject: obj) else { return nil }
+        return try? decoder.decode(T.self, from: data)
+    }
+
+    private func handle(_ m: [String: Any]) {
+        switch m["type"] as? String {
+        case "welcome":
+            visionEnabled = (m["vision"] as? Bool) ?? false
+        case "pong":
+            if let t = m["t"] as? Double { rttMs = Int((Date().timeIntervalSince1970 - t) * 1000) }
+        case "enrichment":
+            if let id = m["track"] as? Int, let info = decode(VehicleInfo.self, m["data"]) {
+                vehicleInfo[id] = info
+            }
+        case "environment":
+            if let e = decode(EnvironmentInfo.self, m["data"]) { env = e }
+        case "host":
+            if let h = decode(HostInfo.self, m["data"]) {
+                host = h
+                if h.locked == true {
+                    hostScan = false
+                    flags.hostScan = false
+                }
+            }
+        default:
+            break
+        }
+    }
+
+    static func deviceModel() -> String {
+        var info = utsname()
+        uname(&info)
+        let id = withUnsafeBytes(of: &info.machine) { raw in
+            String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+        }
+        return "\(id) iOS \(UIDevice.current.systemVersion)"
+    }
+}

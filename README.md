@@ -1,0 +1,127 @@
+# Spotter HUD
+
+Live-HUD fürs iPhone: Die App erkennt und verfolgt Fahrzeuge, Personen und Objekte in Echtzeit, verpixelt Kennzeichen und Gesichter und zeigt alles in einem HUD an. Ein Server auf deinem PC ergänzt die Daten (Marke und Modell über Claude, Wetter, Ort, Sonne, Tempolimit), speichert sie und zeigt sie live im Terminal.
+
+```
+iPhone-App (Sideloadly)                        PC (Windows)
+Kamera → YOLO11n (Core ML) → Tracker      ──►  server.py
+       → Verpixeln → HUD                       ├─ Claude: Marke/Modell/Details, eigenes Auto
+GPS, Tempo, Kompass, Akku, Temperatur          ├─ Wetter, Ort, Sonne, Tempolimit
+       ◄── Fahrzeugdaten, Umgebung ───         ├─ SQLite (server/data/spotter.db)
+                                               └─ monitor.py (Live-Terminal)
+              Verbindung: WLAN oder Tailscale (auch unterwegs)
+```
+
+## Was erfasst wird
+
+| Bereich | Daten |
+|---|---|
+| Auf dem Handy, live | Box und ID je Objekt (VEH / PED / OBJ), Klasse, Konfidenz, geschätzte Entfernung, Annäherung in m/s, bewegt oder steht, Szene-Labels (Apple Vision), Anzahl verpixelter Kennzeichen und Gesichter |
+| Über Claude (pro Fahrzeug, einmal) | Marke, Modell, Generation, Baujahre, Farbe, Karosserie, Fahrzeugklasse, Antrieb, Zustand, Ansicht, Ausstattung (Dachreling, Anhängerkupplung …), Parkt/Fährt-Schätzung, Sicherheit der Erkennung |
+| Eigenes Auto (Host-Scan) | Hinweise aus dem Innenraum (Lenkradlogo, Tacho, Display …) bis zur sicheren Erkennung |
+| Umgebung | Temperatur, gefühlte Temperatur, Wetter, Regenwahrscheinlichkeit, Wind, Feuchte, Bewölkung, Sonnenhöhe und -richtung, Sonnenuntergang, Restlicht, Straße, Ortsteil, PLZ, Tempolimit, Straßentyp, Spuren, Belag |
+| Handy | Position, Genauigkeit, Tempo, Fahrtrichtung, Kompass, Höhe, Akku, Temperaturzustand |
+
+## Rechtliches und Datenschutz (fest eingebaut)
+
+- **Kennzeichen werden nie ausgelesen oder gespeichert.** Text auf Fahrzeugen wird auf dem Handy erkannt und verpixelt, bevor irgendetwas angezeigt, gesendet oder gespeichert wird.
+- **Keine Gesichtserkennung.** Gesichter und Köpfe von Personen werden verpixelt. Personen werden nur gezählt; der Server nimmt für Personen keine Bilder an.
+- Claude bekommt nur die bereits verpixelten Ausschnitte und die Anweisung, keine Kennzeichen und keine Personen zu beschreiben.
+- Wenn du Videos veröffentlichst: Verpixelung prüfen, und auf Privatgelände und bei erkennbaren Personen die DSGVO beachten.
+- Wetter, Ort und Tempolimit fragt der Server bei Open-Meteo, Nominatim und Overpass (OpenStreetMap) ab. Diese Dienste sehen dabei deine Position. Abschalten mit `SPOTTER_LOOKUPS=0`.
+
+## 1. PC-Server einrichten
+
+Voraussetzung: Python 3.11 oder neuer.
+
+```powershell
+cd server
+python -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
+```
+
+Zugang zu Claude (für Marke und Modell):
+
+```powershell
+ant auth login
+```
+
+Alternativ eine Umgebungsvariable `ANTHROPIC_API_KEY` mit einem Key von console.anthropic.com setzen. Ohne Zugang läuft alles andere trotzdem.
+
+Starten:
+
+```powershell
+.venv\Scripts\python server.py
+```
+
+Der Server zeigt beim Start seine Adressen und den **Token**, den du in der App einträgst. Wenn Windows nach der Firewall fragt: privates Netzwerk erlauben.
+
+Live-Terminal (zweites Fenster):
+
+```powershell
+.venv\Scripts\python monitor.py
+```
+
+### Einstellungen (Umgebungsvariablen)
+
+| Variable | Standard | Bedeutung |
+|---|---|---|
+| `SPOTTER_PORT` | 8765 | Port |
+| `SPOTTER_MODEL` | claude-opus-5-5 | Claude-Modell. `claude-haiku-5-5` ist deutlich günstiger und schneller, erkennt aber weniger genau. |
+| `SPOTTER_EFFORT` | low | Denkaufwand pro Erkennung (low / medium / high) |
+| `SPOTTER_MAX_CALLS_PER_DAY` | 300 | Tageslimit für Claude-Aufrufe (Kostenschutz) |
+| `SPOTTER_VISION` | 1 | `0` schaltet Claude ganz ab |
+| `SPOTTER_LOOKUPS` | 1 | `0` schaltet Wetter-, Orts- und Tempolimit-Abfragen ab |
+
+Ohne Handy testen:
+
+```powershell
+.venv\Scripts\python ..\tools\fake_phone.py --host 127.0.0.1:8765 --token DEIN_TOKEN
+```
+
+## 2. Verbindung Handy ↔ PC
+
+- **Zuhause im WLAN:** In der App die lokale Adresse eintragen, die der Server anzeigt (z. B. `192.168.1.20`).
+- **Unterwegs:** [Tailscale](https://tailscale.com) auf PC und iPhone installieren und mit demselben Konto anmelden. In der App die Tailscale-Adresse des PCs eintragen (beginnt mit `100.`). Das läuft auch über Mobilfunk.
+
+## 3. App bauen und installieren (ohne Mac)
+
+Die `.ipa` wird kostenlos auf einem Mac-Server von GitHub gebaut:
+
+1. Dieses Projekt in ein GitHub-Repository hochladen.
+2. Unter **Actions → iOS build (unsigned IPA)** startet der Build bei jedem Push automatisch, oder du startest ihn mit **Run workflow**. Er lädt dabei das YOLO11n-Modell und wandelt es für Core ML um.
+3. Nach ca. 10–15 Minuten unter dem Lauf das Artefakt **SpotterHUD-ipa** herunterladen und entpacken.
+4. `SpotterHUD.ipa` mit **Sideloadly** und deiner Apple-ID aufs iPhone spielen. Mit einer kostenlosen Apple-ID läuft die App 7 Tage und muss dann neu signiert werden.
+5. Auf dem iPhone den Entwicklermodus aktivieren und dem Entwickler vertrauen (Einstellungen → Allgemein → VPN & Geräteverwaltung).
+
+Hinweis: Bei privaten Repositories zählen Mac-Builds gegen das kostenlose Actions-Kontingent von GitHub, bei öffentlichen nicht.
+
+## 4. App benutzen
+
+- Beim ersten Start öffnen sich die Einstellungen: Server-Adresse und Token eintragen und auf **Verbinden** tippen. Später geht das über das Zahnrad unten links.
+- Kamera, Standort und „Lokales Netzwerk“ erlauben.
+- **Host-Scan:** Auf **SCAN** tippen und Lenkrad, Tacho, Display und Schaltknauf filmen. Die Hinweise sammeln sich, bis das Auto sicher erkannt ist.
+- **Aufnehmen fürs Video:** Die iOS-Bildschirmaufnahme (Kontrollzentrum) nimmt das HUD mit verpixeltem Bild auf.
+
+## Projektstruktur
+
+```
+server/     server.py (WebSocket-Server), monitor.py (Terminal), enrich.py (Claude),
+            environment.py (Wetter/Sonne/Ort/Tempolimit), db.py (SQLite), config.py
+ios/        SpotterHUD/ (Swift-Quellcode), project.yml (XcodeGen)
+.github/    workflows/ios.yml (baut die .ipa)
+tools/      fake_phone.py (simuliert die App)
+```
+
+## Bausteine und Lizenzen
+
+- Objekterkennung: Ultralytics YOLO11n (AGPL-3.0). Für private Nutzung oder ein offenes Projekt passt das. Wer die App verkaufen will, braucht eine Ultralytics-Lizenz oder ein anderes Modell.
+- Apple Vision (Gesichter, Text, Szene), Core ML, AVFoundation.
+- Claude API (Anthropic), Open-Meteo, OpenStreetMap (Nominatim, Overpass), astral.
+
+## Ideen für später
+
+- Eigene Aufnahme direkt in der App (Video mit HUD, ohne Statusleiste)
+- Ein besseres Modell für Kennzeichen-Bereiche, um noch zuverlässiger zu verpixeln
+- Web-Dashboard mit Karte der Fahrten und Statistik
+- Erkennung von Verkehrsschildern
