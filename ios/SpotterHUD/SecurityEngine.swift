@@ -10,7 +10,7 @@ import Foundation
 /// - Weapon-like objects are only ever reported as "POSSIBLE" and never trigger anything else.
 /// Runs on the camera queue. Nothing here identifies people.
 final class SecurityEngine {
-    struct Held { var ring: [Bool] = []; var conf: Float = 0 }
+    struct Held { var ring: [Bool] = []; var conf: Float = 0; var rect: CGRect = .zero }
     struct Fall { var hist: [(t: Double, angle: Double)] = []; var downSince: Double?; var alerted = false }
     struct Bag {
         let id: Int
@@ -249,7 +249,7 @@ final class SecurityEngine {
             let h = max(p.rect.height, 0.001)
             let wrists = [p.pose["lWrist"], p.pose["rWrist"]].compactMap { $0 }
             let poseFresh = time - p.poseTime < 0.6 && !wrists.isEmpty
-            var present: [String: Float] = [:]
+            var present: [String: (conf: Float, rect: CGRect)] = [:]
             for d in items {
                 let c = CGPoint(x: d.rect.midX, y: d.rect.midY)
                 let inHand: Bool
@@ -260,34 +260,45 @@ final class SecurityEngine {
                                       width: p.rect.width * 1.4, height: h * 0.6)
                     inHand = body.contains(c) && d.rect.width * d.rect.height < p.rect.width * p.rect.height * 0.5
                 }
-                if inHand { present[d.label] = max(present[d.label] ?? 0, d.conf) }
+                let name = HeldItem.canonical(d.label)
+                if inHand, d.conf > present[name]?.conf ?? 0 { present[name] = (d.conf, d.rect) }
             }
             var mine = held[p.id] ?? [:]
             for label in Set(mine.keys).union(present.keys) {
                 var e = mine[label] ?? Held()
                 e.ring.append(present[label] != nil)
                 if e.ring.count > 15 { e.ring.removeFirst() }
-                if let c = present[label] { e.conf = e.conf * 0.7 + c * 0.3 }
+                if let c = present[label] {
+                    e.conf = e.conf * 0.7 + c.conf * 0.3
+                    e.rect = c.rect
+                }
                 mine[label] = e
             }
             mine = mine.filter { $0.value.ring.contains(true) }
             held[p.id] = mine
 
             var list: [HeldItem] = []
+            // A harmless object seen at the same spot at least as often wins (phone, wallet or remote
+            // misread as a gun is the most common false alarm).
+            let harmless = mine.filter { HeldItem.threat(for: $0.key) == 0 }
             for (label, e) in mine where e.ring.count >= 6 {
-                let ratio = Double(e.ring.filter { $0 }.count) / Double(e.ring.count)
+                let hits = e.ring.filter { $0 }.count
+                let ratio = Double(hits) / Double(e.ring.count)
                 let threat = HeldItem.threat(for: label)
-                let needRatio = threat >= 2 ? (strict ? 0.75 : 0.6) : 0.5
-                let needConf: Float = threat >= 2 ? (strict ? 0.6 : 0.5) : 0.35
+                let needRatio = threat >= 2 ? (strict ? 0.6 : 0.5) : 0.5
+                let needConf: Float = threat >= 2 ? (strict ? 0.5 : 0.42) : 0.35
                 guard ratio >= needRatio, e.conf >= needConf else { continue }
-                list.append(HeldItem(label: label.uppercased(), threat: threat, conf: e.conf))
+                if threat >= 2, harmless.contains(where: { h in
+                    h.value.ring.filter { $0 }.count >= hits && ObjectTracker.iou(h.value.rect, e.rect) > 0.2
+                }) { continue }
+                list.append(HeldItem(label: label.uppercased(), threat: threat, conf: e.conf, rect: e.rect))
                 let key = "WEAPON:\(p.id):\(label)"
                 if threat >= 2, !heldAlerted.contains(key) {
                     heldAlerted.insert(key)
                     out.alerts.append(SecAlert(
                         key: key,
-                        text: "POSSIBLE \(threat == 3 ? "WEAPON" : "DANGEROUS OBJECT") // \(label.uppercased()) // \(p.code) // CHECK VISUALLY",
-                        critical: false))
+                        text: "THREAT // POSSIBLE \(label.uppercased()) // \(p.code) // CHECK VISUALLY",
+                        critical: true))
                 }
             }
             heldList[p.id] = list.sorted { $0.threat > $1.threat }

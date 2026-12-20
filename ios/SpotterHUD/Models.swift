@@ -39,7 +39,24 @@ struct HeldItem: Equatable, Identifiable {
     let label: String
     let threat: Int               // 0 none, 1 low, 2 medium, 3 high
     let conf: Float
+    var rect: CGRect = .zero      // where the object was seen last (normalized)
     var id: String { label }
+
+    /// One name per kind of object (the hand-held model knows several names for each weapon).
+    static func canonical(_ label: String) -> String {
+        let l = label.lowercased()
+        let map: [(String, [String])] = [
+            ("handgun", ["handgun", "pistol", "revolver"]),
+            ("shotgun", ["shotgun"]),
+            ("rifle", ["rifle"]),
+            ("knife", ["knife"]),
+            ("phone", ["smartphone", "mobile phone", "cell phone"]),
+            ("headphones", ["headphones", "earbuds"]),
+            ("remote", ["remote"]),
+        ]
+        for (name, keys) in map where keys.contains(where: { l.contains($0) }) { return name }
+        return l
+    }
 
     static let threatNames = ["NONE", "LOW", "MEDIUM", "HIGH"]
     var threatName: String { HeldItem.threatNames[min(3, max(0, threat))] }
@@ -47,7 +64,7 @@ struct HeldItem: Equatable, Identifiable {
     /// Danger level per object class (COCO names and the open-vocabulary hand-held model).
     static func threat(for label: String) -> Int {
         let l = label.lowercased()
-        let high = ["handgun", "pistol", "gun", "rifle", "shotgun", "knife", "machete", "axe", "sword"]
+        let high = ["handgun", "pistol", "revolver", "gun", "rifle", "shotgun", "knife", "machete", "axe", "sword"]
         let medium = ["baseball bat", "bat", "crowbar", "hammer", "scissors", "club", "pepper spray"]
         let low = ["bottle", "wine glass", "beer", "can", "cigarette", "lighter", "glass bottle"]
         if high.contains(where: { l.contains($0) }) { return 3 }

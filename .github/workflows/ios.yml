@@ -54,7 +54,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ios/Models/Extra/handheld.mlmodelc
-          key: yoloworld-v2s-handheld-coreml-800x448-v2
+          key: yoloworld-v2m-handheld-coreml-800x448-v3
 
       # Optional: open-vocabulary YOLO-World with a fixed list of hand-held objects (weapons, phones, headphones ...).
       # If this export fails the app still builds and falls back to the COCO classes of the main model.
@@ -68,11 +68,15 @@ jobs:
           pip install "git+https://github.com/ultralytics/CLIP.git" || true
           python - <<'PY'
           from ultralytics import YOLOWorld
-          classes = ["handgun", "rifle", "knife", "machete", "axe", "baseball bat", "crowbar", "hammer",
-                     "scissors", "smartphone", "headphones", "earbuds", "camera", "bottle", "can", "cup",
-                     "cigarette", "umbrella", "flashlight", "laptop", "book", "wallet", "keys", "shopping bag",
-                     "skateboard", "dog leash", "walking stick", "tablet"]
-          m = YOLOWorld("yolov8s-worldv2.pt")
+          # Several names per weapon (more hits), plus many harmless look-alikes (phone, wallet, remote ...)
+          # so the model has a better answer than "gun" for them.
+          classes = ["handgun", "pistol", "revolver", "rifle", "shotgun", "assault rifle", "knife",
+                     "kitchen knife", "combat knife", "machete", "axe", "baseball bat", "crowbar", "hammer",
+                     "scissors", "smartphone", "mobile phone", "headphones", "earbuds", "camera", "bottle",
+                     "can", "cup", "cigarette", "umbrella", "flashlight", "laptop", "book", "wallet", "keys",
+                     "shopping bag", "tablet", "remote control", "pen", "walking stick", "skateboard",
+                     "dog leash", "glasses case", "toy"]
+          m = YOLOWorld("yolov8m-worldv2.pt")
           m.set_classes(classes)
           m.save("handheld.pt")
           YOLOWorld("handheld.pt").export(format="coreml", nms=True, imgsz=[800, 448])

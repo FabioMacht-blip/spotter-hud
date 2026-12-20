@@ -68,6 +68,10 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     /// Optional open-vocabulary model for objects in hands (weapons, headphones, ...), built by CI if possible.
     private var handRequest: VNCoreMLRequest?
     private var lastHandDets: [Detection] = []
+    /// Detections from the zoom on each person, per person and model, with time.
+    private var personDets: [String: (time: Double, dets: [Detection])] = [:]
+    /// Fast COCO model on a person crop (knife, scissors, bat, phone, bottle ...).
+    private var cropRequest: VNCoreMLRequest?
     private var lastZones: [Zone] = []
     // LiDAR (Pro models, opt-in)
     private let depthOutput = AVCaptureDepthDataOutput()
@@ -172,6 +176,14 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private func loadModel() {
         accurate = Self.requests("detector")
         fast = Self.requests("detector_fast")
+        if let url = Bundle.main.url(forResource: "detector_fast", withExtension: "mlmodelc")
+            ?? Bundle.main.url(forResource: "detector", withExtension: "mlmodelc"),
+           let ml = try? MLModel(contentsOf: url), let vn = try? VNCoreMLModel(for: ml) {
+            vn.featureProvider = ThresholdProvider(iou: 0.5, confidence: 0.25)
+            let r = VNCoreMLRequest(model: vn)
+            r.imageCropAndScaleOption = .scaleFill
+            cropRequest = r
+        }
         if accurate == nil && fast == nil {
             onStatus?("MODELL FEHLT (detector.mlmodelc)")
             return
@@ -316,9 +328,12 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         if doScene { requests.append(sceneRequest); lastSceneTS = ts }
         let doPose = frameIndex % 2 == 0 && tracker.tracks.contains { $0.kind == .person && $0.hits >= 3 }
         if doPose { requests.append(poseRequest) }
-        let doHand = handRequest != nil && frameIndex % 3 == 1 &&
-            tracker.tracks.contains { $0.kind == .person && $0.published && !$0.rejected }
-        if doHand, let h = handRequest { requests.append(h) }
+        // Zoom on people for objects in their hands (weapons are small): one person per pass, in turn.
+        let people = Array(tracker.tracks
+            .filter { $0.kind == .person && $0.published && !$0.rejected && $0.misses <= 2 }
+            .sorted { $0.area > $1.area }
+            .prefix(3))
+        let doHand = !people.isEmpty && frameIndex % 2 == 0
         let handler = VNImageRequestHandler(cvPixelBuffer: pb, orientation: .up, options: [:])
         let t0 = CACurrentMediaTime()
         let fullReq = detectRequest, tileReq = doTile ? tileRequest : nil
@@ -347,13 +362,24 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         let all = ObjectTracker.merge(fullDets + tileDets)
 
         if doHand {
-            lastHandDets = (handRequest?.results as? [VNRecognizedObjectObservation] ?? []).compactMap { obs in
-                guard let top = obs.labels.first else { return nil }
-                return Detection(rect: Self.topLeft(obs.boundingBox), label: top.identifier, conf: top.confidence)
+            let pass = frameIndex / 2
+            let p = people[(pass / 2) % people.count]
+            // Alternate the open-vocabulary hand-held model and the COCO model on the same crop.
+            let useHand = handRequest != nil && (pass % 2 == 0 || cropRequest == nil)
+            if let req = useHand ? handRequest : cropRequest {
+                let roi = Self.personROI(p.rect, aspect: useHand ? 448.0 / 800.0 : 576.0 / 1024.0, size: size)
+                req.regionOfInterest = CGRect(x: roi.minX, y: 1 - roi.maxY, width: roi.width, height: roi.height)
+                try? handler.perform([req])
+                let dets = Self.detections(req.results).map { d in
+                    Detection(rect: CGRect(x: roi.minX + d.rect.minX * roi.width, y: roi.minY + d.rect.minY * roi.height,
+                                           width: d.rect.width * roi.width, height: d.rect.height * roi.height),
+                              label: d.label, conf: d.conf)
+                }.filter { $0.label != "person" }
+                personDets["\(p.id)-\(useHand ? "h" : "c")"] = (ts, dets)
             }
-        } else if !tracker.tracks.contains(where: { $0.kind == .person }) {
-            lastHandDets = []
         }
+        personDets = personDets.filter { ts - $0.value.time < 0.8 }
+        lastHandDets = personDets.values.flatMap { $0.dets }
 
         // 2. Tracking (accessories are attached to people afterwards)
         var snaps = tracker.update(all, time: ts, dt: dt, focalPx: focalPx,
@@ -539,6 +565,21 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             }
         }
         return changed
+    }
+
+    /// Region around a person for the zoom pass: wider than the body (arms), in the model's aspect ratio.
+    static func personROI(_ r: CGRect, aspect: Double, size: CGSize) -> CGRect {
+        var box = r.insetBy(dx: -r.width * 0.35, dy: -r.height * 0.08)
+        let wPx = Double(box.width * size.width), hPx = Double(box.height * size.height)
+        if wPx / hPx < aspect {
+            let newW = CGFloat(hPx * aspect) / size.width
+            box = box.insetBy(dx: -(newW - box.width) / 2, dy: 0)
+        } else {
+            let newH = CGFloat(wPx / aspect) / size.height
+            box = box.insetBy(dx: 0, dy: -(newH - box.height) / 2)
+        }
+        if box.height < 0.15 { box = box.insetBy(dx: -box.width * (0.15 / box.height - 1) / 2, dy: -(0.15 - box.height) / 2) }
+        return box.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
     }
 
     static func detections(_ results: [VNObservation]?) -> [Detection] {

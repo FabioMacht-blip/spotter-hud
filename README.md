@@ -165,7 +165,7 @@ Ein Treffer wird erst angezeigt, wenn er mehrere Bilder lang stabil ist und best
 - Seltene Klassen wie Zug brauchen eine deutlich höhere Sicherheit.
 - Sagt Claude später „kein Fahrzeug“, verschwindet die Box.
 - Sicherheits-Alarme brauchen den Wachmodus (Handy steht still) und müssen mehrere Sekunden bestehen. Mit „Strenge Alarm-Prüfung“ (Standard: an) dauert jede Bestätigung etwa 1,5-mal so lange.
-- Gefährliche Gegenstände in der Hand müssen in mindestens 75 % der Prüfungen über 1,5 s und mit hoher Sicherheit erkannt werden. Sie erscheinen immer als „POSSIBLE …“ in Gelb.
+- Waffen: Jede bestätigte Person wird zusätzlich vergrößert untersucht (eigenes Modell mit mehreren Namen je Waffe plus YOLO11s). Eine Waffe muss über 1,5 s in mindestens 60 % der Prüfungen nahe einer Hand erkannt werden. Wird an derselben Stelle mindestens genauso oft etwas Harmloses gesehen (Handy, Geldbörse, Fernbedienung …), gewinnt das Harmlose. Dann bekommt die Person ein rotes Gefahrenfeld mit „THREAT // POSSIBLE …“, und das Handy vibriert. Das ist immer ein Hinweis zum Hinschauen, keine Feststellung.
 - Ein Sturz zählt nur, wenn die Person vorher aufrecht war, innerhalb von 1,5 s kippt und mindestens 2 s liegen bleibt.
 - „NO TRANSPONDER“ erscheint erst, wenn ein erkanntes Flugzeug über 5 s keinem ADS-B-Flugzeug in der Nähe zugeordnet werden kann. Kleine Flugzeuge, Segelflieger und Drohnen senden oft kein ADS-B; das ist also kein Beweis für etwas Ungewöhnliches.
 

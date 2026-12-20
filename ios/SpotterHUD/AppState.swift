@@ -259,14 +259,17 @@ final class AppState: ObservableObject {
 
     // MARK: alerts
 
-    func raise(_ key: String, _ text: String, cooldown: TimeInterval = 20, log: Bool = true, critical: Bool = true) {
+    @discardableResult
+    func raise(_ key: String, _ text: String, cooldown: TimeInterval = 20, log: Bool = true,
+               critical: Bool = true) -> Bool {
         let now = Date()
-        if let last = alertCooldown[key], now.timeIntervalSince(last) < cooldown { return }
+        if let last = alertCooldown[key], now.timeIntervalSince(last) < cooldown { return false }
         alertCooldown[key] = now
         alerts.removeAll { $0.key == key }
         alerts.insert(HUDAlert(key: key, text: text, time: now, critical: critical), at: 0)
         if alerts.count > 3 { alerts.removeLast(alerts.count - 3) }
         if log { link.send(["type": "event", "kind": key.components(separatedBy: ":")[0], "text": text]) }
+        return true
     }
 
     private func checkEmergency() {
@@ -372,7 +375,9 @@ final class AppState: ObservableObject {
         if !out.model.isEmpty { detInfo = "YOLO\(out.model) \(Int(out.detMs)) MS" }
         lidarActive = out.lidarActive
         for a in out.security.alerts {
-            raise(a.key, a.text, cooldown: 30, critical: a.critical)
+            if raise(a.key, a.text, cooldown: 30, critical: a.critical), a.key.hasPrefix("WEAPON") {
+                UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            }
         }
         checkAircraft(out.tracks)
         for t in out.tracks where t.kind == .vehicle && !seenVehicleIds.contains(t.id) {

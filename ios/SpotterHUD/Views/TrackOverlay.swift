@@ -18,6 +18,7 @@ struct TrackOverlay: View {
             }
             ZoneLayer(zones: state.zones, stats: state.security.zoneStats, armed: state.armed, mapper: mapper)
             UnattendedLayer(items: state.security.unattended, mapper: mapper)
+            DangerLayer(tracks: state.tracks.filter { ($0.sec.holding.first?.threat ?? 0) >= 2 }, mapper: mapper)
             BodyLayer(tracks: state.tracks, mapper: mapper)
             ForEach(state.tracks) { t in
                 let r = mapper.rect(t.rect)
@@ -394,6 +395,50 @@ struct UnattendedLayer: View {
                     .font(HUD.mono(8, .bold)).foregroundColor(color)
                     .padding(2).background(Color.black.opacity(0.7))
                     .position(x: r.midX, y: r.maxY + 14)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+
+/// Red danger field around a person who seems to hold a weapon, plus a box on the object itself.
+struct DangerLayer: View {
+    let tracks: [TrackSnapshot]
+    let mapper: FillMapper
+
+    var body: some View {
+        TimelineView(.animation) { ctx in
+            let pulse = 0.5 + 0.5 * sin(ctx.date.timeIntervalSinceReferenceDate * 6)
+            ZStack(alignment: .topLeading) {
+                ForEach(tracks) { t in
+                    let r = mapper.rect(t.rect).insetBy(dx: -6, dy: -6)
+                    let item = t.sec.holding[0]
+                    Rectangle()
+                        .fill(HUD.red.opacity(0.14 + 0.1 * pulse))
+                        .overlay(Rectangle().stroke(HUD.red, lineWidth: 2.5 + 1.5 * pulse))
+                        .frame(width: r.width, height: r.height)
+                        .position(x: r.midX, y: r.midY)
+                    Text("⚠ THREAT // POSSIBLE \(item.label) \(Int(item.conf * 100))%")
+                        .font(HUD.mono(9, .heavy))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 4).padding(.vertical, 2)
+                        .background(HUD.red)
+                        .fixedSize()
+                        .position(x: r.midX, y: max(8, r.minY - 9))
+                    if item.rect.width > 0 {
+                        let w = mapper.rect(item.rect).insetBy(dx: -4, dy: -4)
+                        Rectangle()
+                            .stroke(Color.white, lineWidth: 1.5)
+                            .background(Rectangle().stroke(HUD.red, lineWidth: 4))
+                            .frame(width: w.width, height: w.height)
+                            .position(x: w.midX, y: w.midY)
+                        Text(item.label).font(HUD.mono(8, .bold)).foregroundColor(.white)
+                            .padding(.horizontal, 2).background(HUD.red)
+                            .fixedSize()
+                            .position(x: w.midX, y: w.maxY + 8)
+                    }
+                }
             }
         }
         .allowsHitTesting(false)
