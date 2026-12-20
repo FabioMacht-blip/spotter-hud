@@ -68,8 +68,15 @@ jobs:
           YOLOWorld("handheld.pt").export(format="coreml", nms=True, imgsz=640)
           PY
           xcrun coremlcompiler compile handheld.mlpackage .
-          rm -rf handheld.mlpackage *.pt
+          # Keep only the compiled model: everything else here would be copied into the app.
+          find . -mindepth 1 -maxdepth 1 ! -name handheld.mlmodelc ! -name .gitkeep -exec rm -rf {} +
           ls -la
+
+      - name: Check optional model folder
+        working-directory: ios/Models/Extra
+        run: |
+          find . -mindepth 1 -maxdepth 1 ! -name handheld.mlmodelc ! -name .gitkeep -exec rm -rf {} +
+          du -sh . && ls -la
 
       - name: Generate Xcode project
         working-directory: ios
