@@ -32,6 +32,11 @@ struct RootView: View {
                 TrackOverlay(size: geo.size)
             }
             .ignoresSafeArea()
+            GeometryReader { geo in
+                SkyOverlay(sky: state.sky, size: geo.size)
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
             HUDChrome()
         }
         .background(Color.black)

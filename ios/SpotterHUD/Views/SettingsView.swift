@@ -7,6 +7,8 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.token) private var token = ""
     @AppStorage(SettingsKey.unit) private var unit = "01"
     @AppStorage(SettingsKey.sendCrops) private var sendCrops = true
+    @AppStorage(SettingsKey.audio) private var audio = true
+    @AppStorage(SettingsKey.sky) private var sky = true
 
     var body: some View {
         NavigationView {
@@ -39,6 +41,15 @@ struct SettingsView: View {
                     Text("Analyse")
                 } footer: {
                     Text("Ausschnitte werden erst nach dem Verpixeln von Kennzeichen und Gesichtern gesendet. Kennzeichen werden nie ausgelesen oder gespeichert.")
+                }
+
+                Section {
+                    Toggle("Geräusch-Radar (Mikrofon)", isOn: $audio)
+                    Toggle("Himmel: Flugzeuge und Satelliten", isOn: $sky)
+                } header: {
+                    Text("Extras")
+                } footer: {
+                    Text("Das Geräusch-Radar ordnet Geräusche nur auf dem Handy ein. Es wird nichts aufgenommen, gespeichert oder gesendet, und Sprache wird ignoriert. Für den Himmel fragt der PC öffentliche Flugdaten (ADS-B) und Satellitenbahnen ab; dafür bekommt der Dienst deine ungefähre Position (auf ca. 1 km gerundet).")
                 }
             }
             .navigationTitle("Spotter")

@@ -43,6 +43,7 @@ targets:
           UIApplicationSupportsMultipleScenes: false
         NSCameraUsageDescription: "Die Kamera erkennt Fahrzeuge und Objekte live auf dem Gerät."
         NSLocationWhenInUseUsageDescription: "GPS liefert Position, Tempo und Richtung für das HUD und für Wetter- und Straßendaten."
+        NSMicrophoneUsageDescription: "Das Geräusch-Radar erkennt Sirenen, Hupen und andere Geräusche direkt auf dem Gerät. Es wird nichts aufgenommen oder gespeichert."
         NSLocalNetworkUsageDescription: "Verbindung zu deinem Spotter-Server auf dem PC."
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true

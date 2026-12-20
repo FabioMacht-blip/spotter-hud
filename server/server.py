@@ -15,15 +15,22 @@ from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
 import config
 from db import DB
 from enrich import Vision
-from environment import EnvService
+from environment import EnvService, haversine_m
+from sky import SkyService
 
 log = logging.getLogger("spotter")
 db = DB(config.DB_PATH)
 vision = Vision(db)
+sky = SkyService()
 app = FastAPI(title="Spotter HUD server")
 
 MAX_JPEG = 3 * 1024 * 1024
 HOST_LOCK_CONF = 0.9
+SKY_INTERVAL = 10
+APP_EVENTS = {"EMERG", "CROSS"}
+# Tail detection: the same make/model/colour seen as separate tracks this often, over this long,
+# while you drove at least this far and turned at least this often.
+TAIL_SIGHTINGS, TAIL_MIN_S, TAIL_MIN_M, TAIL_TURNS = 3, 240, 1500, 2
 
 
 class Conn:
@@ -33,12 +40,19 @@ class Conn:
         self.session: str | None = None
         self.tz = "UTC"
         self.pos = None
+        self.alt: float | None = None
         self.env = EnvService()
         self.env_busy = False
         self.env_at = 0.0
         self.tel_at = 0.0
         self.host_busy = False
         self.searching: set[int] = set()
+        self.sky_on = False
+        self.sky_task: asyncio.Task | None = None
+        self.iss_logged = 0.0
+        self.path: list[tuple[float, float, float, float | None]] = []   # t, lat, lon, course (this session only)
+        self.sightings: dict[str, list[tuple[float, int, tuple | None]]] = {}
+        self.tail_alerted: dict[str, float] = {}
         self.host_evidence: list[dict] = []
         self.host_best: dict = {}
         self.tasks: set[asyncio.Task] = set()
@@ -54,6 +68,7 @@ class Conn:
         t = asyncio.create_task(coro)
         self.tasks.add(t)
         t.add_done_callback(self.tasks.discard)
+        return t
 
     def event(self, kind: str, text: str):
         if self.session:
@@ -89,6 +104,7 @@ async def ws_endpoint(ws: WebSocket, token: str = Query("")):
     except WebSocketDisconnect:
         pass
     finally:
+        c.sky_on = False
         for t in list(c.tasks):
             t.cancel()
         await c.env.close()
@@ -107,6 +123,7 @@ async def handle(c: Conn, m: dict):
         c.event("LINK", f"session {c.session[:8]} from {m.get('device', '?')}")
         await c.send({"type": "welcome", "vision": vision.enabled, "vision_reason": vision.disabled_reason,
                       "model": config.MODEL, "lookups": config.ONLINE_LOOKUPS})
+        set_sky(c, bool(m.get("sky", False)))
         return
     if not c.session:
         return  # ignore everything until hello
@@ -115,11 +132,17 @@ async def handle(c: Conn, m: dict):
         lat, lon = m.get("lat"), m.get("lon")
         if isinstance(lat, (int, float)) and isinstance(lon, (int, float)):
             c.pos = (float(lat), float(lon))
+        if isinstance(m.get("alt"), (int, float)):
+            c.alt = float(m["alt"])
         now = time.time()
         if now - c.tel_at >= 2:
             c.tel_at = now
             db.telemetry(c.session, m)
             db.touch(c.session)
+            if c.pos and isinstance(m.get("speed"), (int, float)) and m["speed"] > 3:
+                course = m.get("course") if isinstance(m.get("course"), (int, float)) else None
+                c.path.append((now, c.pos[0], c.pos[1], course))
+                c.path = c.path[-3000:]
         if c.pos and not c.env_busy and now - c.env_at >= 10:
             c.env_busy, c.env_at = True, now
             c.spawn(refresh_env(c))
@@ -147,6 +170,14 @@ async def handle(c: Conn, m: dict):
         path.write_bytes(jpeg)
         db.set_crop(c.session, tid, str(path.relative_to(config.DATA)))
         c.spawn(identify(c, tid, str(m.get("code", "")), str(m.get("label", "vehicle")), jpeg))
+
+    elif kind == "settings":
+        set_sky(c, bool(m.get("sky", False)))
+
+    elif kind == "event":
+        k = str(m.get("kind", "")).upper()
+        if k in APP_EVENTS:
+            c.event(k, str(m.get("text", ""))[:120])
 
     elif kind == "search":
         tid = int(m.get("track", -1))
@@ -202,7 +233,87 @@ async def identify(c: Conn, tid: int, code: str, label: str, jpeg: bytes):
     if status == "done":
         c.event("ID", f"{code} -> {data.get('make')} {data.get('model')} ({data.get('color')}, "
                       f"{data.get('id_confidence')})")
+        await check_tail(c, tid, data)
     await c.send({"type": "enrichment", "track": tid, "data": data})
+
+
+def _turns(path, t0: float, t1: float) -> int:
+    """Course changes of more than 60° between t0 and t1."""
+    ref, turns = None, 0
+    for t, _, _, course in path:
+        if t < t0 or t > t1 or course is None:
+            continue
+        if ref is None:
+            ref = course
+            continue
+        diff = abs((course - ref + 180) % 360 - 180)
+        if diff > 60:
+            turns += 1
+            ref = course
+    return turns
+
+
+async def check_tail(c: Conn, tid: int, d: dict):
+    """Same-looking vehicle seen again and again while you drive and turn: possible tail.
+    Kept in memory for this session only; no plates, no identities."""
+    if d.get("id_confidence") not in ("high", "probable"):
+        return
+    parts = [str(d.get(k) or "").strip().lower() for k in ("make", "model", "color")]
+    if any(p in ("", "unknown") for p in parts):
+        return
+    key = "|".join(parts)
+    now = time.time()
+    seen = c.sightings.setdefault(key, [])
+    if any(s[1] == tid for s in seen):
+        return
+    seen.append((now, tid, c.pos))
+    seen[:] = [s for s in seen if now - s[0] < 3600]
+    if len(seen) < TAIL_SIGHTINGS or now - c.tail_alerted.get(key, 0) < 600:
+        return
+    t0 = seen[0][0]
+    span = now - t0
+    moved = 0.0
+    prev = None
+    for t, lat, lon, _ in c.path:
+        if t >= t0:
+            if prev:
+                moved += haversine_m(prev, (lat, lon))
+            prev = (lat, lon)
+    turns = _turns(c.path, t0, now)
+    if span >= TAIL_MIN_S and moved >= TAIL_MIN_M and turns >= TAIL_TURNS:
+        c.tail_alerted[key] = now
+        name = f"{d.get('make')} {d.get('model')} {d.get('color')}".upper()
+        text = f"POSSIBLE TAIL // {name} // {len(seen)}x IN {int(span // 60)} MIN // {turns} TURNS"
+        c.event("TAIL", text)
+        await c.send({"type": "alert", "kind": "tail", "track": tid, "text": text})
+
+
+def set_sky(c: Conn, on: bool):
+    c.sky_on = on and config.ONLINE_LOOKUPS
+    if c.sky_on and (c.sky_task is None or c.sky_task.done()):
+        c.sky_task = c.spawn(sky_loop(c))
+
+
+async def sky_loop(c: Conn):
+    """Aircraft and satellites around the phone every 10 s while the sky view is on."""
+    while c.sky_on:
+        if c.pos:
+            lat, lon = c.pos
+            planes, sats = await asyncio.gather(sky.aircraft(lat, lon), sky.satellites(lat, lon, c.alt or 0),
+                                                return_exceptions=True)
+            if isinstance(planes, list):
+                await c.send({"type": "aircraft", "data": planes})
+            elif isinstance(planes, Exception):
+                log.warning("aircraft lookup failed: %s", planes)
+            if isinstance(sats, list):
+                await c.send({"type": "satellites", "data": sats})
+                iss = next((x for x in sats if x["norad"] == 25544), None)
+                if iss and time.time() - c.iss_logged > 1800:
+                    c.iss_logged = time.time()
+                    c.event("SKY", f"ISS ABOVE YOU // EL {iss['samples'][0][2]:.0f}° // {iss['samples'][0][3]:.0f} KM")
+            elif isinstance(sats, Exception):
+                log.warning("satellite calculation failed: %s", sats)
+        await asyncio.sleep(SKY_INTERVAL)
 
 
 async def run_search(c: Conn, tid: int, code: str, kind: str, label: str, info: dict | None, jpeg: bytes | None):
@@ -270,6 +381,7 @@ if __name__ == "__main__":
     print(f" Token  : {config.TOKEN}")
     print(f" Vision : {'an, Modell ' + config.MODEL if vision.enabled else 'aus'}"
           f"  (max {config.MAX_CALLS_PER_DAY} Aufrufe/Tag, heute {db.vision_calls_today()})")
-    print(f" Online-Abfragen (Wetter/Ort/Tempolimit): {'an' if config.ONLINE_LOOKUPS else 'aus'}")
+    print(f" Online-Abfragen (Wetter/Ort/Tempolimit/Himmel): {'an' if config.ONLINE_LOOKUPS else 'aus'}")
+    print(f" Websuche: {'an' if config.SEARCH and vision.enabled else 'aus'}")
     print("=" * 60)
     uvicorn.run(app, host=config.HOST, port=config.PORT, log_level="warning")

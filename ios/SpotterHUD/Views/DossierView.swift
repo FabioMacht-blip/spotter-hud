@@ -61,10 +61,13 @@ struct DossierView: View {
         if let t = live {
             if let d = t.distM { r.append(Row(key: "DISTANZ", value: String(format: "~%.0f M", d))) }
             r.append(Row(key: "BEWEGUNG", value: t.motion))
+            if let v = t.groundSpeedKmh(ego: state.telemetry.speed, view: info?.view), v >= 2 {
+                r.append(Row(key: "TEMPO", value: String(format: "~%.0f KM/H", v)))
+            }
             r.append(Row(key: "ERKENNUNG", value: String(format: "%.0f %%", t.conf * 100)))
             r.append(Row(key: "IM BILD", value: String(format: "%.0f S", t.age)))
             if let p = t.person {
-                r.append(Row(key: "HALTUNG", value: p.posture))
+                r.append(Row(key: "AKTION", value: p.posture))
                 r.append(Row(key: "OBERTEIL", value: p.upper ?? "--"))
                 r.append(Row(key: "HOSE/ROCK", value: p.lower ?? "--"))
                 r.append(Row(key: "SCHUHE", value: p.shoes ?? "--"))
@@ -89,6 +92,7 @@ struct DossierView: View {
             add("ANSICHT", i.view)
             add("FAHRZEUGART", i.statusGuess)
             if let f = i.features, !f.isEmpty { add("MERKMALE", f.joined(separator: ", ")) }
+            add("MARKTWERT", i.valueText)
             add("SICHERHEIT", i.idConfidence)
             if i.status != "done" { add("ID-STATUS", i.status) }
         }

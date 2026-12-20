@@ -18,6 +18,12 @@ GPS, Tempo, Kompass, Akku, Temperatur          ├─ Wetter, Ort, Sonne, Tempol
 |---|---|
 | Auf dem Handy, live | Box und ID je Objekt (VEH / PED / OBJ), Klasse, Konfidenz, geschätzte Entfernung, Annäherung in m/s, bewegt oder steht, Szene-Labels (Apple Vision), Anzahl verpixelter Kennzeichen und Gesichter |
 | Personen, nur live auf dem Handy | Box, Entfernung, Haltung (steht / geht / sitzt), Farbe von Oberteil, Hose und Schuhen, mitgeführte Dinge (Rucksack, Tasche, Schirm, Handy …). Gesicht bleibt verpixelt; nichts davon wird gespeichert oder gesendet. |
+| Fahrzeuge, live | Tempo fremder Fahrzeuge (aus Entfernung, Annäherung und Seitwärtsbewegung, mit deinem GPS-Tempo verrechnet), Marktwert-Schätzung (Claude) |
+| Verfolger-Erkennung | Taucht dasselbe Modell in derselben Farbe mehrmals auf, während du fährst und abbiegst, kommt „POSSIBLE TAIL“. Nur für die laufende Sitzung. |
+| Personen-Extras | Strichmännchen-Skelett, Aktion (läuft, rennt, winkt, telefoniert, sitzt, Arme hoch), Laufrichtungs-Pfeil für 2 s, Warnung „CROSSING AHEAD“, Menschenmenge mit Zählung, Hauptlaufrichtung und Heatmap |
+| Einsatzfahrzeuge | Sirene über das Mikrofon, blinkendes Blaulicht über die Kamera, gemeinsame Warnung |
+| Geräusch-Radar | Hupen, Sirenen, Motorräder, Hunde, Glas usw. (Apple-Klassifikator auf dem Handy, Sprache wird ignoriert, nichts wird aufgenommen) |
+| Himmel | Flugzeuge mit Flugnummer, Typ, Kennung, Flughöhe, Tempo, Entfernung und Route aus öffentlichen ADS-B-Daten; ISS und helle Satelliten inkl. Starlink. Wird über Kompass und Lagesensor direkt im Kamerabild eingeblendet. |
 | Websuche (Antippen) | Für Fahrzeuge und Objekte: Steckbrief aus dem Internet (Motoren, Leistung, Preise, Schwachstellen …) mit Quellen |
 | Über Claude (pro Fahrzeug, einmal) | Marke, Modell, Generation, Baujahre, Farbe, Karosserie, Fahrzeugklasse, Antrieb, Zustand, Ansicht, Ausstattung (Dachreling, Anhängerkupplung …), Parkt/Fährt-Schätzung, Sicherheit der Erkennung |
 | Eigenes Auto (Host-Scan) | Hinweise aus dem Innenraum (Lenkradlogo, Tacho, Display …) bis zur sicheren Erkennung |
@@ -31,6 +37,9 @@ GPS, Tempo, Kompass, Akku, Temperatur          ├─ Wetter, Ort, Sonne, Tempol
 - Die Websuche recherchiert nur den Fahrzeug- oder Objekttyp, nie Halter, Fahrer, Kennzeichen oder Standort.
 - Claude bekommt nur die bereits verpixelten Ausschnitte und die Anweisung, keine Kennzeichen und keine Personen zu beschreiben.
 - Wenn du Videos veröffentlichst: Verpixelung prüfen, und auf Privatgelände und bei erkennbaren Personen die DSGVO beachten.
+- Das Geräusch-Radar ordnet Geräusche nur auf dem Handy ein. Es wird nichts aufgenommen, gespeichert oder gesendet; Sprach-Klassen werden verworfen.
+- Die Verfolger-Erkennung merkt sich Marke, Modell und Farbe nur im Arbeitsspeicher der laufenden Sitzung. Fahrzeuge werden nicht über Tage hinweg verfolgt.
+- Für den Himmel sendet der Server deine auf ca. 1 km gerundete Position an adsb.lol bzw. airplanes.live. Satellitenbahnen kommen von CelesTrak und werden lokal berechnet.
 - Wetter, Ort und Tempolimit fragt der Server bei Open-Meteo, Nominatim und Overpass (OpenStreetMap) ab. Diese Dienste sehen dabei deine Position. Abschalten mit `SPOTTER_LOOKUPS=0`.
 
 ## 1. PC-Server einrichten
@@ -107,6 +116,8 @@ Hinweis: Bei privaten Repositories zählen Mac-Builds gegen das kostenlose Actio
 - Beim ersten Start öffnen sich die Einstellungen: Server-Adresse und Token eintragen und auf **Verbinden** tippen. Später geht das über das Zahnrad unten links.
 - Kamera, Standort und „Lokales Netzwerk“ erlauben.
 - **Detailansicht und Websuche:** Auf eine Box oder ein Bild unter „Recent Reads“ tippen. Es öffnet sich alles, was die App über das Objekt weiß. Mit **Im Internet nachschlagen** sucht der Server im Netz (braucht Claude-Zugang).
+- **Himmel:** Handy in den Himmel halten. Flugzeuge erscheinen als Raute, die ISS mit Fadenkreuz, Satelliten als Kreis. Der Kompass sollte kalibriert sein (einmal eine Acht in die Luft zeichnen). Die Satellitenbahnen lädt der Server beim ersten Mal im Hintergrund, das kann 1–2 Minuten dauern.
+- **Geräusch-Radar und Himmel** lassen sich in den Einstellungen unter „Extras“ abschalten.
 - **Host-Scan:** Auf **SCAN** tippen und Lenkrad, Tacho, Display und Schaltknauf filmen. Die Hinweise sammeln sich, bis das Auto sicher erkannt ist.
 - **Aufnehmen fürs Video:** Die iOS-Bildschirmaufnahme (Kontrollzentrum) nimmt das HUD mit verpixeltem Bild auf.
 
@@ -114,7 +125,8 @@ Hinweis: Bei privaten Repositories zählen Mac-Builds gegen das kostenlose Actio
 
 ```
 server/     server.py (WebSocket-Server), monitor.py (Terminal), enrich.py (Claude),
-            environment.py (Wetter/Sonne/Ort/Tempolimit), db.py (SQLite), config.py
+            environment.py (Wetter/Sonne/Ort/Tempolimit), sky.py (Flugzeuge/Satelliten),
+            db.py (SQLite), config.py
 ios/        SpotterHUD/ (Swift-Quellcode), project.yml (XcodeGen)
 .github/    workflows/ios.yml (baut die .ipa)
 tools/      fake_phone.py (simuliert die App)
@@ -124,7 +136,9 @@ tools/      fake_phone.py (simuliert die App)
 
 - Objekterkennung: Ultralytics YOLO11s (AGPL-3.0). Für private Nutzung oder ein offenes Projekt passt das. Wer die App verkaufen will, braucht eine Ultralytics-Lizenz oder ein anderes Modell.
 - Apple Vision (Gesichter, Text, Personen, Szene, Gegenprüfung), Core ML, AVFoundation.
+- Apple SoundAnalysis (Geräusch-Klassifikator), CoreMotion (Lage im Raum).
 - Claude API (Anthropic), Open-Meteo, OpenStreetMap (Nominatim, Overpass), astral.
+- adsb.lol und airplanes.live (ADS-B, ODbL), CelesTrak (Satellitenbahnen), sgp4.
 
 ## Gegen Fehlerkennungen
 
@@ -141,3 +155,5 @@ Ein Treffer wird erst angezeigt, wenn er mehrere Bilder lang stabil ist und eine
 - Ein besseres Modell für Kennzeichen-Bereiche, um noch zuverlässiger zu verpixeln
 - Web-Dashboard mit Karte der Fahrten und Statistik
 - Erkennung von Verkehrsschildern
+- Spotter-Sammelalbum mit Seltenheitsstufen
+- Bordcomputer-Daten über einen OBD2-Bluetooth-Adapter

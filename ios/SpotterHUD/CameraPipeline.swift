@@ -43,6 +43,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         return r
     }()
     private let sceneRequest = VNClassifyImageRequest()
+    private let poseRequest = VNDetectHumanBodyPoseRequest()
     private let verifyRequest = VNClassifyImageRequest()
     private let tracker = ObjectTracker()
 
@@ -57,6 +58,10 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private var maskHistory: [[CGRect]] = []
     private var platesMasked = 0
     private var facesMasked = 0
+    private var crowd = CrowdInfo()
+    /// Share of strong-blue pixels per frame (for blue-light flashing), newest last.
+    private var blueSeries: [Double] = []
+    private var blueFlash = false
 
     private let frameLock = NSLock()
     private var latestFrame: CGImage?
@@ -180,6 +185,8 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         if doMask { requests += [faceRequest, textRequest, humanRequest] }
         let doScene = ts - lastSceneTS > 1.0
         if doScene { requests.append(sceneRequest); lastSceneTS = ts }
+        let doPose = frameIndex % 2 == 0 && tracker.tracks.contains { $0.kind == .person && $0.verified == true }
+        if doPose { requests.append(poseRequest) }
         let handler = VNImageRequestHandler(cvPixelBuffer: pb, orientation: .up, options: [:])
         try? handler.perform(requests)
 
@@ -191,7 +198,8 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
 
         // 2. Tracking (accessories are attached to people afterwards)
         var snaps = tracker.update(all, time: ts, dt: dt, focalPx: focalPx,
-                                   frameHeightPx: Double(height), egoSpeed: flags.egoSpeed)
+                                   frameHeightPx: Double(height), frameWidthPx: Double(width),
+                                   egoSpeed: flags.egoSpeed)
 
         // 3. Independent checks against false detections
         var changed = false
@@ -200,7 +208,10 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         let original = CIImage(cvPixelBuffer: pb)
         if frameIndex % 10 == 0 { describePeople(image: original, size: size) }
         attachAccessories(all, time: ts)
-        if changed || frameIndex % 10 == 0 {
+        if doPose { assignPoses(time: ts) }
+        if doMask { updateCrowd() }
+        if frameIndex % 2 == 0 { updateBlueLight(original, size: size) }
+        if changed || doPose || frameIndex % 10 == 0 {
             snaps = tracker.snapshots(time: ts, egoSpeed: flags.egoSpeed)
         }
 
@@ -255,7 +266,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         }
 
         onFrame?(FrameOutput(tracks: snaps, platesMasked: platesMasked, facesMasked: facesMasked,
-                             fps: fpsEMA, imageSize: size))
+                             fps: fpsEMA, imageSize: size, focalPx: focalPx, crowd: crowd, blueFlash: blueFlash))
     }
 
     // MARK: verification
@@ -324,6 +335,95 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     }
 
     // MARK: people (on-device only)
+
+    private static let jointMap: [(VNHumanBodyPoseObservation.JointName, String)] = [
+        (.nose, "nose"), (.neck, "neck"), (.root, "root"),
+        (.leftShoulder, "lShoulder"), (.rightShoulder, "rShoulder"),
+        (.leftElbow, "lElbow"), (.rightElbow, "rElbow"), (.leftWrist, "lWrist"), (.rightWrist, "rWrist"),
+        (.leftHip, "lHip"), (.rightHip, "rHip"), (.leftKnee, "lKnee"), (.rightKnee, "rKnee"),
+        (.leftAnkle, "lAnkle"), (.rightAnkle, "rAnkle"),
+    ]
+
+    /// Gives every confirmed person the body skeleton that lies inside its box.
+    private func assignPoses(time: Double) {
+        let people = tracker.tracks.filter { $0.kind == .person && $0.verified == true }
+        var taken = Set<Int>()
+        for obs in poseRequest.results ?? [] {
+            guard let pts = try? obs.recognizedPoints(.all) else { continue }
+            var pose: [String: CGPoint] = [:]
+            for (name, key) in Self.jointMap {
+                if let p = pts[name], p.confidence > 0.25 {
+                    pose[key] = CGPoint(x: p.location.x, y: 1 - p.location.y)
+                }
+            }
+            guard pose.count >= 4 else { continue }
+            var best: ObjectTracker.Track?
+            var bestHits = 0
+            for t in people where !taken.contains(t.id) {
+                let zone = t.rect.insetBy(dx: -t.rect.width * 0.1, dy: -t.rect.height * 0.05)
+                let hits = pose.values.filter { zone.contains($0) }.count
+                if hits > bestHits { best = t; bestHits = hits }
+            }
+            if let t = best, bestHits >= pose.count / 2 {
+                taken.insert(t.id)
+                t.pose = pose
+                t.poseTime = time
+            }
+        }
+    }
+
+    /// Head count (Apple human detector), main walking direction and a decaying heat map of foot points.
+    private func updateCrowd() {
+        let humans = humanRequest.results ?? []
+        crowd.count = humans.count
+        for i in crowd.heat.indices { crowd.heat[i] *= 0.96 }
+        for h in humans {
+            let r = Self.topLeft(h.boundingBox)
+            let cx = min(CrowdInfo.cols - 1, max(0, Int(r.midX * CGFloat(CrowdInfo.cols))))
+            let cy = min(CrowdInfo.rows - 1, max(0, Int(r.maxY * CGFloat(CrowdInfo.rows))))
+            crowd.heat[cy * CrowdInfo.cols + cx] = min(1, crowd.heat[cy * CrowdInfo.cols + cx] + 0.25)
+        }
+        let movers = tracker.tracks.filter { $0.kind == .person && $0.verified == true && $0.misses == 0 }
+        guard movers.count >= 2 else { crowd.flow = "--"; return }
+        let dx = movers.map { Double($0.relVel.dx) }.reduce(0, +) / Double(movers.count)
+        let closing = movers.compactMap { $0.closing }.reduce(0, +) / Double(movers.count)
+        if abs(dx) < 0.015 && abs(closing) < 0.4 {
+            crowd.flow = "STATIC"
+        } else if abs(dx) * 20 > abs(closing) {
+            crowd.flow = dx < 0 ? "← LEFT" : "→ RIGHT"
+        } else {
+            crowd.flow = closing > 0 ? "↓ TOWARDS" : "↑ AWAY"
+        }
+    }
+
+    // MARK: emergency blue light
+
+    /// Counts saturated bright blue pixels in a small copy of the frame. Flashing blue lights make
+    /// that share jump up and down several times a second; blue sky or a blue car stays steady.
+    private func updateBlueLight(_ image: CIImage, size: CGSize) {
+        let w = 48, h = 86
+        let scaled = image.transformed(by: CGAffineTransform(scaleX: CGFloat(w) / size.width,
+                                                               y: CGFloat(h) / size.height))
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        ciContext.render(scaled, toBitmap: &px, rowBytes: w * 4, bounds: CGRect(x: 0, y: 0, width: w, height: h),
+                         format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+        var blue = 0
+        for i in stride(from: 0, to: px.count, by: 4) {
+            let r = Int(px[i]), g = Int(px[i + 1]), b = Int(px[i + 2])
+            if b > 170 && b > r * 3 / 2 + 20 && b > g + 25 { blue += 1 }
+        }
+        blueSeries.append(Double(blue) / Double(w * h))
+        if blueSeries.count > 30 { blueSeries.removeFirst() }   // ~2 s at 15 samples/s
+        guard blueSeries.count >= 20, let hi = blueSeries.max(), let lo = blueSeries.min(), hi > 0.004,
+              hi - lo > 0.003 else {
+            blueFlash = false
+            return
+        }
+        let mid = (hi + lo) / 2
+        var rises = 0
+        for i in 1..<blueSeries.count where blueSeries[i - 1] < mid && blueSeries[i] >= mid { rises += 1 }
+        blueFlash = rises >= 3
+    }
 
     private func describePeople(image: CIImage, size: CGSize) {
         for t in tracker.tracks where t.kind == .person && t.verified == true && t.misses == 0 {

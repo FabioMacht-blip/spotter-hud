@@ -6,3 +6,5 @@ astral>=3.2
 rich>=13.7
 tzdata
 websockets>=12
+sgp4
+numpy

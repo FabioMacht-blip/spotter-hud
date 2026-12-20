@@ -23,6 +23,10 @@ struct FillMapper {
         CGPoint(x: (view.width - image.width * scale) / 2, y: (view.height - image.height * scale) / 2)
     }
 
+    func point(_ n: CGPoint) -> CGPoint {
+        CGPoint(x: offset.x + n.x * image.width * scale, y: offset.y + n.y * image.height * scale)
+    }
+
     func rect(_ n: CGRect) -> CGRect {
         CGRect(x: offset.x + n.minX * image.width * scale,
                y: offset.y + n.minY * image.height * scale,

@@ -11,12 +11,17 @@ struct HUDChrome: View {
                 Spacer(minLength: 4)
                 HeaderRight()
             }
-            if let msg = state.statusMessage {
+            if let msg = state.statusMessage ?? state.audioStatus {
                 Text(msg).font(HUD.mono(10, .bold)).foregroundColor(HUD.red)
                     .padding(4).background(HUD.panel).padding(.top, 4)
             }
-            HStack {
-                ScenePanel()
+            AlertBanner()
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    ScenePanel()
+                    AudioPanel()
+                    CrowdPanel()
+                }
                 Spacer()
             }
             .padding(.top, 6)
@@ -129,6 +134,7 @@ struct HeaderRight: View {
             Text("SESSION \(state.vehiclesTotal)  PEDS \(state.tracks.filter { $0.kind == .person }.count)")
             Text("PLATES \(state.platesMasked)  FACES \(state.facesMasked) MASKED")
             Text("LINK \(state.rttMs.map { "\($0) MS" } ?? "--")  \(state.telemetry.thermal)")
+            SkyLine(sky: state.sky)
             hostLine
         }
         .font(HUD.mono(9))
@@ -271,5 +277,79 @@ struct RecentReadsPanel: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(HUD.panel)
         .overlay(Rectangle().stroke(Color.white.opacity(0.25), lineWidth: 0.5))
+    }
+}
+
+// MARK: alerts, audio, crowd, sky
+
+struct AlertBanner: View {
+    @EnvironmentObject var state: AppState
+
+    var body: some View {
+        VStack(spacing: 3) {
+            ForEach(state.alerts) { a in
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                    Blink(text: a.text, color: a.critical ? HUD.red : HUD.amber)
+                }
+                .font(HUD.mono(10, .bold))
+                .foregroundColor(a.critical ? HUD.red : HUD.amber)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color.black.opacity(0.75))
+                .overlay(Rectangle().stroke(a.critical ? HUD.red : HUD.amber, lineWidth: 1))
+            }
+        }
+        .padding(.top, state.alerts.isEmpty ? 0 : 6)
+        .animation(.easeOut(duration: 0.2), value: state.alerts)
+    }
+}
+
+struct AudioPanel: View {
+    @EnvironmentObject var state: AppState
+
+    var body: some View {
+        if !state.sounds.isEmpty || state.blueFlash {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("AUDIO // ON-DEVICE").font(HUD.mono(8, .bold)).foregroundColor(HUD.amber)
+                ForEach(state.sounds) { s in
+                    Text("\(s.label) \(String(format: "%.2f", s.conf))").font(HUD.mono(8))
+                        .foregroundColor(s.label.contains("SIREN") ? HUD.red : HUD.white)
+                }
+                if state.blueFlash {
+                    Blink(text: "BLUE LIGHT FLASHING", color: HUD.red).font(HUD.mono(8, .bold))
+                }
+            }
+            .padding(5)
+            .background(HUD.panel)
+            .overlay(Rectangle().stroke(HUD.amber.opacity(0.5), lineWidth: 0.5))
+        }
+    }
+}
+
+struct CrowdPanel: View {
+    @EnvironmentObject var state: AppState
+
+    var body: some View {
+        if state.crowd.count >= 3 {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("CROWD // ANALYSIS").font(HUD.mono(8, .bold)).foregroundColor(HUD.red)
+                Text("PERSONS \(state.crowd.count)").font(HUD.mono(8)).foregroundColor(HUD.white)
+                Text("FLOW \(state.crowd.flow)").font(HUD.mono(8)).foregroundColor(HUD.white)
+            }
+            .padding(5)
+            .background(HUD.panel)
+            .overlay(Rectangle().stroke(HUD.red.opacity(0.5), lineWidth: 0.5))
+        }
+    }
+}
+
+struct SkyLine: View {
+    @ObservedObject var sky: SkyTracker
+
+    var body: some View {
+        if sky.aircraftCount + sky.satelliteCount > 0 {
+            Text("SKY \(sky.aircraftCount) AC  \(sky.satelliteCount) SAT  \(sky.markers.count) IN VIEW")
+        }
     }
 }

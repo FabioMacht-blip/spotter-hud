@@ -24,13 +24,16 @@ async def main(args):
     session = str(uuid.uuid4())
     async with websockets.connect(url, max_size=8 * 1024 * 1024) as ws:
         await ws.send(json.dumps({"type": "hello", "session": session, "device": "fake-phone",
-                                  "tz": "Europe/Berlin"}))
+                                  "tz": "Europe/Berlin", "sky": args.sky}))
         print("<-", await ws.recv())
 
         async def reader():
             async for msg in ws:
                 m = json.loads(msg)
-                if m.get("type") != "pong":
+                if m.get("type") in ("aircraft", "satellites"):
+                    names = [x.get("callsign") or x.get("name") for x in m["data"]][:6]
+                    print(f"<- {m['type']}: {len(m['data'])} {names}")
+                elif m.get("type") != "pong":
                     print("<-", json.dumps(m)[:300])
 
         rtask = asyncio.create_task(reader())
@@ -81,4 +84,5 @@ if __name__ == "__main__":
     p.add_argument("--seconds", type=int, default=30)
     p.add_argument("--image")
     p.add_argument("--search", action="store_true", help="send dossier searches (uses Claude web search if on)")
+    p.add_argument("--sky", action="store_true", help="ask for aircraft and satellites around the test position")
     asyncio.run(main(p.parse_args()))

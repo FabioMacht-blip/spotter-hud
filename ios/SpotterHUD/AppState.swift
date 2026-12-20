@@ -7,6 +7,8 @@ enum SettingsKey {
     static let token = "serverToken"
     static let unit = "unitNumber"
     static let sendCrops = "sendCrops"
+    static let audio = "audioRadar"
+    static let sky = "skyView"
 }
 
 /// Central state. All @Published properties are only changed on the main thread.
@@ -33,12 +35,21 @@ final class AppState: ObservableObject {
     @Published var searchResults: [Int: SearchResult] = [:]
     /// Last known crop per track (vehicles from the crop pipeline, others captured when the dossier opens).
     @Published var thumbs: [Int: UIImage] = [:]
+    @Published var alerts: [HUDAlert] = []
+    @Published var crowd = CrowdInfo()
+    @Published var sounds: [AudioRadar.Sound] = []
+    @Published var blueFlash = false
+    @Published var audioStatus: String?
+    let sky = SkyTracker()
 
     let sessionId = UUID().uuidString
     let flags = SharedFlags()
     lazy var pipeline = CameraPipeline(flags: flags)
     private let sensors = Sensors()
     private let link = ServerLink()
+    private let audio = AudioRadar()
+    private var alertCooldown: [String: Date] = [:]
+    private var sirenAt = Date.distantPast
     private var timers: [Timer] = []
     private var started = false
     private var seenVehicleIds = Set<Int>()
@@ -53,7 +64,8 @@ final class AppState: ObservableObject {
     func start() {
         guard !started else { return }
         started = true
-        UserDefaults.standard.register(defaults: [SettingsKey.sendCrops: true, SettingsKey.unit: "01"])
+        UserDefaults.standard.register(defaults: [SettingsKey.sendCrops: true, SettingsKey.unit: "01",
+                                                  SettingsKey.audio: true, SettingsKey.sky: true])
         flags.sendCrops = UserDefaults.standard.bool(forKey: SettingsKey.sendCrops)
 
         pipeline.onFrame = { [weak self] out in
@@ -84,7 +96,14 @@ final class AppState: ObservableObject {
             DispatchQueue.main.async {
                 self?.telemetry = t
                 self?.flags.egoSpeed = t.speed
+                if let lat = t.lat, let lon = t.lon { self?.sky.observer = (lat, lon, t.alt ?? 0) }
             }
+        }
+        audio.onSounds = { [weak self] s in self?.sounds = s }
+        audio.onStatus = { [weak self] s in self?.audioStatus = s }
+        audio.onSiren = { [weak self] in
+            self?.sirenAt = Date()
+            self?.checkEmergency()
         }
         link.onStatus = { [weak self] up in
             DispatchQueue.main.async {
@@ -99,6 +118,7 @@ final class AppState: ObservableObject {
 
         sensors.start()
         pipeline.start()
+        applyFeatureSettings()
         reconnect()
 
         timers = [
@@ -114,6 +134,42 @@ final class AppState: ObservableObject {
         let d = UserDefaults.standard
         link.connect(host: d.string(forKey: SettingsKey.host) ?? "", token: d.string(forKey: SettingsKey.token) ?? "")
         flags.sendCrops = d.bool(forKey: SettingsKey.sendCrops)
+        applyFeatureSettings()
+    }
+
+    /// Microphone and sky view follow the switches in the settings.
+    func applyFeatureSettings() {
+        let d = UserDefaults.standard
+        if d.bool(forKey: SettingsKey.audio) { audio.start() } else { audio.stop(); sounds = [] }
+        if d.bool(forKey: SettingsKey.sky) {
+            sky.start()
+        } else {
+            sky.stop()
+        }
+        link.send(["type": "settings", "sky": d.bool(forKey: SettingsKey.sky)])
+    }
+
+    // MARK: alerts
+
+    func raise(_ key: String, _ text: String, cooldown: TimeInterval = 20, log: Bool = true) {
+        let now = Date()
+        if let last = alertCooldown[key], now.timeIntervalSince(last) < cooldown { return }
+        alertCooldown[key] = now
+        alerts.removeAll { $0.key == key }
+        alerts.insert(HUDAlert(key: key, text: text, time: now), at: 0)
+        if alerts.count > 3 { alerts.removeLast(alerts.count - 3) }
+        if log { link.send(["type": "event", "kind": key.components(separatedBy: ":")[0], "text": text]) }
+    }
+
+    private func checkEmergency() {
+        let siren = Date().timeIntervalSince(sirenAt) < 4
+        if siren && blueFlash {
+            raise("EMERG", "EMERGENCY VEHICLE // SIREN + BLUE LIGHT")
+        } else if siren {
+            raise("EMERG", "SIREN DETECTED // EMERGENCY VEHICLE NEARBY")
+        } else if blueFlash {
+            raise("EMERG", "BLUE LIGHT DETECTED")
+        }
     }
 
     func toggleHostScan() {
@@ -155,7 +211,8 @@ final class AppState: ObservableObject {
 
     private func sendHello() {
         link.send(["type": "hello", "session": sessionId, "device": Self.deviceModel(),
-                   "tz": TimeZone.current.identifier, "unit": unit])
+                   "tz": TimeZone.current.identifier, "unit": unit,
+                   "sky": UserDefaults.standard.bool(forKey: SettingsKey.sky)])
     }
 
     private func sendTelemetry() {
@@ -176,6 +233,9 @@ final class AppState: ObservableObject {
                                      "box": [s.rect.minX, s.rect.minY, s.rect.width, s.rect.height].map { Double($0) }]
             if let d = s.distM, d.isFinite { it["dist"] = d }
             if let c = s.closingMS, c.isFinite { it["closing"] = c }
+            if let v = s.groundSpeedKmh(ego: telemetry.speed, view: vehicleInfo[s.id]?.view), v.isFinite {
+                it["speed_kmh"] = v
+            }
             return it
         }
         link.send(["type": "tracks", "t": Date().timeIntervalSince1970, "items": items])
@@ -189,6 +249,17 @@ final class AppState: ObservableObject {
         imageSize = out.imageSize
         platesMasked = out.platesMasked
         facesMasked = out.facesMasked
+        crowd = out.crowd
+        sky.focalPx = out.focalPx
+        sky.imageSize = out.imageSize
+        alerts.removeAll { Date().timeIntervalSince($0.time) > 8 }
+        if out.blueFlash != blueFlash {
+            blueFlash = out.blueFlash
+            if blueFlash { checkEmergency() }
+        }
+        for t in out.tracks where t.crossing {
+            raise("CROSS:\(t.id)", "\(t.code) // CROSSING AHEAD", cooldown: 15)
+        }
         for t in out.tracks where t.kind == .vehicle && !seenVehicleIds.contains(t.id) {
             seenVehicleIds.insert(t.id)
             vehiclesTotal += 1
@@ -226,6 +297,14 @@ final class AppState: ObservableObject {
             if let id = m["track"] as? Int, let r = decode(SearchResult.self, m["data"]) {
                 searchResults[id] = r
             }
+        case "alert":
+            if let text = m["text"] as? String {
+                raise("SRV:\(m["kind"] as? String ?? "")", text, cooldown: 5, log: false)
+            }
+        case "aircraft":
+            if let list = decode([Aircraft].self, m["data"]) { sky.setAircraft(list) }
+        case "satellites":
+            if let list = decode([Satellite].self, m["data"]) { sky.setSatellites(list) }
         case "environment":
             if let e = decode(EnvironmentInfo.self, m["data"]) { env = e }
         case "host":

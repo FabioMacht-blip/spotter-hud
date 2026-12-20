@@ -43,6 +43,12 @@ final class ObjectTracker {
         var lowerColor: String?
         var shoeColor: String?
         var carrying: [String: Double] = [:]   // item -> last seen time
+        var pose: [String: CGPoint] = [:]
+        var poseTime: Double = 0
+        var raisedWristX: [CGFloat] = []         // for wave detection
+
+        /// Image motion relative to the median motion of all tracks (camera pan removed).
+        var relVel = CGVector.zero
 
         init(id: Int, kind: ObjectKind, det: Detection, time: Double) {
             self.id = id
@@ -92,6 +98,8 @@ final class ObjectTracker {
 
     private(set) var tracks: [Track] = []
     private var counters: [ObjectKind: Int] = [:]
+    private var focalPx: Double = 1000
+    private var frameWidthPx: Double = 720
 
     private static func compatible(_ a: String, _ b: String) -> Bool {
         if a == b { return true }
@@ -123,7 +131,9 @@ final class ObjectTracker {
     }
 
     func update(_ detections: [Detection], time: Double, dt: Double, focalPx: Double,
-                frameHeightPx: Double, egoSpeed: Double?) -> [TrackSnapshot] {
+                frameHeightPx: Double, frameWidthPx: Double, egoSpeed: Double?) -> [TrackSnapshot] {
+        self.focalPx = focalPx
+        self.frameWidthPx = frameWidthPx
         let dets = detections.filter { ObjectTracker.kind(for: $0.label) != nil && $0.conf >= 0.3 }
         let cdt = CGFloat(dt)
         let predicted = tracks.map { $0.rect.offsetBy(dx: $0.vel.dx * cdt, dy: $0.vel.dy * cdt) }
@@ -173,6 +183,8 @@ final class ObjectTracker {
             let rel = useMedian ? hypot(v.dx - medX, v.dy - medY) : hypot(v.dx, v.dy)
             let t = tracks[ti]
             t.motionEMA = t.motionEMA * 0.85 + Double(rel) * 0.15
+            let rv = useMedian ? CGVector(dx: v.dx - medX, dy: v.dy - medY) : v
+            t.relVel = CGVector(dx: t.relVel.dx * 0.8 + rv.dx * 0.2, dy: t.relVel.dy * 0.8 + rv.dy * 0.2)
         }
 
         // Unmatched tracks coast along their velocity and expire.
@@ -234,24 +246,84 @@ final class ObjectTracker {
         } else {
             motion = t.motionEMA > 0.045 ? "MOVING" : "STATIONARY"
         }
+        // Sideways speed in m/s from the box motion and the distance.
+        var lateral: Double?
+        if let d = t.dist, focalPx > 0 {
+            let l = Double(t.relVel.dx) * frameWidthPx * d / focalPx
+            if l.isFinite { lateral = abs(l) }
+        }
+
         var person: PersonAttributes?
         if t.kind == .person {
             let carrying = t.carrying.filter { time - $0.value < 2.0 }.keys.sorted()
-            let aspect = t.rect.width / max(t.rect.height, 0.001)
-            let posture: String
-            if motion == "MOVING" {
-                posture = "WALKING"
-            } else if aspect > 0.8 && t.rect.maxY < 0.98 {
-                posture = "SITTING / CROUCHING"
-            } else {
-                posture = "STANDING"
-            }
+            let pose = time - t.poseTime < 1.0 ? t.pose : [:]
+            let speed = ((t.closing ?? 0) * (t.closing ?? 0) + (lateral ?? 0) * (lateral ?? 0)).squareRoot()
+            let posture = ObjectTracker.action(t, pose: pose, motion: motion, speed: speed,
+                                               carrying: carrying, egoMoving: egoMoving)
             person = PersonAttributes(upper: t.upperColor, lower: t.lowerColor, shoes: t.shoeColor,
-                                      carrying: carrying.map { $0.uppercased() }, posture: posture)
+                                      carrying: carrying.map { $0.uppercased() }, posture: posture, pose: pose)
         }
+
+        // Foot point in 2 s, and whether a person/bike is heading into the area straight ahead.
+        var predicted: CGPoint?
+        var crossing = false
+        if t.kind != .object, motion == "MOVING" || (egoMoving && t.kind == .person) {
+            let foot = CGPoint(x: t.rect.midX, y: t.rect.maxY)
+            let p = CGPoint(x: foot.x + t.relVel.dx * 2, y: foot.y + t.relVel.dy * 2)
+            if hypot(p.x - foot.x, p.y - foot.y) > 0.02 { predicted = p }
+            if let p = predicted, t.kind == .person || t.label == "bicycle" || t.label == "motorcycle",
+               let d = t.dist, d < 30 {
+                let corridor: ClosedRange<CGFloat> = 0.36...0.64
+                crossing = !corridor.contains(foot.x) && corridor.contains(p.x) && abs(t.relVel.dx) > 0.04
+            }
+        }
+
         return TrackSnapshot(id: t.id, code: t.code, kind: t.kind, label: t.label,
                              rect: t.rect, conf: t.conf, distM: t.dist, closingMS: t.closing,
-                             motion: motion, age: time - t.born, person: person)
+                             motion: motion, age: time - t.born, person: person,
+                             lateralMS: lateral, predicted: predicted, crossing: crossing)
+    }
+
+    /// Simple activity guess from body joints and motion.
+    private static func action(_ t: Track, pose: [String: CGPoint], motion: String, speed: Double,
+                               carrying: [String], egoMoving: Bool) -> String {
+        let h = max(t.rect.height, 0.001)
+        let head = pose["nose"] ?? pose["neck"]
+        func above(_ w: CGPoint?) -> Bool {
+            guard let w, let head else { return false }
+            return w.y < head.y - h * 0.02
+        }
+        let lw = pose["lWrist"], rw = pose["rWrist"]
+        let raised = [lw, rw].compactMap { $0 }.filter { above($0) }
+        if raised.count == 1 {
+            t.raisedWristX.append(raised[0].x)
+            if t.raisedWristX.count > 12 { t.raisedWristX.removeFirst() }
+        } else {
+            t.raisedWristX.removeAll()
+        }
+        if raised.count == 2 { return "ARMS RAISED" }
+        if raised.count == 1 {
+            let xs = t.raisedWristX
+            if let lo = xs.min(), let hi = xs.max(), xs.count >= 4, hi - lo > t.rect.width * 0.15 { return "WAVING" }
+            return "HAND RAISED"
+        }
+        // Wrist next to the head, elbow below it: phone call.
+        if let head {
+            for (w, e) in [(lw, pose["lElbow"]), (rw, pose["rElbow"])] {
+                if let w, let e, hypot(w.x - head.x, w.y - head.y) < h * 0.12, e.y > w.y { return "ON PHONE" }
+            }
+        }
+        if carrying.contains("cell phone") { return "USING PHONE" }
+        if let hip = pose["lHip"] ?? pose["rHip"], let knee = pose["lKnee"] ?? pose["rKnee"],
+           abs(knee.y - hip.y) < h * 0.1 {
+            return "SITTING"
+        }
+        if motion == "MOVING" && !egoMoving {
+            return speed > 2.6 ? "RUNNING" : "WALKING"
+        }
+        let aspect = t.rect.width / h
+        if aspect > 0.8 && t.rect.maxY < 0.98 { return "SITTING / CROUCHING" }
+        return "STANDING"
     }
 
     private func updateDistance(_ t: Track, dt: Double, focalPx: Double, frameHeightPx: Double) {

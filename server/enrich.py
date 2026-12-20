@@ -29,7 +29,9 @@ VEHICLE_SYSTEM = (
     "'SUBCOMPACT SUV'). 'features' lists visible equipment or details such as roof rails, alloy wheels, "
     "tow hitch, sunroof, body kit, damage, dirt, stickers (max 6 items). status_guess: use context "
     "(parking bay, curb, motion blur, brake lights) to judge parked vs moving. confidence is 0..1 for the "
-    "make+model guess. If the crop is not a vehicle, set is_vehicle false.\n" + PRIVACY_RULES
+    "make+model guess. value_eur_min/max: typical used-market price range in Germany today for this "
+    "model/generation in the visible condition, whole euros (0 if you cannot tell). "
+    "If the crop is not a vehicle, set is_vehicle false.\n" + PRIVACY_RULES
 )
 
 VEHICLE_SCHEMA = {
@@ -50,10 +52,13 @@ VEHICLE_SCHEMA = {
         "features": {"type": "array", "items": {"type": "string"}},
         "id_confidence": {"type": "string", "enum": ["high", "probable", "low"]},
         "confidence": {"type": "number"},
+        "value_eur_min": {"type": "integer"},
+        "value_eur_max": {"type": "integer"},
     },
     "required": [
         "is_vehicle", "make", "model", "generation", "years", "color", "body_style", "vehicle_class",
         "status_guess", "fuel_type", "condition", "view", "features", "id_confidence", "confidence",
+        "value_eur_min", "value_eur_max",
     ],
     "additionalProperties": False,
 }

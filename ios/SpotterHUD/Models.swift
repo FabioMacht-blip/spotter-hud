@@ -13,6 +13,61 @@ struct PersonAttributes: Equatable {
     var shoes: String?
     var carrying: [String]
     var posture: String
+    /// Body joints (normalized, top-left origin), keyed by `Skeleton.joints` names. No face points.
+    var pose: [String: CGPoint] = [:]
+}
+
+/// Stick-figure layout.
+enum Skeleton {
+    static let bones: [(String, String)] = [
+        ("neck", "nose"), ("neck", "lShoulder"), ("neck", "rShoulder"),
+        ("lShoulder", "lElbow"), ("lElbow", "lWrist"), ("rShoulder", "rElbow"), ("rElbow", "rWrist"),
+        ("neck", "root"), ("root", "lHip"), ("root", "rHip"),
+        ("lHip", "lKnee"), ("lKnee", "lAnkle"), ("rHip", "rKnee"), ("rKnee", "rAnkle"),
+    ]
+}
+
+/// Short-lived banner in the HUD (tail, crossing person, emergency vehicle).
+struct HUDAlert: Identifiable, Equatable {
+    let id = UUID()
+    let key: String
+    let text: String
+    let time: Date
+    var critical: Bool = true
+}
+
+/// People statistics for the crowd panel and heat map.
+struct CrowdInfo: Equatable {
+    static let cols = 8
+    static let rows = 14
+    var count = 0
+    var flow = "--"
+    var heat: [Float] = Array(repeating: 0, count: cols * rows)
+}
+
+/// Aircraft from public ADS-B data (sent by the server).
+struct Aircraft: Codable, Equatable, Identifiable {
+    var hex: String
+    var callsign: String?
+    var reg: String?
+    var type: String?
+    var desc: String?
+    var altM: Double?
+    var gsKmh: Double?
+    var track: Double?
+    var lat: Double
+    var lon: Double
+    var route: String?
+    var id: String { hex }
+}
+
+/// Satellite position samples seen from the phone: [seconds from now, azimuth°, elevation°, range km].
+struct Satellite: Codable, Equatable, Identifiable {
+    var name: String
+    var norad: Int
+    var group: String
+    var samples: [[Double]]
+    var id: Int { norad }
 }
 
 /// One tracked object as the UI sees it. `rect` is normalized (0...1), origin top-left.
@@ -28,6 +83,28 @@ struct TrackSnapshot: Identifiable, Equatable {
     let motion: String
     let age: Double
     var person: PersonAttributes?
+    /// Sideways speed in m/s relative to the camera (from box motion and distance).
+    var lateralMS: Double?
+    /// Where the object's foot point will be in 2 s (normalized), if it moves.
+    var predicted: CGPoint?
+    /// Person or bike heading into the area straight ahead.
+    var crossing = false
+
+    /// Speed over ground. `view` is Claude's view of the vehicle (front = oncoming).
+    func groundSpeedKmh(ego: Double?, view: String?) -> Double? {
+        guard let c = closingMS, distM != nil, age > 1.5 else { return nil }
+        let lat = lateralMS ?? 0
+        let e = ego ?? 0
+        let v: Double
+        if e < 1.5 {
+            v = (c * c + lat * lat).squareRoot()
+        } else if let view, view.hasPrefix("front") {
+            v = (max(0, c - e) * max(0, c - e) + lat * lat).squareRoot()
+        } else {
+            v = (abs(e - c) * abs(e - c) + lat * lat).squareRoot()
+        }
+        return v.isFinite && v < 90 ? v * 3.6 : nil
+    }
 }
 
 struct FrameOutput {
@@ -36,6 +113,9 @@ struct FrameOutput {
     let facesMasked: Int
     let fps: Double
     let imageSize: CGSize
+    var focalPx: Double = 1000
+    var crowd = CrowdInfo()
+    var blueFlash = false
 }
 
 struct Telemetry: Equatable {
@@ -66,6 +146,14 @@ struct VehicleInfo: Codable, Equatable {
     var features: [String]?
     var idConfidence: String?
     var confidence: Double?
+    var valueEurMin: Double?
+    var valueEurMax: Double?
+
+    var valueText: String? {
+        guard let lo = valueEurMin, let hi = valueEurMax, hi > 0 else { return nil }
+        func k(_ v: Double) -> String { v >= 1000 ? "\(Int((v / 1000).rounded()))K" : "\(Int(v))" }
+        return lo > 0 && lo < hi ? "~\(k(lo))-\(k(hi)) €" : "~\(k(hi)) €"
+    }
 
     var title: String? {
         guard status == "done", let make, let model, make.lowercased() != "unknown" else { return nil }
@@ -150,6 +238,7 @@ final class SharedFlags {
     private var _ego: Double?
     private var _hostScan = false
     private var _sendCrops = true
+    private var _sirenUntil: Double = 0
 
     var egoSpeed: Double? {
         get { lock.lock(); defer { lock.unlock() }; return _ego }
@@ -162,6 +251,11 @@ final class SharedFlags {
     var sendCrops: Bool {
         get { lock.lock(); defer { lock.unlock() }; return _sendCrops }
         set { lock.lock(); _sendCrops = newValue; lock.unlock() }
+    }
+    /// Uptime (seconds) until which a siren counts as heard.
+    var sirenUntil: Double {
+        get { lock.lock(); defer { lock.unlock() }; return _sirenUntil }
+        set { lock.lock(); _sirenUntil = newValue; lock.unlock() }
     }
 }
 
