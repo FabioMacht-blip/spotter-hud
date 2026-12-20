@@ -271,7 +271,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         return [
             "car": vehicle, "truck": vehicle, "bus": vehicle, "motorcycle": vehicle, "bicycle": vehicle,
             "train": ["train", "tram", "locomotive", "railway", "railroad", "streetcar", "subway", "station"],
-            "bench": ["bench"],  # chairs, tables and raised beds are no benches
+            "bench": ["bench"],  // chairs, tables and raised beds are no benches
             "dog": ["dog", "canine", "puppy", "animal", "pet"],
             "cat": ["cat", "feline", "kitten", "animal", "pet"],
             "bird": ["bird", "animal", "pigeon", "crow"],
