@@ -1,35 +1,24 @@
-# Compares detectors and word lists for weapons in people's hands on Open Images V7 (never on pictures from users).
+# Compares finders that search by words for weapons in people's hands, on Open Images V7 (never on pictures from users).
+# Earlier round (run 51065679566): yolov8l-worldv2 with the short word list was best; tools/weapons/crops.py made the pictures.
 name: Weapon benchmark
 on:
+  push:
+    paths: [".github/workflows/weapon-bench.yml", "tools/weapons/bench.py"]
   workflow_dispatch:
+env:
+  CROPS_RUN: "51065679566"
 jobs:
-  crops:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: {python-version: "3.11"}
-      - run: pip install -q "numpy<2.3" fiftyone pillow
-      - run: python tools/weapons/crops.py crops 500 60
-      - uses: actions/upload-artifact@v4
-        with: {name: weapon-crops, path: crops, retention-days: 14}
   run:
-    needs: crops
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    permissions: {actions: read, contents: read}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {model: yolo11s.pt, words: coco}
-          - {model: yolov8m-worldv2.pt, words: now}
-          - {model: yolov8m-worldv2.pt, words: gun}
-          - {model: yolov8m-worldv2.pt, words: short}
-          - {model: yolov8l-worldv2.pt, words: gun}
-          - {model: yolov8x-worldv2.pt, words: gun}
-          - {model: yoloe-11m-seg.pt, words: gun}
-          - {model: yoloe-11l-seg.pt, words: gun}
+          - {model: yoloe-26m-seg.pt, words: gun}
+          - {model: yoloe-26l-seg.pt, words: gun}
+          - {model: yoloe-26x-seg.pt, words: gun}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -39,7 +28,7 @@ jobs:
           pip install -q "torch==2.7.1" "torchvision==0.22.1" --index-url https://download.pytorch.org/whl/cpu
           pip install -q "numpy<2.3" ultralytics onnx onnxslim "git+https://github.com/ultralytics/CLIP.git"
       - uses: actions/download-artifact@v4
-        with: {name: weapon-crops, path: crops}
+        with: {name: weapon-crops, path: crops, run-id: "${{ env.CROPS_RUN }}", github-token: "${{ github.token }}"}
       - run: python tools/weapons/bench.py "${{ matrix.model }}" "${{ matrix.words }}" crops out
       - uses: actions/upload-artifact@v4
         with: {name: "weapon-${{ matrix.model }}-${{ matrix.words }}", path: out, retention-days: 14}
