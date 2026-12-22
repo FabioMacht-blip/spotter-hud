@@ -6,6 +6,7 @@
 name: Detector comparison
 on:
   push:
+    branches: ["exp/tracker"]
     paths: ["tools/bench/**", "tools/mot/detect.py", "tools/street/detect.py", ".github/workflows/detector-bench.yml"]
   workflow_dispatch:
 concurrency: {group: "detector-bench-${{ github.ref }}", cancel-in-progress: true}

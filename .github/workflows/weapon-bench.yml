@@ -3,6 +3,7 @@
 name: Weapon benchmark
 on:
   push:
+    branches: ["exp/tracker"]
     paths: [".github/workflows/weapon-bench.yml", "tools/weapons/bench.py"]
   workflow_dispatch:
 env:

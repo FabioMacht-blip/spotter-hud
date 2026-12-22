@@ -2,6 +2,7 @@
 name: Models for the PC
 on:
   push:
+    branches: ["exp/tracker"]
     paths: [".github/workflows/onnx-export.yml"]
   workflow_dispatch:
 jobs:
