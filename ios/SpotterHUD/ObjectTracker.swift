@@ -85,6 +85,11 @@ final class ObjectTracker {
         var minHits = 4.0         // finds before a box is shown
         var showScale = 1.0       // on the confidence needed to be shown
         var recent = 0.0          // current confidence needed to stay on screen
+        // People the detector is unsure about (far, half hidden): shown once they were found again and again.
+        var personStart = 0.3     // confidence to start following a person
+        var steadyShow = 0.42     // average confidence that is enough for a steady person
+        var steadyHits = 12.0     // finds that make a person steady
+        var steadyRatio = 0.6     // share of the searched frames with a find
     }
     static var tuning = Tuning()
 
@@ -204,6 +209,14 @@ final class ObjectTracker {
         "car": 0.42, "truck": 0.47, "bus": 0.5, "motorcycle": 0.43, "bicycle": 0.42, "train": 0.7,
         "person": 0.42, "bench": 0.6, "airplane": 0.4, "dog": 0.5, "cat": 0.5,
     ]
+    /// Average confidence this track needs. Many finds in the same place make up for low confidence.
+    private func neededConf(_ t: Track) -> Double {
+        let k = ObjectTracker.tuning
+        let base = Double(ObjectTracker.showConf[t.label, default: 0.6]) * k.showScale
+        let steady = t.kind == .person && Double(t.hits) >= k.steadyHits && t.hitRatio >= k.steadyRatio
+        return (steady ? min(base, k.steadyShow) : base) * (night ? 0.9 : 1)
+    }
+
     /// Groups whose labels the detector often swaps for the same object.
     static let labelGroups: [Set<String>] = [["car", "truck", "bus"], ["motorcycle", "bicycle"]]
 
@@ -299,7 +312,7 @@ final class ObjectTracker {
     private func stableSmall(_ t: Track) -> Bool {
         let hPx = Double(t.rect.height) * frameHeightPx
         let wPx = Double(t.rect.width) * frameWidthPx
-        let show = ObjectTracker.showConf[t.label, default: 0.6] * (night ? 0.9 : 1)
+        let show = Float(neededConf(t))
         let extra = night ? 4 : 0
         switch t.kind {
         case .person:
@@ -433,7 +446,7 @@ final class ObjectTracker {
         // New tracks (need a class-specific confidence; IDs are only assigned once shown).
         for (di, d) in dets.enumerated() where !usedD.contains(di) {
             guard let kind = ObjectTracker.kind(for: d.label),
-                  d.conf >= ObjectTracker.startConf[d.label, default: 0.55] else { continue }
+                  d.conf >= (kind == .person ? Float(ObjectTracker.tuning.personStart) : ObjectTracker.startConf[d.label, default: 0.55]) else { continue }
             let t = Track(id: ObjectTracker.nextId(), kind: kind, det: d, time: time)
             updateDistance(t, dt: dt, focalPx: focalPx, frameHeightPx: frameHeightPx)
             t.oddness = isOdd(t, speed: egoSpeed) ? 1 : 0
@@ -548,7 +561,7 @@ final class ObjectTracker {
     func debugBoxes(time: Double) -> [DebugBox] {
         var out: [DebugBox] = []
         for t in tracks where !t.duplicate && !(t.published && isVisible(t)) {
-            let show = ObjectTracker.showConf[t.label, default: 0.6] * (night ? 0.9 : 1)
+            let show = Float(neededConf(t))
             let state: String
             if t.rejected || t.verified == false { state = "FAILED" }
             else if t.odd { state = "SHAPE" }
@@ -571,7 +584,7 @@ final class ObjectTracker {
         guard !t.rejected, !t.duplicate, !t.odd, t.hits >= Int(k.minHits) + (night ? 2 : 0),
               t.misses <= (t.published ? (panning > 0.015 ? min(4, keep) : keep) : min(3, keep)),
               Double(t.conf) >= k.recent,
-              Double(t.meanConf) >= Double(ObjectTracker.showConf[t.label, default: 0.6]) * k.showScale * (night ? 0.9 : 1) else { return false }
+              Double(t.meanConf) >= neededConf(t) else { return false }
         if t.published { return t.verified != false || t.meanConf >= 0.88 }
         switch t.kind {
         case .person:

@@ -1,5 +1,7 @@
 """Tries tracker settings (TURNS=2) on the recorded detections of a street test. One line per setting; the score is the mean
-of the F1 values of people and vehicles. Usage: tune.py <tracker program> <folder with the videos>"""
+of the F1 values of people and vehicles. Usage: tune.py <tracker program> <folder with the videos> [people]
+With "people": every combination of the rules for unsure people, and a check against overfitting (choose on all videos
+but one, measure on that one)."""
 import json
 import os
 import subprocess
@@ -65,6 +67,25 @@ def run(cfg):
 
 grid = {"keepStill": [2, 4, 8, 12], "sizeCoast": [.5, .8], "keepShown": [1, 3], "slowdown": [.6, .9], "agility": [.4, 2], "posNoise": [.04, .08],
         "sizeNoise": [.04, .1], "showScale": [.95, 1.05]}
+if sys.argv[3:] == ["people"]:
+    import itertools
+    def f1(vs):
+        a, b, c, e = (sum(v["person"][j] for v in vs) for j in range(4))
+        r, p = a / max(1, b), 1 - c / max(1, e)
+        return 2 * r * p / max(1e-9, r + p), 100 * r, 100 * (1 - p)
+    cfgs = [{}] + [dict(zip(("personStart", "steadyShow", "steadyHits", "steadyRatio"), c))
+                   for c in itertools.product((.22, .26, .3), (.24, .28, .32, .36), (6, 10, 16), (.4, .6, .8))]
+    with ThreadPoolExecutor(4) as ex:
+        res = list(ex.map(lambda x: [one(d, x[1], f"p{x[0]}")[0] for d in videos], enumerate(cfgs)))
+    order = sorted(range(len(cfgs)), key=lambda i: -f1(res[i])[0])
+    for i in [0] + order[:12]:
+        print("F1 %.3f  found %4.1f  wrong %4.1f " % f1(res[i]), cfgs[i])
+    print("Chosen without the video, measured on it:")
+    for v, d in enumerate(videos):
+        b = max(range(len(cfgs)), key=lambda i: f1([x for j, x in enumerate(res[i]) if j != v])[0])
+        print(f"  {d.name:16s} now F1 %.3f found %4.1f wrong %4.1f" % f1([res[0][v]]), " ->  F1 %.3f found %4.1f wrong %4.1f" % f1([res[b][v]]), cfgs[b])
+    sys.exit()
+
 best, top = {}, run({})
 for turn in range(int(os.environ.get("TURNS", "0"))):                           # one setting after the other, twice
     for k, vals in grid.items():

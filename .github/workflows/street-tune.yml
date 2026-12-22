@@ -25,4 +25,4 @@ jobs:
           for f in b/*.swift; do sed -i '1i import Foundation' $f; done
           echo 'struct CGVector: Equatable { var dx: CGFloat; var dy: CGFloat; init(dx: CGFloat, dy: CGFloat) { self.dx = dx; self.dy = dy }; init(dx: Double, dy: Double) { self.dx = CGFloat(dx); self.dy = CGFloat(dy) }; static let zero = CGVector(dx: CGFloat(0), dy: CGFloat(0)) }' >> b/Models.swift
           swiftc --version; swiftc -O b/*.swift -o b/street
-          python3 tools/street/tune.py b/street street
+          python3 tools/street/tune.py b/street street people

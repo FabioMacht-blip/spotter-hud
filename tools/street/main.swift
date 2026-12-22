@@ -11,6 +11,7 @@ func set(_ key: String, _ path: WritableKeyPath<ObjectTracker.Tuning, Double>) {
 }
 set("keepShown", \.keepShown); set("keepStill", \.keepStill); set("sizeCoast", \.sizeCoast); set("slowdown", \.slowdown); set("agility", \.agility); set("posNoise", \.posNoise)
 set("sizeNoise", \.sizeNoise); set("minHits", \.minHits); set("showScale", \.showScale); set("recent", \.recent)
+set("personStart", \.personStart); set("steadyShow", \.steadyShow); set("steadyHits", \.steadyHits); set("steadyRatio", \.steadyRatio)
 let tracker = ObjectTracker()
 var motion = CameraMotion()
 let n = CameraMotion.w * CameraMotion.h
