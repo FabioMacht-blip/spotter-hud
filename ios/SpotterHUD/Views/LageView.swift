@@ -84,16 +84,23 @@ struct PlanCanvas: View {
         Canvas { ctx, size in
             // The phone sits low: what matters is mostly in front of it.
             let c = CGPoint(x: size.width / 2, y: size.height * (big ? 0.8 : 0.86))
-            let reach = c.y - (big ? 18 : 12)
-            let k = reach / picture.range
-            let a = picture.heading * .pi / 180
+            let reach: CGFloat = c.y - (big ? 18 : 12)
+            let k: CGFloat = reach / CGFloat(picture.range)
+            let a: Double = picture.heading * .pi / 180
+            let ca: Double = cos(a), sa: Double = sin(a)
             func at(_ north: Double, _ east: Double) -> CGPoint {
-                let n = north - picture.north, e = east - picture.east
-                return CGPoint(x: c.x + CGFloat(e * cos(a) - n * sin(a)) * k, y: c.y - CGFloat(n * cos(a) + e * sin(a)) * k)
+                let n: Double = north - picture.north, e: Double = east - picture.east
+                let right = CGFloat(e * ca - n * sa), up = CGFloat(n * ca + e * sa)
+                return CGPoint(x: c.x + right * k, y: c.y - up * k)
+            }
+            /// Point on a ring; `deg` = 0 is straight ahead.
+            func ring(_ deg: Double, _ r: CGFloat) -> CGPoint {
+                let w: Double = deg * .pi / 180
+                return CGPoint(x: c.x + CGFloat(sin(w)) * r, y: c.y - CGFloat(cos(w)) * r)
             }
             let grid = Color.white.opacity(0.2)
             // Field of view
-            let half = min(picture.fov, 160) / 2
+            let half: Double = min(picture.fov, 160) / 2
             var cone = Path()
             cone.move(to: c)
             cone.addArc(center: c, radius: reach, startAngle: .degrees(-90 - half), endAngle: .degrees(-90 + half), clockwise: false)
@@ -105,22 +112,19 @@ struct PlanCanvas: View {
                 let r = reach * CGFloat(i) / 2
                 ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(grid), lineWidth: 0.8)
                 // The distances stand beside the field of view, where they cover nothing.
-                let w = (half + 4) * .pi / 180
-                ctx.draw(Text("\(Fmt.n(picture.range * Double(i) / 2)) m").font(HUD.mono(big ? 9 : 7)).foregroundColor(HUD.dim),
-                         at: CGPoint(x: c.x - sin(w) * r, y: c.y - cos(w) * r + 6), anchor: .trailing)
+                let p = ring(-half - 4, r), text: String = Fmt.n(picture.range * Double(i) / 2) + " m"
+                ctx.draw(Text(text).font(HUD.mono(big ? 9 : 7)).foregroundColor(HUD.dim), at: CGPoint(x: p.x, y: p.y + 6), anchor: .trailing)
             }
             // Directions around the outer ring
             for (deg, name) in [(0.0, "N"), (90.0, "O"), (180.0, "S"), (270.0, "W")] {
-                let w = (deg - picture.heading) * .pi / 180
-                let p = CGPoint(x: c.x + sin(w) * (reach + 8), y: c.y - cos(w) * (reach + 8))
+                let p = ring(deg - picture.heading, reach + 8)
                 guard picture.trueNorth, p.x > 4, p.x < size.width - 4, p.y > 4, p.y < size.height - 4 else { continue }
                 ctx.draw(Text(name).font(HUD.mono(big ? 10 : 8, .bold)).foregroundColor(deg == 0 ? HUD.white : HUD.dim), at: p)
             }
             for b in picture.bearings {
-                let w = (b.deg - picture.heading) * .pi / 180
                 var ray = Path()
-                ray.move(to: CGPoint(x: c.x + sin(w) * reach * 0.88, y: c.y - cos(w) * reach * 0.88))
-                ray.addLine(to: CGPoint(x: c.x + sin(w) * reach, y: c.y - cos(w) * reach))
+                ray.move(to: ring(b.deg - picture.heading, reach * 0.88))
+                ray.addLine(to: ring(b.deg - picture.heading, reach))
                 ctx.stroke(ray, with: .color(HUD.tint(b.kind)), lineWidth: 2)
             }
             var marks: [(e: LageEntity, box: CGRect)] = []
@@ -138,7 +142,8 @@ struct PlanCanvas: View {
                 }
                 // Uncertainty: long along the line of sight, narrow across
                 if e.inView {
-                    let d = picture.distance(e), along = CGFloat(e.sd) * k, across = max(CGFloat(d * 0.02) * k, 2)
+                    let d: Double = picture.distance(e)
+                    let along: CGFloat = CGFloat(e.sd) * k, across: CGFloat = max(CGFloat(d * 0.02) * k, 2)
                     if along > 3 {
                         var g = ctx
                         g.translateBy(x: p.x, y: p.y)
@@ -175,12 +180,11 @@ private extension PlanCanvas {
     func drawCodes(_ marks: [(e: LageEntity, box: CGRect)], _ ctx: GraphicsContext) {
         var taken = marks.map { $0.box }
         for (i, m) in marks.enumerated().reversed() {
-            let w = CGFloat(m.e.code.count) * 5 + 2, b = m.box
-            let spots = [CGPoint(x: b.maxX + 3, y: b.midY - 5), CGPoint(x: b.minX - 3 - w, y: b.midY - 5),
+            let w: CGFloat = CGFloat(m.e.code.count) * 5 + 2, b = m.box
+            let spots: [CGPoint] = [CGPoint(x: b.maxX + 3, y: b.midY - 5), CGPoint(x: b.minX - 3 - w, y: b.midY - 5),
                          CGPoint(x: b.maxX, y: b.minY - 9), CGPoint(x: b.maxX, y: b.maxY - 1)]
-            let free = spots.map { CGRect(origin: $0, size: CGSize(width: w, height: 10)) }.first { spot in
-                !taken.enumerated().contains { $0.offset != i && $0.element.intersects(spot) }
-            }
+            let boxes: [CGRect] = spots.map { CGRect(origin: $0, size: CGSize(width: w, height: 10)) }
+            let free: CGRect? = boxes.first { spot in !taken.enumerated().contains { $0.offset != i && $0.element.intersects(spot) } }
             guard let spot = free else { continue }
             taken.append(spot)
             ctx.draw(Text(m.e.code).font(HUD.mono(8, .semibold)).foregroundColor(m.e.inView ? HUD.white : HUD.dim),
@@ -214,7 +218,7 @@ struct CompassTape: View {
     var body: some View {
         let p = lage.picture
         Canvas { ctx, size in
-            let perDeg = size.width / 90, mid = size.width / 2
+            let perDeg: CGFloat = size.width / 90, mid: CGFloat = size.width / 2
             let first = Int(((p.heading - 46) / 5).rounded(.up)) * 5
             for deg in stride(from: first, through: Int(p.heading + 46), by: 5) {
                 let x = mid + CGFloat(Double(deg) - p.heading) * perDeg
@@ -226,8 +230,9 @@ struct CompassTape: View {
                 if main, abs(x - mid) > 24, x > 12, x < size.width - 12 {
                     let v = Int(Grid.wrap(Double(deg)))
                     let name = [0: "N", 90: "O", 180: "S", 270: "W"][v]
-                    ctx.draw(Text(name ?? String(format: "%03d", v)).font(HUD.mono(name == nil ? 7.5 : 9, name == nil ? .regular : .bold))
-                        .foregroundColor(name == nil ? HUD.dim : HUD.white), at: CGPoint(x: x, y: size.height - 13))
+                    let text: String = name ?? String(format: "%03d", v)
+                    let font: Font = name == nil ? HUD.mono(7.5) : HUD.mono(9, .bold)
+                    ctx.draw(Text(text).font(font).foregroundColor(name == nil ? HUD.dim : HUD.white), at: CGPoint(x: x, y: size.height - 13))
                 }
             }
             func mark(_ deg: Double, _ color: Color) {
@@ -245,8 +250,8 @@ struct CompassTape: View {
             let box = CGRect(x: mid - 19, y: 1, width: 38, height: 14)
             ctx.fill(Path(roundedRect: box, cornerRadius: 3), with: .color(.black.opacity(0.75)))
             ctx.stroke(Path(roundedRect: box, cornerRadius: 3), with: .color(HUD.own), lineWidth: 1)
-            ctx.draw(Text(String(format: "%03d°", Int(Grid.wrap(p.heading).rounded()) % 360)).font(HUD.mono(9.5, .bold)).foregroundColor(HUD.white),
-                     at: CGPoint(x: mid, y: 8))
+            let look: String = String(format: "%03d°", Int(Grid.wrap(p.heading).rounded()) % 360)
+            ctx.draw(Text(look).font(HUD.mono(9.5, .bold)).foregroundColor(HUD.white), at: CGPoint(x: mid, y: 8))
         }
         .frame(height: 24)
         .background(LinearGradient(colors: [.black.opacity(0), .black.opacity(0.5), .black.opacity(0.5), .black.opacity(0)],
@@ -323,20 +328,34 @@ struct LageScreen: View {
         .padding(.top, 4)
     }
 
+    private func name(_ e: LageEntity) -> String {
+        if e.kind == .person { return e.code }
+        let what: String = state.vehicleInfo[e.id]?.title ?? e.label.uppercased()
+        return e.code + "  " + what
+    }
+
+    private func way(_ e: LageEntity) -> String {
+        if !e.inView { return "zuletzt gesehen" }
+        if e.speed <= 0.6 { return "steht" }
+        let to: Double = atan2(e.ve, e.vn) * 180 / .pi
+        return Fmt.n(e.speed * 3.6) + " km/h nach " + Fmt.cardinal(to)
+    }
+
     private func row(_ e: LageEntity, _ p: LagePicture) -> some View {
-        HStack(spacing: 10) {
+        let distance: String = Fmt.n(p.distance(e)) + " m ±" + Fmt.n(max(e.sd, 0.5), e.sd < 2 ? 1 : 0)
+        let place: String = String(format: "%03d°  Güte %d/15", Int(p.bearing(e).rounded()) % 360, e.quality)
+        return HStack(spacing: 10) {
             GlyphView(kind: e.kind, confirmed: e.confirmed, alarm: e.alarm, faded: !e.inView, size: 8).frame(width: 26)
             VStack(alignment: .leading, spacing: 1) {
-                Text(e.code + (e.kind == .person ? "" : "  " + (state.vehicleInfo[e.id]?.title ?? e.label.uppercased())))
+                Text(name(e))
                     .font(HUD.mono(12, .semibold)).foregroundColor(e.alarm ? HUD.red : HUD.white).lineLimit(1)
-                Text(e.inView ? (e.speed > 0.6 ? "\(Fmt.n(e.speed * 3.6)) km/h nach \(Fmt.cardinal(atan2(e.ve, e.vn) * 180 / .pi))" : "steht")
-                              : "zuletzt gesehen")
+                Text(way(e))
                     .font(HUD.mono(10)).foregroundColor(HUD.dim)
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 1) {
-                Text("\(Fmt.n(p.distance(e))) m ±\(Fmt.n(max(e.sd, 0.5), e.sd < 2 ? 1 : 0))").font(HUD.mono(12, .semibold)).foregroundColor(HUD.white)
-                Text(String(format: "%03d°  Güte %d/15", Int(p.bearing(e).rounded()) % 360, e.quality)).font(HUD.mono(10)).foregroundColor(HUD.dim)
+                Text(distance).font(HUD.mono(12, .semibold)).foregroundColor(HUD.white)
+                Text(place).font(HUD.mono(10)).foregroundColor(HUD.dim)
             }
         }
         .padding(.vertical, 5)
