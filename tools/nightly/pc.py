@@ -17,7 +17,7 @@ import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-FIRST = {"weapons": ["nightly-weapons", "weapon-s-3"], "faces": ["nightly-faces", "face-weights"], "plates": ["nightly-plates"], "objects": ["nightly-objects"]}
+FIRST = {"weapons": [], "faces": ["nightly-faces", "face-weights"], "plates": ["nightly-plates"], "objects": ["nightly-objects"]}
 
 
 def gh(path, raw=False):
@@ -51,7 +51,7 @@ def night(subject, folder, hours):
         for f in ("faces.pt", "best.pt"):
             if (state / f).exists() and not (state / "model.pt").exists():
                 (state / f).replace(state / "model.pt")
-        if not (state / "model.pt").exists() and subject in ("weapons", "faces"):
+        if not (state / "model.pt").exists() and subject == "faces":
             return print(f"{subject}: its first training is not finished yet")
     (folder / "pictures").mkdir(exist_ok=True)
     with open(folder / f"{subject}.log", "w", encoding="utf-8") as log:

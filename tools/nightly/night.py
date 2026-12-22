@@ -8,6 +8,8 @@ clearly better yet, but not worse either: small gains may add up over several ni
 The new model must beat the old one by half a point, and clearly so (see `compare`): whoever measures every night on the same
 pictures finds something that looks better by chance sooner or later (the "Ladder", Blum and Hardt 2015, arxiv.org/abs/1502.04585).
 Every kind of thing (people, vehicles, firearms, knives) also has a check of its own: none may get better at the cost of another.
+Nearly all free pictures are sharp photos, what the app sees is not: a third of the pictures to learn from is made shaky, dark or
+"filmed from a screen" (weapons/rough.py), and the check happens on the sharp pictures and once more on rough copies of them.
 Nothing gets into the app from here. That is decided by people.
 """
 import datetime
@@ -30,12 +32,13 @@ from ultralytics import YOLO
 
 from lists import CARS, COCO, PEOPLE, SUBJECTS
 from crops import roi                       # weapons/crops.py: cut the way the app looks at a person (path set in lists.py)
+from rough import rough
 
 mode, subject, state = sys.argv[1], sys.argv[2], Path(sys.argv[3])
 hours = float(sys.argv[4]) if mode == "run" else 1
 S, small = SUBJECTS[subject], hours == 0 or os.environ.get("TRIAL") == "true"
-BASE = {"faces": "yolo26n.pt", "weapons": "yolo11n.pt", "plates": "yolo11n.pt", "objects": "yolo26s.pt"}[subject]
-START = {"plates": str(Path(__file__).resolve().parents[1] / "models/plates.pt"), "objects": BASE}.get(subject)                      # what the app has now
+BASE = {"faces": "yolo26n.pt", "weapons": "yolo26s.pt", "plates": "yolo11n.pt", "objects": "yolo26s.pt"}[subject]
+START = BASE if subject == "objects" else next((str(p) for p in [Path(__file__).resolve().parents[1] / f"models/{subject}.pt"] if p.exists()), None)      # what the app has now
 if subject == "objects":                    # goes on teaching a finished model, which knows more things than we have pictures for
     NAMES = list(YOLO(BASE).names.values())
     assert " ".join(NAMES) == COCO, NAMES
@@ -109,6 +112,18 @@ def prepare(ids, boxes, folder, negative, keep=False):
         return [r for rs in pool.map(one, ids) for r in rs]
 
 
+def spoil(rows, folder):
+    """The same pictures the way a shaking phone sees them."""
+    folder.mkdir(parents=True, exist_ok=True)
+
+    def one(r):
+        f = folder / Path(r["file"]).name
+        rough(Image.open(r["file"]), r["id"]).save(f, quality=90)
+        return {**r, "file": str(f)}
+    with ThreadPoolExecutor(8) as pool:
+        return list(pool.map(one, rows))
+
+
 def overlap(a, b):
     w, h = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0]), min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
     i = max(0, w) * max(0, h)
@@ -135,9 +150,10 @@ def look(model, rows):
     return out
 
 
-def compare(looks, kind=None):
+def compare(looks, kind=None, copies=1):
     """Share of the real things found while wrong finds stay as rare as FALSE says, for one or more models on the same pictures;
-    with two models also how much of the difference could be chance (pictures drawn again 1000 times). `kind`: only this specialist."""
+    with two models also how much of the difference could be chance (pictures drawn again 1000 times).
+    `kind`: only this specialist; `copies`: the same pictures come that many times after each other, and are drawn together."""
     n = len(looks[0])
     count = np.array([x["count"] for x in looks[0]], float)
     flat = []
@@ -158,7 +174,7 @@ def compare(looks, kind=None):
     if len(looks) < 2:
         return now, None
     rng = np.random.default_rng(1)
-    d = [share(1, w) - share(0, w) for w in (np.bincount(rng.integers(0, n, n), minlength=n).astype(float) for _ in range(1000))]
+    d = [share(1, w) - share(0, w) for w in (np.tile(np.bincount(rng.integers(0, n // copies, n // copies), minlength=n // copies), copies).astype(float) for _ in range(1000))]
     return now, (float(np.percentile(d, 2.5)), float(np.percentile(d, 97.5)))
 
 
@@ -226,6 +242,7 @@ if again: complete(again)
 learn = (bad[:KEEP // 2] + again)[:KEEP * 2 // 3]
 learn += random.Random(night).sample(good, min(len(good), max(KEEP // 10, len(learn))))
 random.Random(night).shuffle(learn)
+learn = [r for r in learn if zlib.crc32(f"{night} {r['id']}".encode()) % 3] + spoil([r for r in learn if not zlib.crc32(f"{night} {r['id']}".encode()) % 3], work / "rough")
 for k, r in enumerate(learn):
     part = "val" if k == 0 or zlib.crc32(r["id"].encode()) % 20 == 0 else "train"        # all cuts of a picture on the same side
     for kind in ("images", "labels"):
@@ -244,30 +261,33 @@ new = Path(net.trainer.best)
 
 # 3. Is it really better? On pictures that neither of the two has learned from.
 gate = [r for k in ("pos", "neg") for r in prepare(list(lists[f"gate_{k}"])[:CHECK], lists[f"gate_{k}"], work / "gate", k == "neg", keep=True)]
+shaky = spoil(gate, work / "gate-rough")
 if first:
-    checked = [look(YOLO(new), gate)] * 2
-    now, sure, taken = compare(checked)[0], None, True
+    checked = [look(YOLO(new), gate + shaky)] * 2
+    sure, taken = None, True
     shutil.copy(new, state / "first.pt")
 else:
-    checked = [look(YOLO(model), gate), look(YOLO(new), gate)]
-    now, sure = compare(checked)
-    taken = now[1] - now[0] >= .5 and sure[0] > 0
+    checked = [look(YOLO(model), gate + shaky), look(YOLO(new), gate + shaky)]
+    both, sure = compare(checked, copies=2)
+    taken = both[1] - both[0] >= .5 and sure[0] > 0
     if not (state / "first.pt").exists(): shutil.copy(model, state / "first.pt")
-each = {t: [round(x, 2) for x in compare(checked, t)[0]] for t in S["targets"]}
+now, phone = (compare([c[part] for c in checked])[0] for part in (slice(len(gate)), slice(len(gate), None)))       # sharp and shaky
+if first: both = now
+each = {t: [round(x, 2) for x in compare([c[:len(gate)] for c in checked], t)[0]] for t in S["targets"]}
 worse = [GERMAN[t] for t, (a, b) in each.items() if b < a - 1]
 taken = taken and not worse
 if taken: shutil.copy(new, model)
-goes_on = not taken and not worse and now[1] >= now[0] - .5
+goes_on = not taken and not worse and both[1] >= both[0] - .5
 if goes_on: shutil.copy(new, trail)
 else: trail.unlink(missing_ok=True)
 history.append({"night": night + 1, "date": str(today), "new_pictures": len(rows), "with_mistakes": len(bad), "learned_from": len(learn),
-                "checked_on": len(gate), "before": round(now[0], 2), "after": round(now[1], 2), "surely_between": sure and [round(x, 2) for x in sure], "each": each, "taken": bool(taken)})
+                "checked_on": len(gate), "before": round(now[0], 2), "after": round(now[1], 2), "shaky": [round(x, 2) for x in phone], "surely_between": sure and [round(x, 2) for x in sure], "each": each, "taken": bool(taken)})
 (state / "history.json").write_text(json.dumps(history, indent=1))
 (state / "hard.json").write_text(json.dumps(list(dict.fromkeys(old + [r["id"] for r in bad[:KEEP // 2]]))[-KEEP:]))
 say(f"### {title}: Nacht {night + 1}\n"
     f"{len(rows)} neue Bilder angesehen, bei {len(bad)} Fehler gemacht, aus {len(learn)} gelernt, auf {len(gate)} anderen geprüft.\n\n"
     + ("Erstes Modell, noch nichts zum Vergleichen: " if first else f"Gefunden vorher {now[0]:.1f} %, neu ")
-    + f"**{now[1]:.1f} %**" + ("" if first else f" (Unterschied zu 95 % zwischen {sure[0]:+.1f} und {sure[1]:+.1f}). " + ("**Übernommen** als neuer Vorschlag." if taken else "**Nicht übernommen**, das alte Modell bleibt" + (f", weil schlechter bei: {', '.join(worse)}." if worse else ". Der neue Stand lernt morgen weiter." if goes_on else "."))))
-say("\n| Prüfer für | vorher | neu |\n|---|---|---|\n" + "\n".join(f"| {GERMAN[t]} | {a:.1f} % | {b:.1f} % |" for t, (a, b) in each.items()))
+    + f"**{now[1]:.1f} %**" + ("" if first else f" (Unterschied mit den verwackelten Bildern zu 95 % zwischen {sure[0]:+.1f} und {sure[1]:+.1f}). " + ("**Übernommen** als neuer Vorschlag." if taken else "**Nicht übernommen**, das alte Modell bleibt" + (f", weil schlechter bei: {', '.join(worse)}." if worse else ". Der neue Stand lernt morgen weiter." if goes_on else "."))))
+say("\n| Prüfer für | vorher | neu |\n|---|---|---|\n" + "\n".join(f"| {t} | {a:.1f} % | {b:.1f} % |" for t, (a, b) in [*((GERMAN[t], x) for t, x in each.items()), ("verwackelte Bilder", phone)]))
 say("\n| Nacht | vorher | neu | übernommen |\n|---|---|---|---|\n" + "\n".join(f"| {h['date']} | {h['before']:.1f} % | {h['after']:.1f} % | {'ja' if h['taken'] else 'nein'} |" for h in history[-14:]))
 print(f"RESULT done in {(time.time() - start) / 60:.0f} minutes")

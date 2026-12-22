@@ -235,7 +235,7 @@ Ideen aus öffentlichen Arbeiten: [ByteTrack](https://arxiv.org/abs/2110.06864),
 
 `.github/workflows/nightly.yml` läuft jede Nacht auf GitHub, auch wenn der PC aus ist. Es gibt Spezialisten für Waffen, für Gesichter und Kennzeichen (beide nur zum Verpixeln, erkennt niemanden) und für Personen und Fahrzeuge (gemeinsames Modell, getrennt geprüft):
 
-1. **Sammeln:** neue freie Bilder von Open Images V7 (Bilder CC BY 2.0, Angaben CC BY 4.0), jede Nacht andere. Die Hälfte sind Verwechslungs-Kandidaten, bei denen Menschen bestätigt haben: „keine Waffe“ oder „kein Gesicht“.
+1. **Sammeln:** neue freie Bilder von Open Images V7 (Bilder CC BY 2.0, Angaben CC BY 4.0), jede Nacht andere. Die Hälfte sind Verwechslungs-Kandidaten, bei denen Menschen bestätigt haben: „keine Waffe“ oder „kein Gesicht“. Ein Drittel der Bilder wird absichtlich verwackelt, abgedunkelt oder so verändert, als wäre es von einem Bildschirm abgefilmt (`tools/weapons/rough.py`): Freie Bilder sind fast alle scharf, Handyvideos nicht.
 2. **Fehler suchen:** Was wurde übersehen, was fälschlich gemeldet? Maßstab sind immer die Angaben von Menschen, nie die Meinung eines anderen Modells.
 3. **Lernen:** aus diesen Fehlern, denen der letzten Nächte und genauso vielen gewöhnlichen Bildern, damit nichts vergessen wird.
 4. **Prüfen:** Das neue Modell ersetzt das alte nur, wenn es auf eigenen Prüfbildern mindestens einen halben Punkt und eindeutig besser ist und in keinem Bereich mehr als einen Punkt schlechter (nach der Idee der [„Ladder“](https://arxiv.org/abs/1502.04585) gegen Zufallstreffer durch ständiges Messen). Ein zweiter Test bleibt verschlossen; jedes Öffnen wird notiert.

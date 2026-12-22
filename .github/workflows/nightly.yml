@@ -32,14 +32,14 @@ jobs:
       # branches: anybody may send a change from a copy of the project, and a model file can contain a program.
       - name: Where to go on
         run: |
-          case $SUBJECT in faces) names="nightly-faces face-weights";; weapons) names="nightly-weapons weapon-s-3";; *) names="nightly-$SUBJECT";; esac
+          case $SUBJECT in faces) names="nightly-faces face-weights";; *) names="nightly-$SUBJECT";; esac
           [ "$TRIAL" = true ] && names=""
           for n in $names; do
             id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$n&per_page=50" -q '[.artifacts[]|select(.expired==false and .workflow_run.head_repository_id=='$GITHUB_REPOSITORY_ID' and (.workflow_run.head_branch=="main" or .workflow_run.head_branch=="exp/tracker"))]|sort_by(.created_at)|last|.id // empty')
             [ -n "$id" ] && gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > a.zip && unzip -oq a.zip -d state && echo "goes on from $n" && break
           done
           for f in state/faces.pt state/best.pt; do [ -f "$f" ] && [ ! -f state/model.pt ] && mv "$f" state/model.pt; done; rm -f state/last.pt state/done; ls -la state || true
-          if [ "$TRIAL" = true ] || [ -f state/model.pt ] || [ $SUBJECT = plates ] || [ $SUBJECT = objects ]; then echo "GO=true" >> "$GITHUB_ENV"; else echo "### $SUBJECT: das erste Training ist noch nicht fertig, die Nacht fällt aus" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ "$TRIAL" = true ] || [ -f state/model.pt ] || [ $SUBJECT != faces ]; then echo "GO=true" >> "$GITHUB_ENV"; else echo "### $SUBJECT: das erste Training ist noch nicht fertig, die Nacht fällt aus" >> "$GITHUB_STEP_SUMMARY"; fi
       - if: env.GO == 'true'
         run: |
           pip install -q "torch==2.7.1" "torchvision==0.22.1" --index-url https://download.pytorch.org/whl/cpu
