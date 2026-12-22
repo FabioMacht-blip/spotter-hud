@@ -73,9 +73,18 @@ if __name__ == "__main__":
     else:
         root, length = Path(sys.argv[1]).resolve(), float(sys.argv[2])
         if os.name == "nt":          # no sleep while this program runs (the screen may turn off); changes no setting
+            import msvcrt
+            lock = open(root / "running", "w")
+            try:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError:
+                sys.exit("Es laeuft schon ein Training in diesem Ordner.")
             ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x00000001)
         for s in sys.argv[3:] or FIRST:
-            night(s, root, length)
+            try:
+                night(s, root, length)
+            except Exception as e:       # one of them must not cost the others their night
+                print(f"{s}: FAILED, {e}", flush=True)
         report = subprocess.run([sys.executable, HERE / "report.py", root], capture_output=True, text=True, encoding="utf-8", env={**os.environ, "PYTHONUTF8": "1"})
         (root / "morgenbericht.md").write_text(report.stdout + report.stderr, encoding="utf-8")
         print(report.stdout + report.stderr)
