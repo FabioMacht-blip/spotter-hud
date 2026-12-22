@@ -1,9 +1,9 @@
-# The app's tracker on recorded detections, before and now: MOT17 with human ground truth, the street videos for choosing settings
-# and the ones that are only looked at to see whether a gain is real. No detection here, so it takes only a few minutes.
+# The app's tracker on recorded detections, before and now: MOT17 with human ground truth and street videos, each with a part
+# for choosing settings and a part that is only looked at. No detection here, so it takes only a few minutes.
 name: Tracker check
 on:
   push:
-    paths: ["tools/mot/score.py", "tools/street/tune.py", "tools/street/main.swift", "tools/street/build.sh", ".github/workflows/tracker-check.yml", "ios/SpotterHUD/ObjectTracker.swift",
+    paths: ["tools/mot/score.py", "tools/street/main.swift", "tools/street/build.sh", ".github/workflows/tracker-check.yml", "ios/SpotterHUD/ObjectTracker.swift",
             "ios/SpotterHUD/RangeModel.swift", "ios/SpotterHUD/Plausibility.swift", "ios/SpotterHUD/CameraMotion.swift", "ios/SpotterHUD/SecurityEngine.swift", "ios/SpotterHUD/WeaponEvidence.swift"]
   workflow_dispatch:
 concurrency: {group: "tracker-check-${{ github.ref }}", cancel-in-progress: true}
@@ -12,35 +12,20 @@ env:
   STREET_RUN: "51105228750"
   HOLD_RUN: "51073238153"
 jobs:
-  build:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - run: bash tools/street/build.sh street
-      - uses: actions/upload-artifact@v4
-        with: {name: tracker, path: street, retention-days: 1}
   check:
-    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions: {actions: read, contents: read}
-    strategy:
-      fail-fast: false
-      matrix: {what: [mot, street, holdout]}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: {name: tracker}
-      - run: |
-          chmod +x street; python3 -m venv v && v/bin/pip install -q numpy scipy
-          echo "RUN=${{ matrix.what == 'mot' && env.MOT_RUN || matrix.what == 'street' && env.STREET_RUN || env.HOLD_RUN }}" >> "$GITHUB_ENV"
+        with: {pattern: "mot-*", path: raw/mot, run-id: "${{ env.MOT_RUN }}", github-token: "${{ github.token }}"}
       - uses: actions/download-artifact@v4
-        with: {pattern: "${{ matrix.what == 'mot' && 'mot-*' || 'street-*' }}", path: raw, run-id: "${{ env.RUN }}", github-token: "${{ github.token }}"}
+        with: {pattern: "street-*", path: raw/street, run-id: "${{ env.STREET_RUN }}", github-token: "${{ github.token }}"}
+      - uses: actions/download-artifact@v4
+        with: {pattern: "street-*", path: raw/holdout, run-id: "${{ env.HOLD_RUN }}", github-token: "${{ github.token }}"}
       - run: |
-          mkdir seq; for d in raw/*; do n=$(basename "$d"); find "$d" -name in.json -printf '%h\n' | while read x; do mv "$x" "seq/${n#*-}"; done; done; ls seq
-          case ${{ matrix.what }} in
-            mot) v/bin/python tools/mot/score.py ./street seq compare;;
-            street) v/bin/python tools/street/tune.py ./street seq compare;;
-            holdout) v/bin/python tools/street/tune.py ./street seq compare only;;
-          esac | tee "$GITHUB_STEP_SUMMARY"
+          for p in mot street holdout; do mkdir -p data/$p; for d in raw/$p/*; do n=$(basename "$d"); find "$d" -name in.json -printf '%h\n' | while read x; do mv "$x" "data/$p/${n#*-}"; done; done; done; ls data/*
+      - run: |
+          bash tools/street/build.sh "$PWD/tracker" & python3 -m venv v && v/bin/pip install -q numpy scipy; wait
+          v/bin/python tools/mot/score.py ./tracker data compare | tee "$GITHUB_STEP_SUMMARY"

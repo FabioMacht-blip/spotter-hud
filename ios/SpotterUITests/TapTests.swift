@@ -55,6 +55,26 @@ final class TapTests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
     }
 
+    func testPlanOpens() {
+        let app = launch()
+        let plan = app.buttons["Lagebild öffnen"]
+        XCTAssertTrue(plan.waitForExistence(timeout: 10), "no small plan")
+        sleep(3)
+        shot("plan-small")
+        plan.tap()
+        XCTAssertTrue(app.navigationBars["Lagebild"].waitForExistence(timeout: 5), "large plan does not open")
+        // The made-up scene: two people and a car, all with a distance.
+        XCTAssertTrue(app.staticTexts["PED 001"].waitForExistence(timeout: 5), "person missing in the list")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'VEH 001'")).firstMatch.exists, "car missing in the list")
+        shot("plan-large")
+        app.buttons["Fertig"].tap()
+        sleep(1)
+        XCTAssertFalse(app.navigationBars["Lagebild"].exists)
+        app.buttons["LAGE"].tap()
+        XCTAssertFalse(plan.waitForExistence(timeout: 1), "LAGE must hide the small plan")
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
     func testSingleTapOpensDetails() {
         let app = launch()
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()

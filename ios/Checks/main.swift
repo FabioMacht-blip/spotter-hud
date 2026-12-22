@@ -1,5 +1,5 @@
 // Checks of the pan measurement and the privacy masks, run on the build Mac:
-// swiftc -O SpotterHUD/CameraMotion.swift SpotterHUD/PrivacyMask.swift SpotterHUD/NightVision.swift SpotterHUD/Plausibility.swift SpotterHUD/HeadRules.swift Checks/main.swift -o check && ./check
+// swiftc -O SpotterHUD/CameraMotion.swift SpotterHUD/PrivacyMask.swift SpotterHUD/NightVision.swift SpotterHUD/Plausibility.swift SpotterHUD/HeadRules.swift SpotterHUD/SmallFrame.swift Checks/main.swift -o check && ./check
 import CoreImage
 import Foundation
 
@@ -176,4 +176,24 @@ expect("hand that fills the box is a hand", HeadRules.isHand(box: box(0.2, 0.2, 
 expect("person with a hand is a person", !HeadRules.isHand(box: box(0.2, 0.2, 0.7, 0.5), points: small, faces: []))
 expect("hand next to a face is a person", !HeadRules.isHand(box: box(0.2, 0.2, 0.7, 0.5), points: grid, faces: [box(0.4, 0.25, 0.2, 0.12)]))
 expect("far people are never checked for hands", !HeadRules.isHand(box: box(0.2, 0.2, 0.2, 0.5), points: grid, faces: []))
+
+// ---- the small picture everything is measured on: red at the top left, green at the top right, blue below, fetched like in the app
+let big = CGContext(data: nil, width: 720, height: 1280, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+for (r, c) in [(CGRect(x: 0, y: 640, width: 360, height: 640), CGColor(red: 1, green: 0, blue: 0, alpha: 1)),
+               (CGRect(x: 360, y: 640, width: 360, height: 640), CGColor(red: 0, green: 1, blue: 0, alpha: 1)),
+               (CGRect(x: 0, y: 0, width: 720, height: 640), CGColor(red: 0, green: 0, blue: 1, alpha: 1))] { big.setFillColor(c); big.fill(r) }
+var sf = SmallFrame()
+let tiny = CIImage(cgImage: big.makeImage()!).transformed(by: CGAffineTransform(scaleX: CGFloat(SmallFrame.w) / 720, y: CGFloat(SmallFrame.h) / 1280), highQualityDownsample: true)
+CIContext().render(tiny, toBitmap: &sf.px, rowBytes: SmallFrame.w * 4, bounds: CGRect(x: 0, y: 0, width: SmallFrame.w, height: SmallFrame.h),
+                   format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+let tl = sf.color(box(0.05, 0.05, 0.3, 0.3))!, tr = sf.color(box(0.65, 0.05, 0.3, 0.3))!, low = sf.color(box(0.1, 0.65, 0.8, 0.3))!
+expect("small picture: top left red \(tl)", tl.r > 0.8 && tl.b < 0.3)
+expect("small picture: top right green \(tr)", tr.g > 0.8 && tr.r < 0.5)
+expect("small picture: bottom blue \(low)", low.b > 0.8 && low.g < 0.3)
+let sg = sf.gray()
+expect("small picture: brightness has the right size and way up", sg.count == CameraMotion.w * CameraMotion.h && sg[CameraMotion.w - 5] > 0.8 && sg[4] < 0.3)
+expect("look of the same box twice is the same", sf.look(box(0.1, 0.1, 0.5, 0.6))!.similarity(sf.look(box(0.1, 0.1, 0.5, 0.6))!) == 1)
+expect("look of different colours differs", sf.look(box(0.05, 0.05, 0.3, 0.3))!.similarity(sf.look(box(0.65, 0.05, 0.3, 0.3))!) < 0.5)
+expect("no look for a tiny box", sf.look(box(0.5, 0.5, 0.01, 0.01)) == nil)
 exit(failed ? 1 : 0)

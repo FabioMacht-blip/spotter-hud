@@ -1,11 +1,13 @@
-"""Tracker benchmark with human ground truth, step 2: runs the app's tracker and scores what it would show.
+"""Tracker benchmark, step 2: runs the app's tracker on recorded detections and scores what it would show.
 
-HOTA (Luiten et al. 2021), IDF1 (Ristani et al. 2016) and MOTA (Bernardin 2008), written from the papers' formulas.
-Settings are only ever chosen on the TUNE sequences. CHECK is looked at to see whether a gain is real, never to choose.
-Usage: score.py <tracker program> <folder with the sequences> ablation
-       score.py <tracker program> <folder> search <number> <minutes>    (climbs from a random start, writes best-<number>.json)
-       score.py <tracker program> <folder> final <folder with best-*.json>
-       score.py <tracker program> <folder> compare    (a few hand-made sets, with how often a box flickers)
+data/mot      MOT17 with people drawn in by hand: HOTA (Luiten et al. 2021), IDF1 (Ristani et al. 2016), MOTA (Bernardin 2008)
+data/street   street videos with a bigger model as referee, people and vehicles
+data/holdout  other street videos of the same kind
+Settings are only ever chosen on the TUNE part of mot and on street, both together: settings found on MOT17 alone showed ten
+points fewer people on the street. CHECK and holdout are looked at to see whether a gain is real, never to choose.
+Usage: score.py <tracker program> data compare                      before, now, and one change each
+       score.py <tracker program> data search <number> <minutes>    climbs from a random start, writes best-<number>.json
+       score.py <tracker program> data final <folder with best-*.json>
 """
 import json
 import os
@@ -21,10 +23,14 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment as lsa
 
 prog, root = os.path.abspath(sys.argv[1]), Path(sys.argv[2])
-mode = sys.argv[3] if len(sys.argv) > 3 else "ablation"
+mode = sys.argv[3] if len(sys.argv) > 3 else "compare"
 TUNE, CHECK = ("02", "04", "05", "09"), ("10", "11", "13")
-seqs = sorted(p for p in root.iterdir() if (p / "in.json").exists())
-truth = {d: json.loads((d / "in.json").read_text())["frames"] for d in seqs}
+scenes = lambda name: sorted(p for p in (root / name).iterdir() if (p / "in.json").exists()) if (root / name).exists() else []
+part = {"tune": [d for d in scenes("mot") if d.name[:2] in TUNE], "check": [d for d in scenes("mot") if d.name[:2] in CHECK],
+        "street": scenes("street"), "holdout": scenes("holdout")}
+if mode == "search":                                      # the others are not even read here
+    part["check"] = part["holdout"] = []
+truth = {d: json.loads((d / "in.json").read_text())["frames"] for v in part.values() for d in v}
 ALPHA = np.arange(.05, .96, .05)
 
 
@@ -104,98 +110,131 @@ def score(frames):
             "switch": 1000 * sw / max(1, N), "blink": 1000 * blink / max(1, N)}
 
 
+group = lambda l: "vehicle" if l in ("car", "truck", "bus") else l
+
+
+def street(d, out):
+    """Per kind: found, there, wrong, shown; and short-lived boxes, all boxes. The referee looked at every eighth picture."""
+    st, life = {"person": np.zeros(4), "vehicle": np.zeros(4)}, {}
+    for i, (f, r) in enumerate(zip(truth[d], out)):
+        for x in r["shown"]:
+            life[x["id"]] = life.get(x["id"], 0) + 1
+        if "ref" not in f or i < 16:
+            continue
+        for g, v in st.items():
+            ref, mine = [x for x in f["ref"] if group(x["label"]) == g], [x["rect"] for x in r["shown"] if group(x["label"]) == g]
+            o = iou([x["rect"] for x in ref], mine)
+            sure = [k for k, x in enumerate(ref) if x["conf"] >= .5 and x["rect"][3] >= .03]
+            v += (sum(o[k].max() >= .5 for k in sure) if mine else 0, len(sure), sum(o[:, k].max() < .4 for k in range(len(mine))) if ref else len(mine), len(mine))
+    return {**st, "short": np.array([sum(n < 15 for n in life.values()), len(life)], float)}
+
+
 def one(job):
     n, cfg, d = job
     name = f"out-{n}-{os.getpid()}.json"
     subprocess.run([prog, str(d), name], env={**os.environ, **{k: str(v) for k, v in cfg.items()}}, check=True)
     out = json.loads((d / name).read_text())
     (d / name).unlink()
-    return score(frames_of(d, out))
+    return score(frames_of(d, out)) if d.parent.name == "mot" else street(d, out)
+
+
+KEYS = ("HOTA", "IDF1", "MOTA", "found", "wrong", "blink")
+SKEYS = ("p.found", "p.wrong", "v.found", "v.wrong", "short")
 
 
 def runs(cfgs):
-    res = list(pool.map(one, [(n, c, d) for n, c in enumerate(cfgs) for d in seqs]))
-    return [dict(zip(seqs, res[i * len(seqs):(i + 1) * len(seqs)])) for i in range(len(cfgs))]
+    ds = [d for v in part.values() for d in v]
+    res = list(pool.map(one, [(n, c, d) for n, c in enumerate(cfgs) for d in ds]))
+    return [dict(zip(ds, res[i * len(ds):(i + 1) * len(ds)])) for i in range(len(cfgs))]
 
 
-run = lambda cfg: runs([cfg])[0]
-pool = ProcessPoolExecutor(os.cpu_count())
-KEYS = ("HOTA", "DetA", "AssA", "IDF1", "MOTA", "found", "wrong", "switch", "blink")
-mean = lambda res, part, k: float(np.mean([v[k] for d, v in res.items() if d.name[:2] in part]))
+def numbers(res, name):
+    """All numbers of one part: mean over the scenes for MOT17, everything counted together for the street."""
+    ds = part[name]
+    if not ds:
+        return {}
+    if name in ("tune", "check"):
+        return {k: float(np.mean([res[d][k] for d in ds])) for k in KEYS}
+    t = {k: sum(res[d][k] for d in ds) for k in ("person", "vehicle", "short")}
+    v = {}
+    for k in ("person", "vehicle"):
+        a, b, c, e = t[k]
+        rec, pre = a / max(1, b), 1 - c / max(1, e)
+        v |= {k[0] + ".found": 100 * rec, k[0] + ".wrong": 100 * (1 - pre), k[0] + ".f1": 200 * rec * pre / max(1e-9, rec + pre)}
+    return {**v, "short": 100 * t["short"][0] / max(1, t["short"][1])}
+
+
 def line(name, res):
-    t = "  |  ".join(" ".join(f"{mean(res, p, k):6.1f}" for k in KEYS) for p in (TUNE, CHECK))
-    print(f"{name:34s} {t}", flush=True)
+    print(f"{name:30s}" + " |".join(" ".join(f"{numbers(res, p)[k]:7.1f}" for k in (KEYS if p in ("tune", "check") else SKEYS)) for p in part if part[p]), flush=True)
 
 
+def head():
+    print(f"{'':30s}" + " |".join(f"{ {'tune': 'MOT17, chosen on', 'check': 'MOT17, only checked', 'street': 'street, chosen on', 'holdout': 'street, only checked'}[p]:>{8 * len(KEYS if p in ('tune', 'check') else SKEYS) - 1}s}" for p in part if part[p]))
+    print(f"{'':30s}" + " |".join(" ".join(f"{k:>7s}" for k in (KEYS if p in ("tune", "check") else SKEYS)) for p in part if part[p]), flush=True)
+
+
+pool = ProcessPoolExecutor(os.cpu_count())
 OLD = {"scaled": 0, "colours": 0, "firstConf": 0, "confNoise": 0, "keepShown": 2, "keepStill": 3, "sizeCoast": .5, "slowdown": .8, "agility": .4, "posNoise": .06,
        "sizeNoise": .1, "minHits": 4, "showScale": 1, "personStart": .22, "steadyShow": .28, "steadyHits": 10, "steadyRatio": .4, "keepLost": 2, "sameLook": .8}
-print(f"{'':34s} TUNE {TUNE}{'':28s}  |  CHECK {CHECK}", flush=True)
-print(f"{'':34s} " + "  |  ".join([" ".join(f"{k:>6s}" for k in KEYS)] * 2), flush=True)
-if mode == "ablation":
-    tests = (("+ noise by box size", {"scaled": 1}), ("+ colours 0.3", {"colours": .3}), ("+ sure finds first 0.5", {"firstConf": .5}),
-             ("+ unsure moves less", {"confNoise": 1}))
-    names = ["before"] + [n for n, _ in tests] + ["all defaults of the app"]
-    for name, r in zip(names, runs([OLD] + [{**OLD, **c} for _, c in tests] + [{}])):
-        line(name, r)
-elif mode == "compare":
-    tests = [("before", OLD), ("app now", {}), ("shown 2, still 3", {"keepShown": 2, "keepStill": 3}), ("personStart .26", {"personStart": .26}),
-             ("personStart .3", {"personStart": .3}), ("4 finds", {"minHits": 4})]
-    for (name, _), r in zip(tests, runs([c for _, c in tests])):
-        line(name, r)
+GRID = {"scaled": [0, 1], "agility": [.05, .1, .2, .4, .8, 1.6], "posNoise": [.03, .045, .06, .08, .11, .15], "sizeNoise": [.05, .1, .16, .22],
+        "colours": [0, .1, .2, .3, .5], "firstConf": [0, .4, .5, .6], "confNoise": [0, .5, 1, 1.5, 2, 3], "keepLost": [1, 1.5, 2, 3], "sameLook": [.7, .75, .8, .85, .9],
+        "keepShown": [1, 2, 3, 4], "keepStill": [2, 3, 5, 8], "slowdown": [.6, .8, .9, 1], "sizeCoast": [.3, .5, .8], "minHits": [3, 4, 5, 6],
+        "showScale": [.85, .9, .95, 1, 1.05, 1.1], "personStart": [.22, .26, .3], "steadyShow": [.24, .28, .32, .36], "steadyHits": [6, 10, 16], "steadyRatio": [.3, .4, .5, .6]}
+if mode == "compare":
+    head()
+    tests = [("before", OLD), ("app now", {})] + [(f"{k} {v}", {k: v}) for k, v in (("keepShown", 2), ("minHits", 4), ("showScale", 1), ("steadyRatio", .4), ("colours", 0), ("firstConf", 0), ("confNoise", 0))]
+    for (name, _), res in zip(tests, runs([c for _, c in tests])):
+        line(name, res)
+    sys.exit()
+
+if mode == "final":
+    head()
+base = runs([OLD])[0]
+# Wrong boxes are what annoys on the screen, so they cost extra.
+value = lambda v: (v["HOTA"] + .5 * v["IDF1"] - .3 * v["wrong"]) / 1.5
+S0 = numbers(base, "street")
+
+
+def goal(res):
+    """Points better than before. The gain on MOT17 has to show in most scenes; on the street neither people nor vehicles may get worse."""
+    g = [value(res[d]) - value(base[d]) for d in part["tune"]]
+    s = numbers(res, "street")
+    f = [s[k] - S0[k] for k in ("p.f1", "v.f1")]
+    return float(np.mean(g) - .3 * np.std(g) + sum(f) + 2 * sum(min(0, x) for x in f) + .15 * (S0["short"] - s["short"]))
+
+
+if mode == "search":
+    number, until = int(sys.argv[4]), time.time() + 60 * float(sys.argv[5])
+    rnd = random.Random(number)
+    best = dict(OLD) if number % 2 else {**OLD, "scaled": 1, "confNoise": 1.5, "colours": .3, "firstConf": .4}
+    for k in rnd.sample(sorted(GRID), 5):
+        best[k] = rnd.choice(GRID[k])
+    top, n = goal(runs([best])[0]), 0
+    while time.time() < until:
+        tries = []
+        for _ in range(4):
+            c = dict(best)
+            for k in rnd.sample(sorted(GRID), rnd.choice((1, 1, 2, 3))):
+                c[k] = rnd.choice(GRID[k])
+            tries.append(c)
+        for c, res in zip(tries, runs(tries)):
+            n += 1
+            if goal(res) > top + .02:
+                top, best = goal(res), c
+                print(f"{n:4d}  {top:6.2f}  {best}", flush=True)
+    Path(f"best-{number}.json").write_text(json.dumps({"goal": top, "tries": n, "set": best}))
 else:
-    grid = {"scaled": [0, 1], "agility": [.05, .1, .2, .4, .8, 1.6], "posNoise": [.03, .045, .06, .08, .11, .15], "sizeNoise": [.05, .1, .16, .22],
-            "colours": [0, .1, .2, .3, .5], "firstConf": [0, .4, .5, .6],
-            "confNoise": [0, .5, 1, 1.5, 2, 3], "keepLost": [1, 2, 3, 5], "sameLook": [.7, .75, .8, .85, .9], "keepShown": [1, 2, 3, 4],
-            "keepStill": [2, 3, 5, 8], "slowdown": [.6, .8, .9, 1], "sizeCoast": [.3, .5, .8], "minHits": [3, 4, 5, 6], "showScale": [.8, .9, 1, 1.1],
-            "personStart": [.22, .26, .3, .35], "steadyShow": [.24, .28, .32, .36, .4], "steadyHits": [6, 10, 16], "steadyRatio": [.3, .4, .5, .6]}
-    # Wrong boxes are what annoys on the screen, so they cost extra. The gain has to show in most of the scenes, not in one.
-    base = run(OLD)
-    value = lambda v: v["HOTA"] + .5 * v["IDF1"] - .3 * v["wrong"]
-
-    def goal(res):
-        g = [value(v) - value(base[d]) for d, v in res.items() if d.name[:2] in TUNE]
-        return float(np.mean(g) - .3 * np.std(g))
-
-    if mode == "search":
-        number, until = int(sys.argv[4]), time.time() + 60 * float(sys.argv[5])
-        rnd = random.Random(number)
-        best = {**OLD, "scaled": 1, "confNoise": 1}
-        for k in rnd.sample(sorted(grid), 5):
-            best[k] = rnd.choice(grid[k])
-        seqs_all = seqs
-        seqs = [d for d in seqs if d.name[:2] in TUNE]    # the others are not even computed here
-        top, n = goal(run(best)), 0
-        while time.time() < until:
-            tries = []
-            for _ in range(4):
-                c = dict(best)
-                for k in rnd.sample(sorted(grid), rnd.choice((1, 1, 2, 3))):
-                    c[k] = rnd.choice(grid[k])
-                tries.append(c)
-            for c, r in zip(tries, runs(tries)):
-                n += 1
-                if goal(r) > top + .02:
-                    top, best = goal(r), c
-                    print(f"{n:4d}  {top:6.2f}  {best}", flush=True)
-        Path(f"best-{number}.json").write_text(json.dumps({"goal": top, "set": best}))
-    else:
-        found = sorted((json.loads(p.read_text()) for p in Path(sys.argv[4]).rglob("best-*.json")), key=lambda x: -x["goal"])
-        keys = sorted(grid)
-        default = lambda k: OLD.get(k)
-        good = found[:max(3, len(found) // 2)]
-        middle = {k: min(grid[k], key=lambda v: abs(v - statistics.median(x["set"][k] for x in good if k in x["set"])))
-                  for k in keys if sum(k in x["set"] for x in good) > len(good) / 2}
-        line("before", base)
-        res = runs([middle] + [x["set"] for x in found])
-        line("middle of the best", res[0])
-        for x, r in zip(found, res[1:]):
-            line(f"search {x['goal']:.2f}", r)
-        print("MIDDLE", json.dumps(middle), f"{goal(res[0]):.2f}")
-        for x in found:
-            print(json.dumps(x))
-        for d in seqs:
-            print(d.name, "before", {k: round(v, 1) for k, v in base[d].items()}, "after", {k: round(v, 1) for k, v in res[0][d].items()})
-        # What each part of the result is worth: left out one at a time.
-        parts = [k for k in middle if k in OLD and middle[k] != OLD[k]]
-        for k, r in zip(parts, runs([{**middle, k: OLD[k]} for k in parts])):
-            line(f"without {k}", r)
+    found = sorted((json.loads(p.read_text()) for p in Path(sys.argv[4]).rglob("best-*.json")), key=lambda x: -x["goal"])
+    good = found[:max(3, len(found) // 2)]
+    middle = {k: min(GRID[k], key=lambda v: abs(v - statistics.median(x["set"][k] for x in good))) for k in sorted(GRID)}
+    line("before", base)
+    res = runs([middle] + [x["set"] for x in found])
+    line(f"middle of the best  {goal(res[0]):.2f}", res[0])
+    for x, v in zip(found, res[1:]):
+        line(f"search {x['goal']:.2f} ({x['tries']} tries)", v)
+    print("MIDDLE", json.dumps(middle))
+    for x in found:
+        print(json.dumps(x))
+    keys = [k for k in middle if middle[k] != OLD[k]]     # what each part of the result is worth: left out one at a time
+    for k, v in zip(keys, runs([{**middle, k: OLD[k]} for k in keys])):
+        line(f"without {k} {middle[k]}  {goal(v):.2f}", v)

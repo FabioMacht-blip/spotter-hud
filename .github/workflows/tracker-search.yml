@@ -1,0 +1,57 @@
+# Looks for better tracker settings, on MOT17 and on the street videos at the same time (see tools/mot/score.py).
+name: Tracker search
+on:
+  push:
+    paths: [".github/workflows/tracker-search.yml"]
+  workflow_dispatch:
+env:
+  MOT_RUN: "51102370134"
+  STREET_RUN: "51105228750"
+  HOLD_RUN: "51073238153"
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: {actions: read, contents: read}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {pattern: "mot-*", path: raw/mot, run-id: "${{ env.MOT_RUN }}", github-token: "${{ github.token }}"}
+      - uses: actions/download-artifact@v4
+        with: {pattern: "street-*", path: raw/street, run-id: "${{ env.STREET_RUN }}", github-token: "${{ github.token }}"}
+      - uses: actions/download-artifact@v4
+        with: {pattern: "street-*", path: raw/holdout, run-id: "${{ env.HOLD_RUN }}", github-token: "${{ github.token }}"}
+      - run: |
+          for p in mot street holdout; do mkdir -p data/$p; for d in raw/$p/*; do n=$(basename "$d"); find "$d" -name in.json -printf '%h\n' | while read x; do mv "$x" "data/$p/${n#*-}"; done; done; done; ls data/*
+      - run: bash tools/street/build.sh "$PWD/tracker" && tar czf bench.tgz tracker data
+      - uses: actions/upload-artifact@v4
+        with: {name: bench, path: bench.tgz, retention-days: 3}
+  search:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: {n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: bench}
+      - run: |
+          tar xzf bench.tgz && python3 -m venv v && v/bin/pip install -q numpy scipy
+          v/bin/python tools/mot/score.py ./tracker data search ${{ matrix.n }} 12
+      - uses: actions/upload-artifact@v4
+        with: {name: "best-${{ matrix.n }}", path: "best-*.json", retention-days: 3}
+  final:
+    needs: search
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: bench}
+      - uses: actions/download-artifact@v4
+        with: {pattern: "best-*", path: found}
+      - run: |
+          tar xzf bench.tgz && python3 -m venv v && v/bin/pip install -q numpy scipy
+          v/bin/python tools/mot/score.py ./tracker data final found | tee "$GITHUB_STEP_SUMMARY"

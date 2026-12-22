@@ -43,25 +43,6 @@ struct Kalman1D {
     }
 }
 
-/// Short-lived appearance signature (4×4 grid of average colours) used to give an object its old ID
-/// back after it was hidden for a few seconds. Kept only in memory, for at most 10 s.
-struct Appearance {
-    var cells: [Float]     // 48 values 0…1
-
-    func similarity(_ o: Appearance) -> Float {
-        guard cells.count == o.cells.count, !cells.isEmpty else { return 0 }
-        var d: Float = 0
-        for i in cells.indices { d += abs(cells[i] - o.cells[i]) }
-        return 1 - d / Float(cells.count) * 3   // mean difference of 0.1 per channel → 0.7
-    }
-
-    /// `keep`: share of the old picture. Unsure finds (somebody half hidden) change it only a little.
-    mutating func blend(_ o: Appearance, keep: Float = 0.7) {
-        guard cells.count == o.cells.count else { self = o; return }
-        for i in cells.indices { cells[i] = cells[i] * keep + o.cells[i] * (1 - keep) }
-    }
-}
-
 /// Box drawn in debug mode for a candidate that is not shown (yet).
 struct DebugBox: Identifiable, Equatable {
     let id: Int
