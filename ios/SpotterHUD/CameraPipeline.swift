@@ -104,8 +104,6 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private var exposure = ExposureControl()
     private var limitedExposure = false
     private var lastExposureTS: Double = 0
-    private var boostPool: CVPixelBufferPool?
-    private var boostPoolSize = CGSize.zero
     private weak var captureDevice: AVCaptureDevice?
     private var lastZones: [Zone] = []
     // LiDAR (Pro models, opt-in)
@@ -462,7 +460,6 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         let poseEvery = lean ? 4 : 3
         let doPose = frameIndex % poseEvery == 1 && tracker.tracks.contains { $0.kind == .person && $0.hits >= 3 }
         if doPose { requests.append(poseRequest) }
-        // Night: detect on a brightened, denoised copy (the models see much more in it).
         let raw = CIImage(cvPixelBuffer: pb)
         // Camera pan since the last frame: boxes, joints and masks move along before anything else happens.
         let pan = cameraMotion.update(smallGray(raw, size: size))
@@ -480,10 +477,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                 (old.time, old.dets.map { Detection(rect: $0.rect.offsetBy(dx: pan.dx, dy: pan.dy), label: $0.label, conf: $0.conf) })
             }
         }
-        var detPB = pb
-        var boosted = false
-        if night, flags.autoNight, let b = boost(raw, size: size) { detPB = b; boosted = true }
-        let handler = VNImageRequestHandler(cvPixelBuffer: detPB, orientation: .up, options: [:])
+        let handler = VNImageRequestHandler(cvPixelBuffer: pb, orientation: .up, options: [:])
         let t0 = CACurrentMediaTime()
         let fullReq = doFull ? detectRequest : nil, tileReq = doTile ? tileRequest : nil
         var detReqs: [VNRequest] = []
@@ -547,8 +541,8 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         var changed = false
         if doMask || doPose { changed = verifyPeople(useHumans: doMask, usePose: doPose) || changed }
         changed = verifyObjects(handler: handler, size: size) || changed
-        let original = boosted ? CIImage(cvPixelBuffer: detPB) : raw
-        updateAppearances(original, size: size, time: ts)
+        let original = night && flags.autoNight ? brightened(raw) : raw
+        updateAppearances(raw, size: size, time: ts)
         if frameIndex % 10 == 0 { describePeople(image: original, size: size) }
         attachAccessories(all, time: ts)
         if doPose { assignPoses(time: ts) }
@@ -774,35 +768,18 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         d.unlockForConfiguration()
     }
 
-    /// Brightened and denoised copy of the frame in a reusable pixel buffer.
-    private func boost(_ image: CIImage, size: CGSize) -> CVPixelBuffer? {
-        if boostPool == nil || boostPoolSize != size {
-            let attrs: [String: Any] = [
-                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-                kCVPixelBufferWidthKey as String: Int(size.width),
-                kCVPixelBufferHeightKey as String: Int(size.height),
-                kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any],
-            ]
-            var pool: CVPixelBufferPool?
-            CVPixelBufferPoolCreate(nil, nil, attrs as CFDictionary, &pool)
-            boostPool = pool
-            boostPoolSize = size
-        }
+    /// Brightened and denoised picture for the screen. The detector works on the raw picture:
+    /// measured with tools/night_benchmark.py, brightening does not help it.
+    private func brightened(_ image: CIImage) -> CIImage {
         let gain = NightCurve.gain(mean: meanEMA)
         if gain != cubeGain {
             cubeGain = gain
             cubeData = NightCurve.cube(gain: gain)
         }
-        guard let pool = boostPool else { return nil }
-        var out: CVPixelBuffer?
-        CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out)
-        guard let buf = out else { return nil }
-        let bright = image
+        return image
             .applyingFilter("CINoiseReduction", parameters: ["inputNoiseLevel": 0.03, "inputSharpness": 0.5])
             .applyingFilter("CIColorCube", parameters: ["inputCubeDimension": 32, "inputCubeData": cubeData])
             .cropped(to: image.extent)
-        ciContext.render(bright, to: buf)
-        return buf
     }
 
     /// Colour signature (4×4 average colours) for re-identification, a few tracks per frame.

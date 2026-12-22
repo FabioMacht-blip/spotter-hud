@@ -20,8 +20,8 @@ enum Plausibility {
 
         switch label {
         case "traffic light":
-            // Upright and small; a square, glowing thing is a sign.
-            return (!cut && h / w < 1.35) || r.height > 0.5
+            // A big square, glowing thing is a sign. Small ones may look square (far away, seen from the side).
+            return (!cut && h / w < 1.35 && r.width > 0.08) || r.height > 0.5
         case "car", "truck", "bus":
             return !cut && !(0.45...5).contains(w / h)
         case "airplane", "kite":

@@ -138,6 +138,7 @@ expect("yellow sign as traffic light is dropped", odd("traffic light", 0.61, 0.3
 expect("own bonnet while driving is dropped", odd("car", 0.1, 0.7, 0.8, 0.29, speed: 12))
 expect("airplane on the ground is dropped", odd("airplane", 0.3, 0.6, 0.2, 0.05, horizon: 0.45))
 expect("airplane in the sky stays", !odd("airplane", 0.3, 0.1, 0.2, 0.05, horizon: 0.45))
+expect("far traffic light seen from the side stays", !odd("traffic light", 0.6, 0.3, 0.03, 0.018))
 expect("traffic light stays", !odd("traffic light", 0.6, 0.3, 0.05, 0.07))
 expect("car stays", !odd("car", 0.4, 0.5, 0.3, 0.12, speed: 12))
 expect("near car cut by one side stays", !odd("car", 0, 0.4, 0.7, 0.35))

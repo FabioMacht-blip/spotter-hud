@@ -58,7 +58,7 @@ def implausible(label, b, W, H):  # keep in step with ios/SpotterHUD/Plausibilit
     w, h = b[2] - b[0], b[3] - b[1]
     cut = b[0] < .01 * W or b[2] > .99 * W or b[1] < .01 * H or b[3] > .99 * H
     if label == "traffic light":
-        return (not cut and h / w < 1.35) or h > .5 * H
+        return (not cut and h / w < 1.35 and w > .08 * W) or h > .5 * H
     if label in VEH and not cut:
         return not .45 <= w / h <= 5
     return False
@@ -83,6 +83,7 @@ names = set(CLASSES.values())
 
 def run(title, ids, make, rules=False):
     tp = fp = n = dropT = dropF = 0
+    drops = defaultdict(lambda: [0, 0])
     for i in ids:
         img = cv2.imread(str(files[i])).astype(np.float32)
         x = make(i, img)
@@ -101,13 +102,13 @@ def run(title, ids, make, rules=False):
             if not hit and any(same(l, t[0]) and iou(b, t[1]) > .1 for t in crowd):
                 continue
             if rules and implausible(l, b, W, H):
-                dropT += hit; dropF += not hit
+                dropT += hit; dropF += not hit; drops[l][hit] += 1
                 continue
             if hit:
                 used.add(best[1]); tp += 1
             else:
                 fp += 1
-    extra = f"   rules dropped {dropF} false and {dropT} true boxes" if rules else ""
+    extra = f"   rules dropped {dropF} false and {dropT} true boxes {dict(drops)}" if rules else ""
     print(f"{title:34s} found {100 * tp / n:5.1f} %   wrong {100 * fp / max(1, tp + fp):5.1f} %   ({tp}/{n}, {fp} false){extra}", flush=True)
 
 
