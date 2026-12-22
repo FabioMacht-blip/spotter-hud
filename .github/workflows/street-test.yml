@@ -1,0 +1,58 @@
+# Runs the app's detector and its real tracker over freely licensed street videos (Wikimedia Commons).
+name: Street test
+on:
+  push:
+    paths: ["tools/street/**", ".github/workflows/street-test.yml", "ios/SpotterHUD/ObjectTracker.swift", "ios/SpotterHUD/Plausibility.swift", "ios/SpotterHUD/CameraMotion.swift"]
+  workflow_dispatch:
+jobs:
+  detect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - {id: tokyo, start: 5, centre: 0.5, file: "Shibuya Crossing, Tokyo, Japan (video).webm"}
+          - {id: toronto, start: 10, centre: 0.5, file: "DiagonalCrosswalkYongeDundas.webm"}
+          - {id: singapore, start: 1, centre: 0.5, file: "Scramble Crossing at Robinson Road in Singapore - September 2022.webm"}
+          - {id: cebu, start: 5, centre: 0.5, file: "Traffic situation in Mango Avenue Cebu City.webm"}
+          - {id: tyumen-winter, start: 5, centre: 0.5, file: "Strato Odesskaja (Tjumeno) 2020-12-01.webm"}
+          - {id: tyumen-fog, start: 5, centre: 0.5, file: "Aŭtuna nebulo en strato Melnikaite (Tjumeno).webm"}
+          - {id: tyumen-crossing, start: 5, centre: 0.5, file: "Kruciĝo de stratoj Respubliko kaj Orĝonikidze (Tjumeno).webm"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - name: Install
+        run: |
+          pip install -q "torch==2.7.1" "torchvision==0.22.1" --index-url https://download.pytorch.org/whl/cpu
+          pip install -q "numpy<2.3" ultralytics
+      - name: Detect
+        env: {FILE: "${{ matrix.file }}"}
+        run: python tools/street/detect.py "$FILE" ${{ matrix.start }} ${{ matrix.centre }} "out/${{ matrix.id }}"
+      - uses: actions/upload-artifact@v4
+        with: {name: "street-${{ matrix.id }}", path: out, retention-days: 7}
+  track:
+    needs: detect
+    if: always()
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {pattern: "street-*", path: street, merge-multiple: true}
+      - name: Track with the app's code and report
+        run: |
+          mkdir -p b && sed 's/^import UIKit$/import AppKit\ntypealias UIImage = NSImage/' ios/SpotterHUD/Models.swift > b/Models.swift
+          swiftc -O b/Models.swift ios/SpotterHUD/{ObjectTracker,Plausibility,CameraMotion}.swift tools/street/main.swift -o b/street
+          for d in street/*/; do b/street "$d"; done
+          python3 -m venv v && v/bin/pip install -q pillow
+          v/bin/python tools/street/report.py street | tee street/report.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: street-report
+          path: |
+            street/*.jpg
+            street/report.txt
+          retention-days: 14

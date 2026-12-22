@@ -1,0 +1,34 @@
+// Street test, step 2: feeds recorded detections through the app's own tracker (real source files).
+// Apple's extra checks need the phone; here they count as passed, so the app itself shows fewer boxes than this.
+import AppKit
+import Foundation
+
+let dir = URL(fileURLWithPath: CommandLine.arguments[1])
+let root = try! JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("in.json"))) as! [String: Any]
+let gray = [UInt8](try! Data(contentsOf: dir.appendingPathComponent("gray.bin")))
+let tracker = ObjectTracker()
+var motion = CameraMotion()
+let n = CameraMotion.w * CameraMotion.h
+var out: [[String: Any]] = []
+
+func json(_ r: CGRect) -> [Double] { [Double(r.minX), Double(r.minY), Double(r.width), Double(r.height)] }
+
+for (i, f) in (root["frames"] as! [[String: Any]]).enumerated() {
+    let pan = motion.update(gray[(i * n)..<((i + 1) * n)].map { Float($0) / 255 })
+    tracker.moveScene(dx: Double(pan.dx), dy: Double(pan.dy))
+    let dets = (f["dets"] as! [[String: Any]]).map { d -> Detection in
+        let r = (d["rect"] as! [NSNumber]).map { CGFloat(truncating: $0) }
+        return Detection(rect: CGRect(x: r[0], y: r[1], width: r[2], height: r[3]), label: d["label"] as! String,
+                         conf: (d["conf"] as! NSNumber).floatValue)
+    }
+    let t = (f["t"] as! NSNumber).doubleValue + 1
+    let tile = CGRect(x: 0.2, y: 0.22, width: 0.6, height: 0.6)
+    for x in tracker.tracks where x.hits >= 3 { x.verified = true }
+    let shown = tracker.update(ObjectTracker.merge(dets), time: t, dt: 1.0 / 15, focalPx: 1000, frameHeightPx: 1280, frameWidthPx: 720,
+                               egoSpeed: nil, coverage: (f["full"] as! Bool) ? CGRect(x: 0, y: 0, width: 1, height: 1) : tile)
+    out.append(["shown": shown.map { ["id": $0.id, "label": $0.label, "rect": json($0.rect), "conf": Double($0.conf)] as [String: Any] },
+                // Confident boxes that only the shape rules keep off the screen.
+                "odd": tracker.tracks.filter { $0.odd && $0.hits >= 4 && $0.misses == 0 && $0.meanConf >= ObjectTracker.showConf[$0.label, default: 0.6] }
+                    .map { ["label": $0.label, "rect": json($0.rect)] as [String: Any] }])
+}
+try! JSONSerialization.data(withJSONObject: out).write(to: dir.appendingPathComponent("out.json"))
