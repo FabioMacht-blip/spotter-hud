@@ -1,0 +1,36 @@
+# Trains the face finder for the privacy masks (only finds faces to cover them, recognises nobody). Takes about five hours.
+name: Train face finder
+on:
+  push:
+    branches: ["exp/tracker"]
+    paths: ["tools/faces/data.py", "tools/faces/train.py", ".github/workflows/train-faces.yml"]
+  workflow_dispatch:
+jobs:
+  train:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: |
+          pip install -q "torch==2.7.1" "torchvision==0.22.1" --index-url https://download.pytorch.org/whl/cpu
+          pip install -q "numpy<2.3" ultralytics fiftyone onnx onnxslim
+      - run: python tools/faces/data.py data 9000 2>&1 | grep -vE "it/s|samples/s|%"
+      # The whole way once in small: a mistake at the end must show up now and not after hours.
+      - name: Rehearsal
+        run: |
+          python tools/faces/train.py data trial 0 0.01 2>&1 | tail -4
+          python -c "from ultralytics import YOLO; YOLO('trial/faces.pt').export(format='onnx', imgsz=[1024, 576], simplify=True)" && rm -rf trial
+      - run: python tools/faces/train.py data final 4.5
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: face-weights, path: final/faces.pt, retention-days: 30}
+      - run: |
+          python -c "
+          from ultralytics import YOLO
+          b = YOLO('final/faces.pt').val(data='data/data.yaml', imgsz=1024, device='cpu', plots=False).box
+          print('RESULT AP50', b.map50, 'AP', b.map, 'precision', b.mp, 'recall', b.mr)
+          YOLO('final/faces.pt').export(format='onnx', imgsz=[1024, 576], simplify=True)"
+      - uses: actions/upload-artifact@v4
+        with: {name: face-finder, path: "final/faces.*", retention-days: 30}
