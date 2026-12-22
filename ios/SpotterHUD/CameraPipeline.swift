@@ -1351,9 +1351,10 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         if maskHistory.count > 3 { maskHistory.removeFirst() }
     }
 
-    /// Minimum confidence of the plate finder, chosen on 700 pictures it never saw (tools/plates/check.py): three of four
-    /// plates in a single look (each vehicle is looked at again and again), 12 needless small patches per 100 vehicles.
-    static let plateConf = 0.2
+    /// Minimum confidence of the plate finder, chosen on 700 pictures it never saw (tools/plates/check.py): 77 of 100 plates in a
+    /// single look (each vehicle is looked at again and again), 11 needless small patches per 100 vehicles. The finder before the
+    /// night training needed 0.2 and had 75 and 12; at 0.15 the new one has 75 and 7.
+    static let plateConf = 0.1
     /// Minimum confidence of the own face finder.
     static let faceConf = 0.3
 
