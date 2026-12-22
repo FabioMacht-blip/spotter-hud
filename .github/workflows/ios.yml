@@ -1,4 +1,4 @@
-# Builds an unsigned SpotterHUD.ipa on a GitHub macOS runner.
+# Builds an unsigned SpotterHUD.ipa on GitHub's Macs.
 # Download it from the run's "Artifacts" section and install it with Sideloadly.
 name: iOS build (unsigned IPA)
 
@@ -14,128 +14,79 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The conversion runs on Linux: PyTorch no longer exists for Intel Macs. The Mac only compiles the result.
-  handheld:
+  # All conversions run on Linux: Macs are often all taken, and PyTorch no longer exists for Intel Macs.
+  models:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
         id: cache
         with:
-          path: handheld.mlpackage
-          key: handheld-mlpackage-${{ hashFiles('tools/weapons/export.py') }}
+          path: packages
+          key: models-${{ hashFiles('tools/weapons/export.py', 'tools/models/**') }}-v1
       - uses: actions/setup-python@v5
         if: steps.cache.outputs.cache-hit != 'true'
         with:
           python-version: "3.11"
-      - name: Weapon and hand-held object finder → Core ML
+      - name: Tools
         if: steps.cache.outputs.cache-hit != 'true'
+        # coremltools only supports older PyTorch/NumPy releases; newer ones break the conversion.
         run: |
           pip install -q "torch==2.7.1" "torchvision==0.22.1" --index-url https://download.pytorch.org/whl/cpu
           pip install -q "numpy<2.3" "coremltools==9.0" ultralytics "git+https://github.com/ultralytics/CLIP.git"
-          python tools/weapons/export.py
-      - run: du -sh handheld.mlpackage && tar cf handheld.tar handheld.mlpackage
+      # Input 1024x576 (portrait 9:16, like the camera image): nothing gets squashed and far objects stay
+      # big enough. YOLO11m = accurate model, YOLO11s = fallback for older iPhones.
+      - name: Object finders, weapon and hand-held object finder, plate finder
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p packages
+          python tools/weapons/export.py && mv handheld.mlpackage packages/
+          python - <<'PY'
+          import shutil
+          from ultralytics import YOLO
+          for name, out in (("yolo11m", "detector"), ("yolo11s", "detector_fast")):
+              YOLO(name + ".pt").export(format="coreml", nms=True, imgsz=[1024, 576])
+              shutil.move(name + ".mlpackage", f"packages/{out}.mlpackage")
+          shutil.copy("tools/models/plates.pt", "plates.pt")
+          YOLO("plates.pt").export(format="coreml", nms=True, imgsz=[384, 640])
+          shutil.move("plates.mlpackage", "packages/plates.mlpackage")
+          PY
+      - run: du -sh packages/* && tar cf packages.tar packages
       - uses: actions/upload-artifact@v4
         with:
-          name: handheld-model
-          path: handheld.tar
+          name: models
+          path: packages.tar
           retention-days: 3
 
+  # Three kinds of Macs, because GitHub often has none free of one kind. Any of the three files works.
   build:
-    needs: handheld
-    runs-on: macos-15
+    needs: models
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26, macos-15-intel]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Cache Core ML models
-        id: model-cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            ios/Models/detector.mlmodelc
-            ios/Models/detector_fast.mlmodelc
-          key: yolo11ms-coreml-nms-1024x576-v1
-
-      # Input 1024x576 (portrait 9:16, like the camera image): nothing gets squashed and far objects stay
-      # big enough. YOLO11m = accurate model, YOLO11s = fallback for older iPhones.
-      - name: Export YOLO11m and YOLO11s to Core ML (with NMS) and compile them
-        if: steps.model-cache.outputs.cache-hit != 'true'
-        working-directory: ios/Models
+      - name: Newest Xcode
         run: |
-          python -m pip install --upgrade pip
-          # coremltools only supports older PyTorch/NumPy releases; newer ones break the conversion.
-          pip install "torch==2.7.1" "torchvision==0.22.1" "numpy<2.3" "coremltools==9.0" ultralytics
-          python - <<'PY'
-          from ultralytics import YOLO
-          for name in ("yolo11m", "yolo11s"):
-              YOLO(name + ".pt").export(format="coreml", nms=True, imgsz=[1024, 576])
-          PY
-          xcrun coremlcompiler compile yolo11m.mlpackage .
-          xcrun coremlcompiler compile yolo11s.mlpackage .
-          rm -rf detector.mlmodelc detector_fast.mlmodelc
-          mv yolo11m.mlmodelc detector.mlmodelc
-          mv yolo11s.mlmodelc detector_fast.mlmodelc
-          rm -rf *.mlpackage *.pt
-          ls -la
+          X=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1); sudo xcode-select -s "$X"; xcodebuild -version
 
-      # Without it the app would know no weapons at all, so a missing model stops the build.
       - uses: actions/download-artifact@v4
         with:
-          name: handheld-model
-          path: hand
-      - name: Weapon and hand-held object finder
+          name: models
+          path: m
+      # Without one of them the app would be blind for something, so a missing model stops the build.
+      - name: Compile the models
         run: |
-          tar xf hand/handheld.tar -C hand
-          xcrun coremlcompiler compile hand/handheld.mlpackage ios/Models/Extra/
-          test -f ios/Models/Extra/handheld.mlmodelc/coremldata.bin
-          du -sh ios/Models/Extra/handheld.mlmodelc
-
-      # Optional: own weapon model trained with tools/train_weapons.ipynb and attached to the
-      # GitHub release "weapon-model" as weapons.pt. Without it this step does nothing.
-      - name: Own weapon model (optional)
-        continue-on-error: true
-        timeout-minutes: 15
-        env:
-          GH_TOKEN: ${{ github.token }}
-        working-directory: ios/Models/Extra
-        run: |
-          if ! gh release download weapon-model -p weapons.pt -R "$GITHUB_REPOSITORY"; then
-            echo "No trained weapon model yet"; exit 0
-          fi
-          pip install "torch==2.7.1" "torchvision==0.22.1" "numpy<2.3" "coremltools==9.0" ultralytics
-          python -c "from ultralytics import YOLO; YOLO('weapons.pt').export(format='coreml', nms=True, imgsz=[800, 448])"
-          xcrun coremlcompiler compile weapons.mlpackage .
-          ls -la
-
-      - name: Cache plate finder
-        id: plate-cache
-        uses: actions/cache@v4
-        with:
-          path: ios/Models/Extra/plates.mlmodelc
-          key: plates-coreml-384x640-${{ hashFiles('tools/models/plates.pt') }}
-
-      # Own small plate finder (YOLO11n trained on Open Images V7 with .github/workflows/train-plates.yml).
-      - name: Export plate finder
-        if: steps.plate-cache.outputs.cache-hit != 'true' && hashFiles('tools/models/plates.pt') != ''
-        timeout-minutes: 15
-        run: |
-          pip install "torch==2.7.1" "torchvision==0.22.1" "numpy<2.3" "coremltools==9.0" ultralytics
-          mkdir -p /tmp/plates && cp tools/models/plates.pt /tmp/plates/
-          python -c "from ultralytics import YOLO; YOLO('/tmp/plates/plates.pt').export(format='coreml', nms=True, imgsz=[384, 640])"
-          xcrun coremlcompiler compile /tmp/plates/plates.mlpackage ios/Models/Extra/
-          ls -la ios/Models/Extra
-
-      - name: Check optional model folder
-        working-directory: ios/Models/Extra
-        run: |
-          find . -mindepth 1 -maxdepth 1 ! -name '*.mlmodelc' ! -name .gitkeep -exec rm -rf {} +
-          du -sh . && ls -la
+          tar xf m/packages.tar -C m
+          mkdir -p ios/Models/Extra
+          for x in detector detector_fast; do xcrun coremlcompiler compile m/packages/$x.mlpackage ios/Models/; test -f ios/Models/$x.mlmodelc/coremldata.bin; done
+          for x in handheld plates; do xcrun coremlcompiler compile m/packages/$x.mlpackage ios/Models/Extra/; test -f ios/Models/Extra/$x.mlmodelc/coremldata.bin; done
+          du -sh ios/Models/*.mlmodelc ios/Models/Extra/*.mlmodelc
 
       - name: Generate Xcode project
         working-directory: ios
@@ -159,6 +110,6 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: SpotterHUD-ipa
+          name: SpotterHUD-ipa-${{ matrix.os }}
           path: ios/SpotterHUD.ipa
           retention-days: 14

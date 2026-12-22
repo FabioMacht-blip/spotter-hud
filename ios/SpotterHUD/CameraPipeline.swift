@@ -650,8 +650,8 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         }
 
         // 4. Privacy masks: plates (own finder, plus text on vehicles), faces, heads of people
-        if let req = plateRequest { findPlates(req, handler: handler, time: ts, width: width) }
-        if doMask { updateMasks(snaps, people: all.filter { $0.label == "person" }.map { $0.rect }, handler: handler) }
+        if let req = plateRequest { findPlates(req, handler: handler, time: ts, frame: size) }
+        if doMask { updateMasks(snaps, people: all.filter { $0.label == "person" }.map { $0.rect }, frame: size, handler: handler) }
         var masks = maskHistory.flatMap { $0 } + plateMasks(time: ts)
         let faceMasks = masks.filter { $0.round }.map { $0.rect }
         // Shown people first; then hidden second boxes, but only where no head is masked yet
@@ -1282,7 +1282,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         }
     }
 
-    private func updateMasks(_ snaps: [TrackSnapshot], people: [CGRect], handler: VNImageRequestHandler) {
+    private func updateMasks(_ snaps: [TrackSnapshot], people: [CGRect], frame: CGSize, handler: VNImageRequestHandler) {
         var rects: [PrivacyMask] = []
         // Every candidate counts as a person here, shown or not: a real face must never lose its mask.
         let near = people + tracker.tracks.filter { $0.kind == .person }.map { $0.rect }
@@ -1307,13 +1307,17 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         for r in faces {
             rects.append(PrivacyMask(rect: r.insetBy(dx: -r.width * 0.25, dy: -r.height * 0.3)))
         }
-        // Text on any vehicle-like box (also unconfirmed ones) counts as a plate.
+        // Text on any vehicle-like box (also unconfirmed ones) counts as a plate; with the own plate finder only text that
+        // has the size, shape and place of a plate, not the writing on a van.
         let vehicles = tracker.tracks.filter { $0.kind == .vehicle }.map { $0.rect.insetBy(dx: -0.02, dy: -0.02) }
         var plateCount = 0
         for t in textRequest.results ?? [] {
             let r = Self.topLeft(t.boundingBox)
             let c = CGPoint(x: r.midX, y: r.midY)
-            if vehicles.contains(where: { $0.contains(c) }) {
+            let shape = r.width * frame.width / max(r.height * frame.height, 1)
+            if vehicles.contains(where: { v in
+                v.contains(c) && (plateRequest == nil || (r.width < v.width * 0.4 && shape > 1.6 && shape < 8 && c.y > v.minY + v.height * 0.35))
+            }) {
                 rects.append(PrivacyMask(rect: r.insetBy(dx: -r.width * 0.25, dy: -r.height * 0.4), round: false))
                 plateCount += 1
             }
@@ -1324,29 +1328,38 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         if maskHistory.count > 3 { maskHistory.removeFirst() }
     }
 
-    /// Minimum confidence of the plate finder (chosen on test pictures, see tools/plate_eval.py).
-    static let plateConf = 0.25
+    /// Minimum confidence of the plate finder, chosen on 700 pictures it never saw (tools/plates/check.py): three of four
+    /// plates in a single look (each vehicle is looked at again and again), 12 needless small patches per 100 vehicles.
+    static let plateConf = 0.2
+
+    /// The vehicle with a little room, widened to the shape of the model's input: a squashed picture costs finds.
+    static func plateArea(_ v: CGRect, frame: CGSize) -> CGRect {
+        var w = v.width * 1.12, h = v.height * 1.12
+        let shape = 640.0 / 384 * frame.height / frame.width       // width : height in shares of the picture
+        if w / h < shape { w = min(1, h * shape) } else { h = min(1, w / shape) }
+        w = min(1, w); h = min(1, h)
+        return CGRect(x: min(1 - w, max(0, v.midX - w / 2)), y: min(1 - h, max(0, v.midY - h / 2)), width: w, height: h)
+    }
 
     /// Looks for plates on one or two vehicles per frame, the one checked longest ago first.
-    private func findPlates(_ req: VNCoreMLRequest, handler: VNImageRequestHandler, time: Double, width: Int) {
+    private func findPlates(_ req: VNCoreMLRequest, handler: VNImageRequestHandler, time: Double, frame: CGSize) {
         let alive = Set(tracker.tracks.map { $0.id })
         plates = plates.filter { alive.contains($0.key) }
         // A plate is unreadable on cars narrower than ~40 px; there is nothing to mask.
         let cars = tracker.tracks
             .filter { $0.kind == .vehicle && !$0.rejected && $0.hits >= 2 && $0.misses <= 2
-                && Double($0.rect.width) * Double(width) >= 40 }
+                && $0.rect.width * frame.width >= 40 }
             .sorted { (plates[$0.id]?.checked ?? -10, -$0.area) < (plates[$1.id]?.checked ?? -10, -$1.area) }
         for v in cars.prefix(heavy ? 1 : 2) {
-            let roi = v.rect.insetBy(dx: -v.rect.width * 0.06, dy: -v.rect.height * 0.06)
-                .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
-            guard !roi.isNull, roi.width > 0.01, roi.height > 0.01 else { continue }
+            let roi = Self.plateArea(v.rect, frame: frame)
+            guard roi.width > 0.01, roi.height > 0.01 else { continue }
             req.regionOfInterest = CGRect(x: roi.minX, y: 1 - roi.maxY, width: roi.width, height: roi.height)
             try? handler.perform([req])
             let found = Self.detections(req.results).compactMap { d -> CGRect? in
                 let r = CGRect(x: roi.minX + d.rect.minX * roi.width, y: roi.minY + d.rect.minY * roi.height,
                                width: d.rect.width * roi.width, height: d.rect.height * roi.height)
-                // A plate is small compared with its vehicle.
-                guard r.width < v.rect.width * 0.6, r.height < v.rect.height * 0.5 else { return nil }
+                // A plate is small compared with its vehicle, and on it: the area may show parts of the next one.
+                guard v.rect.insetBy(dx: -v.rect.width * 0.06, dy: -v.rect.height * 0.06).contains(CGPoint(x: r.midX, y: r.midY)), r.width < v.rect.width * 0.6, r.height < v.rect.height * 0.5 else { return nil }
                 return CGRect(x: (r.minX - v.rect.minX) / v.rect.width, y: (r.minY - v.rect.minY) / v.rect.height,
                               width: r.width / v.rect.width, height: r.height / v.rect.height)
             }

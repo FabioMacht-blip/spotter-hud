@@ -39,7 +39,7 @@ check(p.entities.isEmpty, "gone after ten seconds")
 p = LagePicture()
 for i in 0..<60 { let t = Double(i) * 0.15; step([track(2, x: 0.5, d: 5 + 1.5 * t)], 0, t) }
 check(abs(p.entities[0].speed - 1.5) < 0.2, String(format: "walking speed %.2f m/s", p.entities[0].speed))
-check(p.range == 20, "scale \(p.range)")
+check(p.range == 50, "scale \(p.range) for somebody 18 m away with a tenth of room")
 // Driving past something that stands: it stays where it is.
 p = LagePicture()
 for i in 0..<20 { let t = Double(i) * 0.15; step([track(3, x: 0.5, d: 60 - 10 * t)], 0, t, speed: 10, course: 0) }

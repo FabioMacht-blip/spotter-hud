@@ -1,8 +1,6 @@
 # Tracker benchmark with human ground truth (MOT17), step 2: the app's tracker on the recorded detections, without new detection.
 name: MOT tracking
 on:
-  push:
-    paths: ["tools/mot/score.py", ".github/workflows/mot-track.yml"]
   workflow_dispatch:
 env:
   MOT_RUN: "51102370134"
@@ -19,7 +17,7 @@ jobs:
         run: |
           mkdir -p b && for d in mot/mot-*; do find $d -name in.json -printf '%h\n' | while read x; do mkdir -p seq; mv "$x" "seq/${d#mot/mot-}"; done; done; ls seq
           sed '/^struct FrameOutput/,$d' ios/SpotterHUD/Models.swift > b/Models.swift
-          cp ios/SpotterHUD/{ObjectTracker,Plausibility,CameraMotion,SecurityEngine,WeaponEvidence}.swift tools/street/main.swift b/
+          cp ios/SpotterHUD/{ObjectTracker,RangeModel,Plausibility,CameraMotion,SecurityEngine,WeaponEvidence}.swift tools/street/main.swift b/
           sed -i '/^import \(UIKit\|CoreGraphics\|Accelerate\)$/d' b/*.swift
           for f in b/*.swift; do sed -i '1i import Foundation' $f; done
           echo 'struct CGVector: Equatable { var dx: CGFloat; var dy: CGFloat; init(dx: CGFloat, dy: CGFloat) { self.dx = dx; self.dy = dy }; init(dx: Double, dy: Double) { self.dx = CGFloat(dx); self.dy = CGFloat(dy) }; static let zero = CGVector(dx: CGFloat(0), dy: CGFloat(0)) }' >> b/Models.swift

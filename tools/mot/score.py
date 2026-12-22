@@ -5,6 +5,7 @@ Settings are only ever chosen on the TUNE sequences. CHECK is looked at to see w
 Usage: score.py <tracker program> <folder with the sequences> ablation
        score.py <tracker program> <folder> search <number> <minutes>    (climbs from a random start, writes best-<number>.json)
        score.py <tracker program> <folder> final <folder with best-*.json>
+       score.py <tracker program> <folder> compare    (a few hand-made sets, with how often a box flickers)
 """
 import json
 import os
@@ -70,7 +71,8 @@ def score(frames):
     align = pot / np.maximum(gc[:, None] + tc[None] - pot, 1e-9)
     hit = np.zeros((len(ALPHA), G, T))
     tp, fp, fn, sw, last = 0, 0, 0, 0, {}
-    for g, t, o in F:
+    there, blink = {}, 0                                  # box gone for less than about a second and back: flicker
+    for step, (g, t, o) in enumerate(F):
         if g and t:
             a, b = lsa(-align[np.ix_(g, t)] * o)
             for x, y in zip(a, b):
@@ -84,6 +86,8 @@ def score(frames):
                     n += 1
                     sw += last.get(g[x], t[y]) != t[y]
                     last[g[x]] = t[y]
+                    blink += 1 < step - there.get(g[x], step) <= 10
+                    there[g[x]] = step
         else:
             n = 0
         tp += n; fp += len(t) - n; fn += len(g) - n
@@ -97,7 +101,7 @@ def score(frames):
     idtp = (N + M - c[a, b].sum()) / 2
     return {"HOTA": 100 * np.sqrt(det * ass).mean(), "DetA": 100 * det.mean(), "AssA": 100 * ass.mean(), "IDF1": 100 * 2 * idtp / max(1, N + M),
             "MOTA": 100 * (1 - (fp + fn + sw) / max(1, N)), "found": 100 * tp / max(1, N), "wrong": 100 * fp / max(1, tp + fp),
-            "switch": 1000 * sw / max(1, N)}
+            "switch": 1000 * sw / max(1, N), "blink": 1000 * blink / max(1, N)}
 
 
 def one(job):
@@ -116,7 +120,7 @@ def runs(cfgs):
 
 run = lambda cfg: runs([cfg])[0]
 pool = ProcessPoolExecutor(os.cpu_count())
-KEYS = ("HOTA", "DetA", "AssA", "IDF1", "MOTA", "found", "wrong", "switch")
+KEYS = ("HOTA", "DetA", "AssA", "IDF1", "MOTA", "found", "wrong", "switch", "blink")
 mean = lambda res, part, k: float(np.mean([v[k] for d, v in res.items() if d.name[:2] in part]))
 def line(name, res):
     t = "  |  ".join(" ".join(f"{mean(res, p, k):6.1f}" for k in KEYS) for p in (TUNE, CHECK))
@@ -132,6 +136,19 @@ if mode == "ablation":
                     ("+ sure finds first 0.5", {"firstConf": .5}), ("+ best assignment", {"optimal": 1}), ("+ unsure moves less", {"confNoise": 1}))
     names = ["before"] + [n for n, _ in tests] + ["all defaults of the app"]
     for name, r in zip(names, runs([OLD] + [{**OLD, **c} for _, c in tests] + [{}])):
+        line(name, r)
+elif mode == "compare":
+    M = {"agility": .2, "colours": .3, "confNoise": 3, "direction": 0, "firstConf": .4, "keepLost": 1, "keepShown": 1, "keepStill": 2, "minHits": 3, "posNoise": .08,
+         "recover": 0, "reupdate": 0, "sameLook": .9, "scaled": 1, "showScale": 1.1, "sizeCoast": .8, "sizeNoise": .05, "slowdown": 1, "steadyHits": 10,
+         "steadyRatio": .6, "steadyShow": .24, "wholeInTile": 0, "optimal": 0}
+    tests = [("before", OLD), ("middle, no direction", M)] + [
+        (f"shown {a}, still {b}, lost {c}", {**M, "keepShown": a, "keepStill": b, "keepLost": c})
+        for a, b, c in ((1, 3, 2), (2, 2, 1), (2, 3, 1), (2, 3, 2), (3, 3, 2), (3, 5, 2), (4, 5, 2))] + [
+        ("shown 2, still 3, 4 finds", {**M, "keepShown": 2, "keepStill": 3, "minHits": 4}), ("shown 2, still 3, not scaled", {**M, "keepShown": 2, "keepStill": 3, "scaled": 0, "posNoise": .06}),
+        ("shown 2, still 3, slowdown .9", {**M, "keepShown": 2, "keepStill": 3, "slowdown": .9}), ("shown 2, still 3, agility .4", {**M, "keepShown": 2, "keepStill": 3, "agility": .4}),
+        ("shown 2, still 3, showScale 1", {**M, "keepShown": 2, "keepStill": 3, "showScale": 1}), ("shown 2, still 3, all at once", {**M, "keepShown": 2, "keepStill": 3, "firstConf": 0}),
+        ("shown 2, still 3, confNoise 1.5", {**M, "keepShown": 2, "keepStill": 3, "confNoise": 1.5})]
+    for (name, _), r in zip(tests, runs([c for _, c in tests])):
         line(name, r)
 else:
     grid = {"wholeInTile": [0, 1], "scaled": [0, 1], "agility": [.05, .1, .2, .4, .8, 1.6], "posNoise": [.03, .045, .06, .08, .11, .15], "sizeNoise": [.05, .1, .16, .22],
