@@ -8,6 +8,7 @@ points fewer people on the street. CHECK and holdout are looked at to see whethe
 Usage: score.py <tracker program> data compare                      before, now, and one change each
        score.py <tracker program> data search <number> <minutes>    climbs from a random start, writes best-<number>.json
        score.py <tracker program> data final <folder with best-*.json>
+       score.py <tracker program> data beats                        in which order to look at the whole picture and at enlarged parts
        score.py <tracker program> data power                        how sure this object finder really is (Tuning.confPower)
 """
 import json
@@ -115,7 +116,7 @@ group = lambda l: "vehicle" if l in ("car", "truck", "bus") else l
 
 
 def street(d, out):
-    """Per kind: found, there, wrong, shown; and short-lived boxes, all boxes. The referee looked at every eighth picture."""
+    """Per kind: found, there, wrong, shown; and short-lived boxes, all boxes. The referee looked at every seventh or eighth picture."""
     st, life = {"person": np.zeros(4), "vehicle": np.zeros(4)}, {}
     for i, (f, r) in enumerate(zip(truth[d], out)):
         for x in r["shown"]:
@@ -205,6 +206,14 @@ if mode == "power":
     tests = [1, 1.1, 1.2, 1.3, 1.45, 1.6, 1.8]
     for p, res in zip(tests, runs([{"confPower": p} for p in tests])):
         line(f"power {p:<5} {points(res):7.2f} points", res)
+    sys.exit()
+
+if mode == "beats":
+    # f whole picture, l c r enlarged part, - a look at something else (weapons, faces), which the app needs every fourth picture.
+    head()
+    tests = ["fcf-", "f-f-", "flf-frf-", "fcf-flf-fcf-frf-", "flcr", "fl-r", "fcl-fcr-", "fclr", "fcfc", "flfr", "ffff"]
+    for b, res in zip(tests, runs([{"beat": b} for b in tests])):
+        line(f"{b:18s} {points(res):7.2f}", res)
     sys.exit()
 
 if mode == "final":

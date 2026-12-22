@@ -1,7 +1,7 @@
 """Street test, step 1: a freely licensed video from Wikimedia Commons through one or more detectors.
 
-Same settings as the app: portrait picture, 1024x576, every other frame the zoom tile. Two much bigger models (YOLO11x and
-YOLO26x, 1280) look at every 8th frame as referees. Somebody has to be found only when both agree, and a box is only wrong
+Same settings as the app: portrait picture, 1024x576. Two much bigger models (YOLO11x and
+YOLO26x, 1280) look at every 7th frame as referees (not 8th: the app's order of looks repeats after 2, 4 or 8). Somebody has to be found only when both agree, and a box is only wrong
 when neither saw anything there; with one referee its own family would have an advantage.
 Usage: detect.py "<Commons file name>" <start s> <crop centre 0..1> <out dir> <id> <model>...   Writes <out dir>/<model>/<id>.
 """
@@ -17,7 +17,10 @@ import numpy as np
 from ultralytics import YOLO
 
 name, start, centre, out, ident, names = sys.argv[1], float(sys.argv[2]), float(sys.argv[3]), Path(sys.argv[4]), sys.argv[5], sys.argv[6:]
-SECONDS, FPS, TILE = 20, 15, (0.2, 0.22, 0.6, 0.6)
+SECONDS, FPS = 20, 15
+# What the phone could look at: the whole picture or an enlarged part of it (left, centre, right). All are recorded for every picture,
+# so tools/street/main.swift can try any order of them afterwards ("beat").
+VIEWS = {"f": (0, 0, 1, 1), "l": (0, 0.22, 0.6, 0.6), "c": (0.2, 0.22, 0.6, 0.6), "r": (0.4, 0.22, 0.6, 0.6)}
 (out / "pictures" / ident).mkdir(parents=True)
 head = {"User-Agent": "spotter-street-test/1.0"}
 q = "https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode(
@@ -48,7 +51,7 @@ def boxes(model, img, size, conf, part=(0, 0, 1, 1)):
     res = []
     for (x0, y0, x1, y1), c, k in zip(r.boxes.xyxy.tolist(), r.boxes.conf.tolist(), r.boxes.cls.tolist()):
         x0, x1, y0, y1 = x0 / w, x1 / w, y0 / h, y1 / h
-        if part[2] < 1 and (x0 < .008 or y0 < .008 or x1 > .992 or y1 > .992):
+        if part[2] < 1 and (x0 < .008 and part[0] > 0 or y0 < .008 or x1 > .992 and part[0] + part[2] < 1 or y1 > .992):
             continue
         res.append({"label": model.names[int(k)], "conf": round(c, 3),
                     "rect": [part[0] + x0 * part[2], part[1] + y0 * part[3], (x1 - x0) * part[2], (y1 - y0) * part[3]]})
@@ -91,12 +94,10 @@ while n < SECONDS * FPS:
         x = int(min(max(centre * w - cw / 2, 0), w - cw))
         img = img[:, x:x + cw]
     img = cv2.resize(img, (720, 1280), interpolation=cv2.INTER_AREA if img.shape[0] > 1280 else cv2.INTER_LINEAR)
-    a, b, c, d = TILE
-    ref = judge(img) if n % 8 == 0 else None
+    ref = judge(img) if n % 7 == 0 else None
     for m, net in models.items():
-        f = {"t": n / FPS, "full": n % 2 == 0}
-        f["dets"] = boxes(net, img, (1024, 576), .22) if f["full"] else boxes(
-            net, img[int(b * 1280):int((b + d) * 1280), int(a * 720):int((a + c) * 720)], (1024, 576), .22, TILE)
+        f = {"t": n / FPS, "views": {v: boxes(net, img[int(b * 1280):int((b + d) * 1280), int(a * 720):int((a + c) * 720)], (1024, 576), .22, (a, b, c, d))
+                                     for v, (a, b, c, d) in VIEWS.items()}}
         if ref is not None:
             f["ref"] = ref
         frames[m].append(f)
@@ -109,4 +110,4 @@ for m, fs in frames.items():
     o.mkdir(parents=True)
     np.stack(gray).astype(np.uint8).tofile(o / "gray.bin")
     (o / "in.json").write_text(json.dumps({"name": name, "license": lic, "url": info["descriptionurl"], "frames": fs}))
-    print(m, n, "frames,", sum(len(f["dets"]) for f in fs), "detections")
+    print(m, n, "frames,", {v: sum(len(f["views"][v]) for f in fs) for v in VIEWS}, "detections")

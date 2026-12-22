@@ -17,7 +17,10 @@ from remotezip import RemoteZip
 from ultralytics import YOLO
 
 seq, centre, out, names = sys.argv[1], float(sys.argv[2]), Path(sys.argv[3]), sys.argv[4:]
-URL, FRAMES, TILE = "https://motchallenge.net/data/MOT17.zip", 420, (0.2, 0.22, 0.6, 0.6)
+URL, FRAMES = "https://motchallenge.net/data/MOT17.zip", 420
+# What the phone could look at: the whole picture or an enlarged part of it (left, centre, right). All are recorded for every picture,
+# so tools/street/main.swift can try any order of them afterwards ("beat").
+VIEWS = {"f": (0, 0, 1, 1), "l": (0, 0.22, 0.6, 0.6), "c": (0.2, 0.22, 0.6, 0.6), "r": (0.4, 0.22, 0.6, 0.6)}
 base = f"MOT17/train/MOT17-{seq}-FRCNN/"
 with RemoteZip(URL) as z:
     base = next(n for n in z.namelist() if f"MOT17-{seq}-FRCNN/seqinfo.ini" in n).rsplit("/", 1)[0] + "/"
@@ -48,7 +51,8 @@ def boxes(app, img, part=(0, 0, 1, 1)):
     res = []
     for (a, b, c, d), p, k in zip(r.boxes.xyxy.tolist(), r.boxes.conf.tolist(), r.boxes.cls.tolist()):
         a, c, b, d = a / w, c / w, b / h, d / h
-        if part[2] < 1 and (a < .008 or b < .008 or c > .992 or d > .992):
+        # Cut off by the edge of the part: left to the whole picture, unless the picture ends there, too.
+        if part[2] < 1 and (a < .008 and part[0] > 0 or b < .008 or c > .992 and part[0] + part[2] < 1 or d > .992):
             continue
         res.append({"label": app.names[int(k)], "conf": round(p, 3),
                     "rect": [round(v, 5) for v in (part[0] + a * part[2], part[1] + b * part[3], (c - a) * part[2], (d - b) * part[3])]})
@@ -80,12 +84,11 @@ frames, gray = {m: [] for m in models}, []
 for n, k in enumerate(numbers):
     img = cv2.imdecode(np.frombuffer(raw[k], np.uint8), 1)[:, x0:x0 + cw]
     img = cv2.resize(img, (720, 1280), interpolation=cv2.INTER_AREA if H > 1280 else cv2.INTER_LINEAR)
-    a, b, c, d = TILE
     people = [{**g, "look": look(img, g["rect"])} if g["count"] else g for g in truth.get(k, []) if g["person"]]
     for m, net in models.items():
-        f = {"t": n * step / rate, "full": n % 2 == 0, "gt": people}
-        f["dets"] = boxes(net, img) if f["full"] else boxes(net, img[int(b * 1280):int((b + d) * 1280), int(a * 720):int((a + c) * 720)], TILE)
-        for x in f["dets"]:
+        f = {"t": n * step / rate, "gt": people, "views": {
+            v: boxes(net, img[int(b * 1280):int((b + d) * 1280), int(a * 720):int((a + c) * 720)], (a, b, c, d)) for v, (a, b, c, d) in VIEWS.items()}}
+        for x in sum(f["views"].values(), []):
             if x["label"] == "person":
                 x["look"] = look(img, x["rect"])
         frames[m].append(f)
@@ -95,4 +98,4 @@ for m, fs in frames.items():
     o.mkdir(parents=True)
     np.stack(gray).astype(np.uint8).tofile(o / "gray.bin")
     (o / "in.json").write_text(json.dumps({"name": f"MOT17-{seq}", "license": "CC BY-NC-SA 3.0", "url": "https://motchallenge.net/data/MOT17/", "frames": fs}))
-    print(m, seq, len(fs), "pictures,", sum(len(f["dets"]) for f in fs), "detections,", sum(g["count"] for f in fs for g in f["gt"]), "people drawn in")
+    print(m, seq, len(fs), "pictures,", {v: sum(len(f["views"][v]) for f in fs) for v in VIEWS}, "detections,", sum(g["count"] for f in fs for g in f["gt"]), "people drawn in")
