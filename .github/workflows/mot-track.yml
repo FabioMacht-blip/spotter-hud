@@ -7,13 +7,10 @@ on:
 env:
   MOT_RUN: "51102370134"
 jobs:
-  track:
+  prepare:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 15
     permissions: {actions: read, contents: read}
-    strategy:
-      fail-fast: false
-      matrix: {mode: [ablation, search]}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -26,8 +23,40 @@ jobs:
           sed -i '/^import \(UIKit\|CoreGraphics\|Accelerate\)$/d' b/*.swift
           for f in b/*.swift; do sed -i '1i import Foundation' $f; done
           echo 'struct CGVector: Equatable { var dx: CGFloat; var dy: CGFloat; init(dx: CGFloat, dy: CGFloat) { self.dx = dx; self.dy = dy }; init(dx: Double, dy: Double) { self.dx = CGFloat(dx); self.dy = CGFloat(dy) }; static let zero = CGVector(dx: CGFloat(0), dy: CGFloat(0)) }' >> b/Models.swift
-          swiftc -O b/*.swift -o b/street
-      - name: Score
+          swiftc -O -static-stdlib b/*.swift -o street
+      - name: Each part alone
         run: |
           python3 -m venv v && v/bin/pip install -q numpy scipy
-          v/bin/python tools/mot/score.py b/street seq ${{ matrix.mode }} | tee "$GITHUB_STEP_SUMMARY"
+          v/bin/python tools/mot/score.py ./street seq ablation | tee "$GITHUB_STEP_SUMMARY"
+      - run: tar czf bench.tgz street seq
+      - uses: actions/upload-artifact@v4
+        with: {name: bench, path: bench.tgz, retention-days: 3}
+  search:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: {n: [1, 2, 3, 4, 5, 6, 7, 8]}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: bench}
+      - run: |
+          tar xzf bench.tgz && python3 -m venv v && v/bin/pip install -q numpy scipy
+          v/bin/python tools/mot/score.py ./street seq search ${{ matrix.n }} 7
+      - uses: actions/upload-artifact@v4
+        with: {name: "best-${{ matrix.n }}", path: "best-*.json", retention-days: 3}
+  final:
+    needs: search
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: bench}
+      - uses: actions/download-artifact@v4
+        with: {pattern: "best-*", path: found}
+      - run: |
+          tar xzf bench.tgz && python3 -m venv v && v/bin/pip install -q numpy scipy
+          v/bin/python tools/mot/score.py ./street seq final found | tee "$GITHUB_STEP_SUMMARY"

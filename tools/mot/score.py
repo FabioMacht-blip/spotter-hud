@@ -2,12 +2,17 @@
 
 HOTA (Luiten et al. 2021), IDF1 (Ristani et al. 2016) and MOTA (Bernardin 2008), written from the papers' formulas.
 Settings are only ever chosen on the TUNE sequences. CHECK is looked at to see whether a gain is real, never to choose.
-Usage: score.py <tracker program> <folder with the sequences> [ablation|search]
+Usage: score.py <tracker program> <folder with the sequences> ablation
+       score.py <tracker program> <folder> search <number> <minutes>    (climbs from a random start, writes best-<number>.json)
+       score.py <tracker program> <folder> final <folder with best-*.json>
 """
 import json
 import os
+import random
+import statistics
 import subprocess
 import sys
+import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -129,23 +134,60 @@ if mode == "ablation":
     for name, r in zip(names, runs([OLD] + [{**OLD, **c} for _, c in tests] + [{}])):
         line(name, r)
 else:
-    grid = {"wholeInTile": [0, 1], "scaled": [0, 1], "agility": [.1, .2, .4, .8, 1.6], "posNoise": [.03, .045, .06, .08, .11], "sizeNoise": [.05, .1, .16],
-            "reupdate": [0, 2, 3, 5], "recover": [0, 1], "direction": [0, .1, .2, .3], "colours": [0, .15, .3, .5], "firstConf": [0, .4, .5, .6],
-            "optimal": [0, 1], "confNoise": [0, .7, 1.4], "keepLost": [1, 2, 3, 5], "sameLook": [.7, .75, .8, .85, .9], "keepShown": [1, 2, 3, 4],
-            "keepStill": [2, 3, 5, 8], "slowdown": [.6, .8, .9, 1], "sizeCoast": [.3, .5, .8], "minHits": [3, 4, 5], "showScale": [.8, .9, 1, 1.1],
-            "personStart": [.22, .26, .3], "steadyShow": [.24, .28, .32, .36], "steadyHits": [6, 10, 16], "steadyRatio": [.3, .4, .5]}
-    # HOTA alone would accept wrong boxes for more finds; wrong boxes are what annoys on the screen.
-    goal = lambda r: mean(r, TUNE, "HOTA") + .5 * mean(r, TUNE, "IDF1") - .2 * mean(r, TUNE, "wrong")
-    best = {}
-    res = run(best); top = goal(res); line("start", res)
-    for turn in range(int(os.environ.get("TURNS", "2"))):
-        changed = False
-        for k, vals in grid.items():
-            tries = [(goal(r), v, r) for v, r in zip(vals, runs([{**best, k: v} for v in vals]))]
-            g, v, r = max(tries, key=lambda x: x[0])
-            if g > top + .05:                             # smaller gains are noise
-                top, best, changed = g, {**best, k: v}, True
-                line(f"{k} = {v}", r)
-        if not changed:
-            break
-    print("BEST", best)
+    grid = {"wholeInTile": [0, 1], "scaled": [0, 1], "agility": [.05, .1, .2, .4, .8, 1.6], "posNoise": [.03, .045, .06, .08, .11, .15], "sizeNoise": [.05, .1, .16, .22],
+            "reupdate": [0, 2, 3, 5], "recover": [0, 1], "direction": [0, .1, .2, .3], "colours": [0, .1, .2, .3, .5], "firstConf": [0, .4, .5, .6],
+            "confNoise": [0, .5, 1, 1.5, 2, 3], "keepLost": [1, 2, 3, 5], "sameLook": [.7, .75, .8, .85, .9], "keepShown": [1, 2, 3, 4],
+            "keepStill": [2, 3, 5, 8], "slowdown": [.6, .8, .9, 1], "sizeCoast": [.3, .5, .8], "minHits": [3, 4, 5, 6], "showScale": [.8, .9, 1, 1.1],
+            "personStart": [.22, .26, .3, .35], "steadyShow": [.24, .28, .32, .36, .4], "steadyHits": [6, 10, 16], "steadyRatio": [.3, .4, .5, .6]}
+    # Wrong boxes are what annoys on the screen, so they cost extra. The gain has to show in most of the scenes, not in one.
+    base = run(OLD)
+    value = lambda v: v["HOTA"] + .5 * v["IDF1"] - .3 * v["wrong"]
+
+    def goal(res):
+        g = [value(v) - value(base[d]) for d, v in res.items() if d.name[:2] in TUNE]
+        return float(np.mean(g) - .3 * np.std(g))
+
+    if mode == "search":
+        number, until = int(sys.argv[4]), time.time() + 60 * float(sys.argv[5])
+        rnd = random.Random(number)
+        best = {**OLD, "scaled": 1, "confNoise": 1, "reupdate": 3, "wholeInTile": number % 2}
+        best.pop("optimal")
+        for k in rnd.sample(sorted(grid), 5):
+            best[k] = rnd.choice(grid[k])
+        seqs_all = seqs
+        seqs = [d for d in seqs if d.name[:2] in TUNE]    # the others are not even computed here
+        top, n = goal(run(best)), 0
+        while time.time() < until:
+            tries = []
+            for _ in range(4):
+                c = dict(best)
+                for k in rnd.sample(sorted(grid), rnd.choice((1, 1, 2, 3))):
+                    c[k] = rnd.choice(grid[k])
+                tries.append(c)
+            for c, r in zip(tries, runs(tries)):
+                n += 1
+                if goal(r) > top + .02:
+                    top, best = goal(r), c
+                    print(f"{n:4d}  {top:6.2f}  {best}", flush=True)
+        Path(f"best-{number}.json").write_text(json.dumps({"goal": top, "set": best}))
+    else:
+        found = sorted((json.loads(p.read_text()) for p in Path(sys.argv[4]).rglob("best-*.json")), key=lambda x: -x["goal"])
+        keys = sorted(grid)
+        default = lambda k: OLD.get(k)
+        good = found[:max(3, len(found) // 2)]
+        middle = {k: min(grid[k], key=lambda v: abs(v - statistics.median(x["set"][k] for x in good if k in x["set"])))
+                  for k in keys if sum(k in x["set"] for x in good) > len(good) / 2}
+        line("before", base)
+        res = runs([middle] + [x["set"] for x in found])
+        line("middle of the best", res[0])
+        for x, r in zip(found, res[1:]):
+            line(f"search {x['goal']:.2f}", r)
+        print("MIDDLE", json.dumps(middle), f"{goal(res[0]):.2f}")
+        for x in found:
+            print(json.dumps(x))
+        for d in seqs:
+            print(d.name, "before", {k: round(v, 1) for k, v in base[d].items()}, "after", {k: round(v, 1) for k, v in res[0][d].items()})
+        # What each part of the result is worth: left out one at a time.
+        parts = [k for k in middle if k in OLD and middle[k] != OLD[k]]
+        for k, r in zip(parts, runs([{**middle, k: OLD[k]} for k in parts])):
+            line(f"without {k}", r)
