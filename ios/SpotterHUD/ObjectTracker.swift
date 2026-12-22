@@ -58,32 +58,33 @@ struct DebugBox: Identifiable, Equatable {
 /// Rejected tracks stay alive internally but hidden, so the same false detection does not pop up again.
 final class ObjectTracker {
     /// Settings measured with the street test (tools/street/tune.py).
-    /// Found by eight independent searches on MOT17 (tools/mot): the middle of the best ones. It also holds on scenes that
-    /// were never used for the search: wrong boxes 25 -> 20 %, HOTA 42.8 -> 45.0. Ideas from public research: ByteTrack
-    /// (sure finds first), BoT-SORT (noise in relation to the box size), Deep OC-SORT (colours weighted by confidence).
+    /// Found by ten independent searches on MOT17 and on street videos together (tools/mot/score.py): the middle of the best
+    /// ones. Better than before on all four collections, also on the two that were never used for choosing. A search on MOT17
+    /// alone looked better there and lost ten points of people on the street. Ideas from public research: ByteTrack (sure
+    /// finds first), BoT-SORT (noise in relation to the box size), Deep OC-SORT (colours weighted by confidence).
     /// Tried and left out because they brought nothing or did harm: best assignment of all pairs (Hungarian method),
     /// walking direction, re-update after a gap and last place seen (OC-SORT).
     struct Tuning {
         var keepShown = 1.0       // searched frames without a find before a shown box disappears
         var keepStill = 2.0       // the same for well-known objects that stand still
-        var sizeCoast = 0.8       // how much an unseen box goes on growing or shrinking
-        var slowdown = 1.0        // how fast an unseen box stops moving
-        var agility = 0.2         // how quickly the box follows a change of speed
-        var posNoise = 0.08       // how much the detector's position jitters (share of the box size)
+        var sizeCoast = 0.3       // how much an unseen box goes on growing or shrinking
+        var slowdown = 0.8        // how fast an unseen box stops moving
+        var agility = 0.4         // how quickly the box follows a change of speed
+        var posNoise = 0.06       // how much the detector's position jitters (share of the box size)
         var sizeNoise = 0.05
         var minHits = 3.0         // finds before a box is shown
-        var showScale = 1.1       // on the confidence needed to be shown
+        var showScale = 0.95      // on the confidence needed to be shown (0.85 finds more, but hands and toys, too)
         var recent = 0.0          // current confidence needed to stay on screen
         // People the detector is unsure about (far, half hidden): shown once they were found again and again.
         var personStart = 0.22    // confidence to start following a person
         var steadyShow = 0.24     // average confidence that is enough for a steady person
         var steadyHits = 10.0     // finds that make a person steady
-        var steadyRatio = 0.6     // share of the searched frames with a find
+        var steadyRatio = 0.3     // share of the searched frames with a find
         var scaled = 1.0          // noise in relation to the box size
         var firstConf = 0.4       // finds from this confidence are matched first (0 = all at once)
         var colours = 0.3         // weight of the colours when matching
-        var confNoise = 3.0       // unsure finds move the box less
-        var keepLost = 1.0        // seconds a hidden track lives on unseen
+        var confNoise = 1.5       // unsure finds move the box less
+        var keepLost = 3.0        // seconds a hidden track lives on unseen
         var sameLook = 0.9        // likeness needed to get the old number back
     }
     static var tuning = Tuning()

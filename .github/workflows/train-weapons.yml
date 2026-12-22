@@ -3,7 +3,7 @@
 name: Train weapon finder
 on:
   push:
-    branches: ["feat/test-mode", "exp/tracker"]
+    branches: ["exp/tracker"]
     paths: [".github/workflows/train-weapons.yml", "tools/weapons/data.py", "tools/weapons/train.py"]
   workflow_dispatch:
 permissions: {contents: read}

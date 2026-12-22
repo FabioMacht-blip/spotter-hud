@@ -182,7 +182,7 @@ GRID = {"scaled": [0, 1], "agility": [.05, .1, .2, .4, .8, 1.6], "posNoise": [.0
         "showScale": [.85, .9, .95, 1, 1.05, 1.1], "personStart": [.22, .26, .3], "steadyShow": [.24, .28, .32, .36], "steadyHits": [6, 10, 16], "steadyRatio": [.3, .4, .5, .6]}
 if mode == "compare":
     head()
-    tests = [("before", OLD), ("app now", {})] + [(f"{k} {v}", {k: v}) for k, v in (("keepShown", 2), ("minHits", 4), ("showScale", 1), ("steadyRatio", .4), ("colours", 0), ("firstConf", 0), ("confNoise", 0))]
+    tests = [("before", OLD), ("app now", {})] + [(f"{k} {v}", {k: v}) for k, v in (("showScale", .85), ("showScale", 1), ("minHits", 4), ("steadyRatio", .4), ("keepShown", 2), ("scaled", 0), ("confNoise", 0))]
     for (name, _), res in zip(tests, runs([c for _, c in tests])):
         line(name, res)
     sys.exit()
