@@ -12,6 +12,9 @@ func set(_ key: String, _ path: WritableKeyPath<ObjectTracker.Tuning, Double>) {
 set("keepShown", \.keepShown); set("keepStill", \.keepStill); set("sizeCoast", \.sizeCoast); set("slowdown", \.slowdown); set("agility", \.agility); set("posNoise", \.posNoise)
 set("sizeNoise", \.sizeNoise); set("minHits", \.minHits); set("showScale", \.showScale); set("recent", \.recent)
 set("personStart", \.personStart); set("steadyShow", \.steadyShow); set("steadyHits", \.steadyHits); set("steadyRatio", \.steadyRatio)
+set("wholeInTile", \.wholeInTile); set("scaled", \.scaled); set("firstConf", \.firstConf); set("direction", \.direction); set("colours", \.colours)
+set("reupdate", \.reupdate); set("recover", \.recover); set("optimal", \.optimal); set("confNoise", \.confNoise); set("keepLost", \.keepLost); set("sameLook", \.sameLook)
+var before = 0.0
 let tracker = ObjectTracker()
 // Trial scenes only: a watch zone, and people that Apple's check has not confirmed.
 let security = SecurityEngine(), confirmed = root["unconfirmed"] == nil
@@ -28,12 +31,14 @@ for (i, f) in (root["frames"] as! [[String: Any]]).enumerated() {
     let dets = (f["dets"] as! [[String: Any]]).map { d -> Detection in
         let r = (d["rect"] as! [NSNumber]).map { CGFloat($0.doubleValue) }
         return Detection(rect: CGRect(x: r[0], y: r[1], width: r[2], height: r[3]), label: d["label"] as! String,
-                         conf: (d["conf"] as! NSNumber).floatValue)
+                         conf: (d["conf"] as! NSNumber).floatValue, look: (d["look"] as? [NSNumber]).map { Appearance(cells: $0.map { $0.floatValue / 255 }) })
     }
     let t = (f["t"] as! NSNumber).doubleValue + 1
+    let dt = before > 0 ? t - before : 1.0 / 15
+    before = t
     let tile = CGRect(x: 0.2, y: 0.22, width: 0.6, height: 0.6)
     for x in tracker.tracks where confirmed && x.hits >= 3 { x.verified = true }
-    let shown = tracker.update(ObjectTracker.merge(dets), time: t, dt: 1.0 / 15, focalPx: 1000, frameHeightPx: 1280, frameWidthPx: 720,
+    let shown = tracker.update(ObjectTracker.merge(dets), time: t, dt: dt, focalPx: 1000, frameHeightPx: 1280, frameWidthPx: 720,
                                egoSpeed: nil, coverage: (f["full"] as! Bool) ? CGRect(x: 0, y: 0, width: 1, height: 1) : tile)
     // Made-up close looks at a person (number in order of appearance), for the weapon rules.
     let ids = tracker.tracks.filter { $0.kind == .person }.sorted { $0.rect.minX < $1.rect.minX }.map { $0.id }
@@ -52,4 +57,4 @@ for (i, f) in (root["frames"] as! [[String: Any]]).enumerated() {
                 "odd": tracker.tracks.filter { $0.odd && $0.hits >= 4 && $0.misses == 0 && $0.meanConf >= ObjectTracker.showConf[$0.label, default: 0.6] }
                     .map { ["label": $0.label, "rect": json($0.rect)] as [String: Any] }])
 }
-try! JSONSerialization.data(withJSONObject: out).write(to: dir.appendingPathComponent("out.json"))
+try! JSONSerialization.data(withJSONObject: out).write(to: dir.appendingPathComponent(CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : "out.json"))

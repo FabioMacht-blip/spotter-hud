@@ -5,6 +5,8 @@ struct Detection {
     let rect: CGRect   // normalized, origin top-left
     let label: String
     let conf: Float
+    /// Colours of the box, to tell people and cars apart for a few seconds.
+    var look: Appearance? = nil
 }
 
 /// 1-D constant-velocity Kalman filter (position and velocity).
@@ -12,7 +14,7 @@ struct Kalman1D {
     var x: Double
     var v: Double = 0
     var p00: Double, p01: Double = 0, p11: Double
-    let q: Double      // how much the velocity may change (process noise)
+    var q: Double      // how much the velocity may change (process noise)
 
     init(_ x: Double, q: Double, posVar: Double = 1e-4, velVar: Double = 0.25) {
         self.x = x
@@ -53,9 +55,10 @@ struct Appearance {
         return 1 - d / Float(cells.count) * 3   // mean difference of 0.1 per channel → 0.7
     }
 
-    mutating func blend(_ o: Appearance) {
+    /// `keep`: share of the old picture. Unsure finds (somebody half hidden) change it only a little.
+    mutating func blend(_ o: Appearance, keep: Float = 0.7) {
         guard cells.count == o.cells.count else { self = o; return }
-        for i in cells.indices { cells[i] = cells[i] * 0.7 + o.cells[i] * 0.3 }
+        for i in cells.indices { cells[i] = cells[i] * keep + o.cells[i] * (1 - keep) }
     }
 }
 
@@ -90,6 +93,20 @@ final class ObjectTracker {
         var steadyShow = 0.28     // average confidence that is enough for a steady person
         var steadyHits = 10.0     // finds that make a person steady
         var steadyRatio = 0.4     // share of the searched frames with a find
+        // Matching and motion, measured against people drawn in by hand (tools/mot). Ideas from public research:
+        // ByteTrack (sure finds first), BoT-SORT (noise in relation to the box size), OC-SORT (direction, re-update
+        // after a gap, last place seen), Deep OC-SORT (colours weighted by confidence).
+        var wholeInTile = 1.0     // only boxes completely inside the zoom tile count as missed there
+        var scaled = 1.0          // noise in relation to the box size
+        var firstConf = 0.0       // finds from this confidence are matched first (0 = all at once)
+        var direction = 0.0       // weight of the walking direction when matching
+        var colours = 0.0         // weight of the colours when matching
+        var reupdate = 3.0        // gap in frames from which the way in between is filled in afterwards (0 = never)
+        var recover = 1.0         // look again at the last place seen
+        var optimal = 0.0         // best assignment of all pairs together instead of best pair first
+        var confNoise = 0.0       // unsure finds move the box less
+        var keepLost = 2.0        // seconds a hidden track lives on unseen
+        var sameLook = 0.8        // likeness needed to get the old number back
     }
     static var tuning = Tuning()
 
@@ -161,6 +178,11 @@ final class ObjectTracker {
         /// Image motion relative to the median motion of all tracks (camera pan removed).
         var relVel = CGVector.zero
 
+        /// Last places where it was really found (they move along with the camera), newest last.
+        var seen: [(time: Double, rect: CGRect)] = []
+        /// Filters right after the last find: after a gap the way in between is worked out again from here.
+        private var atFind: (kx: Kalman1D, ky: Kalman1D, kw: Kalman1D, kh: Kalman1D)?
+
         init(id: Int, kind: ObjectKind, det: Detection, time: Double) {
             self.id = id
             self.kind = kind
@@ -175,6 +197,66 @@ final class ObjectTracker {
             ky = Kalman1D(Double(det.rect.midY), q: ObjectTracker.tuning.agility)
             kw = Kalman1D(Double(det.rect.width), q: 0.05, velVar: 0.01)
             kh = Kalman1D(Double(det.rect.height), q: 0.05, velVar: 0.01)
+            appearance = det.look
+            seen = [(time, det.rect)]
+            atFind = (kx, ky, kw, kh)
+        }
+
+        func predict(_ dt: Double) {
+            if ObjectTracker.tuning.scaled > 0 {
+                // A far person moves a few pixels, a close one half the picture: noise grows with the box.
+                let w = max(0.01, kw.x) / 0.2, h = max(0.01, kh.x) / 0.2
+                kx.q = ObjectTracker.tuning.agility * w * w; ky.q = ObjectTracker.tuning.agility * h * h
+                kw.q = 0.05 * w * w; kh.q = 0.05 * h * h
+            }
+            kx.predict(dt); ky.predict(dt); kw.predict(dt); kh.predict(dt)
+        }
+
+        /// The camera moved: everything remembered in picture coordinates moves along.
+        func shift(_ dx: Double, _ dy: Double) {
+            kx.x += dx; ky.x += dy
+            atFind?.kx.x += dx; atFind?.ky.x += dy
+            rect = rect.offsetBy(dx: dx, dy: dy)
+            for i in seen.indices { seen[i].rect = seen[i].rect.offsetBy(dx: dx, dy: dy) }
+            pose = pose.mapValues { CGPoint(x: $0.x + dx, y: $0.y + dy) }
+            raisedWristX = raisedWristX.map { $0 + CGFloat(dx) }
+        }
+
+        /// Found again. After a gap the filters go back to the last find and follow a straight line to the new one
+        /// (OC-SORT): otherwise the errors of the blind prediction stay in the speed.
+        func found(_ d: Detection, time: Double, dt: Double) {
+            let from = ObjectTracker.tuning.reupdate
+            if from > 0, let old = atFind, let last = seen.last {
+                let n = Int(((time - last.time) / max(dt, 0.001)).rounded())
+                if Double(n) >= from, n <= 60 {
+                    (kx, ky, kw, kh) = old
+                    for i in 1...n {
+                        predict((time - last.time) / Double(n))
+                        if i < n { correct(ObjectTracker.lerp(last.rect, d.rect, CGFloat(i) / CGFloat(n)), conf: d.conf) }
+                    }
+                }
+            }
+            correct(d.rect, conf: d.conf)
+            atFind = (kx, ky, kw, kh)
+            seen.append((time, d.rect))
+            if seen.count > 8 { seen.removeFirst() }
+            if let l = d.look {
+                // Deep OC-SORT: the surer the find, the more it counts.
+                let sure = max(0, min(1, (d.conf - 0.22) / 0.78))
+                if appearance == nil { appearance = l } else { appearance?.blend(l, keep: 0.95 + 0.05 * (1 - sure)) }
+            }
+        }
+
+        /// Does this find lie where the object was heading? 0.5 = exactly, -0.5 = opposite direction.
+        func heading(to r: CGRect) -> CGFloat {
+            guard let last = seen.last, let old = seen.last(where: { last.time - $0.time >= 0.18 }) else { return 0 }
+            func v(_ a: CGRect, _ b: CGRect) -> (CGFloat, CGFloat) { (b.midX - a.midX, (b.midY - a.midY) * 16 / 9) }
+            let a = v(old.rect, last.rect), b = v(old.rect, r)
+            let la = hypot(a.0, a.1), lb = hypot(b.0, b.1)
+            guard la > 0.0001, lb > 0.0001 else { return 0 }
+            let angle = acos(max(-1, min(1, (a.0 * b.0 + a.1 * b.1) / (la * lb))))
+            // Somebody who hardly moves has no direction, only jitter.
+            return (0.5 - angle / .pi) * min(1, la / max(0.25 * last.rect.width, 0.001))
         }
 
         /// Box from the filter state.
@@ -185,13 +267,15 @@ final class ObjectTracker {
         }
 
         /// Measurement noise grows with the box size (big boxes jitter more in absolute terms).
-        func correct(_ r: CGRect) {
-            let s = Double(max(r.width, r.height))
-            let rp = pow(0.002 + ObjectTracker.tuning.posNoise * s, 2), rs = pow(0.003 + ObjectTracker.tuning.sizeNoise * s, 2)
-            kx.update(Double(r.midX), r: rp)
-            ky.update(Double(r.midY), r: rp)
-            kw.update(Double(r.width), r: rs)
-            kh.update(Double(r.height), r: rs)
+        func correct(_ r: CGRect, conf: Float = 0.6) {
+            let k = ObjectTracker.tuning, big = Double(max(r.width, r.height))
+            let sx = k.scaled > 0 ? Double(r.width) : big, sy = k.scaled > 0 ? Double(r.height) : big
+            let c = max(0.3, min(2, 1 + k.confNoise * (0.6 - Double(conf))))
+            func n(_ base: Double, _ share: Double, _ s: Double) -> Double { let v = (base + share * s) * c; return v * v }
+            kx.update(Double(r.midX), r: n(0.002, k.posNoise, sx))
+            ky.update(Double(r.midY), r: n(0.002, k.posNoise, sy))
+            kw.update(Double(r.width), r: n(0.003, k.sizeNoise, sx))
+            kh.update(Double(r.height), r: n(0.003, k.sizeNoise, sy))
             syncRect()
         }
 
@@ -296,7 +380,7 @@ final class ObjectTracker {
         return inter / (a.width * a.height + b.width * b.height - inter)
     }
 
-    private static func lerp(_ a: CGRect, _ b: CGRect, _ t: CGFloat) -> CGRect {
+    fileprivate static func lerp(_ a: CGRect, _ b: CGRect, _ t: CGFloat) -> CGRect {
         CGRect(x: a.minX + (b.minX - a.minX) * t, y: a.minY + (b.minY - a.minY) * t,
                width: a.width + (b.width - a.width) * t, height: a.height + (b.height - a.height) * t)
     }
@@ -343,13 +427,7 @@ final class ObjectTracker {
     func moveScene(dx: Double, dy: Double) {
         panning = panning * 0.6 + (dx * dx + dy * dy).squareRoot() * 0.4
         guard dx != 0 || dy != 0 else { return }
-        for t in tracks + lost.map({ $0.track }) {
-            t.kx.x += dx
-            t.ky.x += dy
-            t.rect = t.rect.offsetBy(dx: dx, dy: dy)
-            t.pose = t.pose.mapValues { CGPoint(x: $0.x + dx, y: $0.y + dy) }
-            t.raisedWristX = t.raisedWristX.map { $0 + CGFloat(dx) }
-        }
+        for t in tracks + lost.map({ $0.track }) { t.shift(dx, dy) }
     }
 
     func update(_ detections: [Detection], time: Double, dt: Double, focalPx: Double,
@@ -359,44 +437,45 @@ final class ObjectTracker {
         self.frameWidthPx = frameWidthPx
         self.frameHeightPx = frameHeightPx
         let dets = detections.filter { ObjectTracker.kind(for: $0.label) != nil && $0.conf >= 0.22 }
+        let k = ObjectTracker.tuning
+        let everywhere = coverage.width > 0.99 && coverage.height > 0.99
+        // Boxes cut off by the edge of the zoom tile are never reported there, so somebody who sticks out was not missed.
+        func covered(_ t: Track) -> Bool {
+            everywhere || k.wholeInTile == 0 ? coverage.contains(CGPoint(x: t.rect.midX, y: t.rect.midY))
+                : coverage.insetBy(dx: 0.01, dy: 0.01).contains(t.rect)
+        }
         // Kalman prediction for every track; matching uses the predicted boxes.
-        func covered(_ t: Track) -> Bool { coverage.contains(CGPoint(x: t.rect.midX, y: t.rect.midY)) }
         for t in tracks {
-            t.kx.predict(dt); t.ky.predict(dt); t.kw.predict(dt); t.kh.predict(dt)
+            t.predict(dt)
             t.syncRect()
             if covered(t) { t.frames += 1 }
         }
-        let predicted = tracks.map { $0.rect }
 
-        // Candidate pairs, best first: overlap, or for small/fast objects closeness relative to the box size.
-        var pairs: [(Int, Int, CGFloat)] = []
-        for (ti, t) in tracks.enumerated() {
-            let p = predicted[ti]
+        // Candidate pairs: overlap, or for small/fast objects closeness relative to the box size.
+        func score(_ t: Track, _ d: Detection) -> CGFloat? {
+            guard ObjectTracker.compatible(t.label, d.label) else { return nil }
+            let p = t.rect
+            var bonus: CGFloat = t.published ? 0.02 : 0
+            if k.direction > 0 { bonus += CGFloat(k.direction) * t.heading(to: d.rect) * CGFloat(d.conf) }
+            if k.colours > 0, let a = t.appearance, let b = d.look { bonus += CGFloat(k.colours) * CGFloat(a.similarity(b) - 0.8) }
+            let overlap = ObjectTracker.iou(p, d.rect)
+            if overlap >= 0.15 { return overlap + bonus }
             let size = max(p.width, p.height * 16 / 9)     // in units of the frame width
             let gate = max(0.035, size * 0.6) + CGFloat(t.misses) * 0.004
-            for (di, d) in dets.enumerated() where ObjectTracker.compatible(t.label, d.label) {
-                let overlap = ObjectTracker.iou(p, d.rect)
-                let bonus: CGFloat = t.published ? 0.02 : 0
-                if overlap >= 0.15 {
-                    pairs.append((ti, di, overlap + bonus))
-                } else {
-                    let dc = hypot(p.midX - d.rect.midX, (p.midY - d.rect.midY) * 16 / 9)
-                    let ratio = (d.rect.width * d.rect.height) / max(p.width * p.height, 0.000001)
-                    if dc < gate, ratio > 0.4, ratio < 2.5 { pairs.append((ti, di, 0.14 * (1 - dc / gate) + bonus)) }
-                }
-            }
+            let dc = hypot(p.midX - d.rect.midX, (p.midY - d.rect.midY) * 16 / 9)
+            let ratio = (d.rect.width * d.rect.height) / max(p.width * p.height, 0.000001)
+            return dc < gate && ratio > 0.4 && ratio < 2.5 ? 0.14 * (1 - dc / gate) + bonus : nil
         }
-        pairs.sort { $0.2 > $1.2 }
 
         var usedT = Set<Int>()
         var usedD = Set<Int>()
         var rawVel: [Int: CGVector] = [:]
-        for (ti, di, _) in pairs where !usedT.contains(ti) && !usedD.contains(di) {
+        func take(_ ti: Int, _ di: Int) {
             usedT.insert(ti)
             usedD.insert(di)
             let t = tracks[ti]
             let d = dets[di]
-            t.correct(d.rect)
+            t.found(d, time: time, dt: dt)
             rawVel[ti] = t.vel
             t.conf = t.conf * 0.7 + d.conf * 0.3
             t.confSum += d.conf
@@ -407,6 +486,29 @@ final class ObjectTracker {
             t.misses = 0
             t.lastSeen = time
             updateDistance(t, dt: dt, focalPx: focalPx, frameHeightPx: frameHeightPx)
+        }
+        func match(_ which: (Int) -> Bool, _ score: (Track, Detection) -> CGFloat?) {
+            var pairs: [(t: Int, d: Int, s: CGFloat)] = []
+            for (ti, t) in tracks.enumerated() where !usedT.contains(ti) {
+                for (di, d) in dets.enumerated() where !usedD.contains(di) && which(di) {
+                    if let s = score(t, d) { pairs.append((ti, di, s)) }
+                }
+            }
+            if k.optimal > 0 {
+                for (t, d) in ObjectTracker.assign(pairs) { take(t, d) }
+            } else {
+                for p in pairs.sorted(by: { $0.s > $1.s }) where !usedT.contains(p.t) && !usedD.contains(p.d) { take(p.t, p.d) }
+            }
+        }
+        if k.firstConf > 0 { match({ Double(dets[$0].conf) >= k.firstConf }, score) }
+        match({ _ in true }, score)
+        // Whoever stopped or turned while hidden is not where the prediction says, but often still where they were.
+        if k.recover > 0 {
+            match({ _ in true }) { t, d in
+                guard t.misses > 0, ObjectTracker.compatible(t.label, d.label), let last = t.seen.last else { return nil }
+                let o = ObjectTracker.iou(last.rect, d.rect)
+                return o >= 0.3 ? o : nil
+            }
         }
 
         // Motion relative to the median image motion (cancels out camera panning).
@@ -429,7 +531,7 @@ final class ObjectTracker {
             t.syncRect()
         }
         let expired = tracks.filter { t in
-            let keep: Double = t.rejected ? 2.0 : (t.published ? 2.0 : 0.7)
+            let keep: Double = t.rejected ? 2.0 : (t.published ? ObjectTracker.tuning.keepLost : 0.7)
             return time - t.lastSeen > keep || t.rect.maxX < 0 || t.rect.minX > 1 || t.rect.maxY < 0 || t.rect.minY > 1
         }
         if !expired.isEmpty {
@@ -557,11 +659,11 @@ final class ObjectTracker {
             guard o.kind == t.kind, ObjectTracker.compatible(o.label, t.label), let ol = o.appearance else { continue }
             let ratio = t.area / max(o.area, 0.000001)
             guard ratio > 0.35, ratio < 2.8 else { continue }
-            let gap = time - l.time + 2      // it was coasting for ~2 s before it was dropped
+            let gap = time - o.lastSeen
             let dc = hypot(t.rect.midX - o.rect.midX, (t.rect.midY - o.rect.midY) * 16 / 9)
             guard Double(dc) < 0.12 + 0.06 * gap else { continue }
             let sim = look.similarity(ol)
-            if sim >= 0.8, sim > best?.1 ?? 0 { best = (i, sim) }
+            if Double(sim) >= ObjectTracker.tuning.sameLook, sim > best?.1 ?? 0 { best = (i, sim) }
         }
         guard let b = best else { return nil }
         return lost.remove(at: b.0).track
@@ -726,6 +828,42 @@ final class ObjectTracker {
             t.dist = max(0.5, k.x)
             t.closing = t.hits > 3 ? -k.v : nil
         }
+    }
+
+    /// Best assignment of tracks to finds: the largest sum of scores (Hungarian method, Kuhn 1955).
+    static func assign(_ pairs: [(t: Int, d: Int, s: CGFloat)]) -> [(Int, Int)] {
+        let ts = Array(Set(pairs.map { $0.t })).sorted(), ds = Array(Set(pairs.map { $0.d })).sorted()
+        guard !ts.isEmpty else { return [] }
+        let row = Dictionary(uniqueKeysWithValues: ts.enumerated().map { ($1, $0) })
+        let col = Dictionary(uniqueKeysWithValues: ds.enumerated().map { ($1, $0) })
+        // Every track also has a column "not found", so a bad pair is never forced.
+        let n = ts.count, m = ds.count + n
+        var cost = [[Double]](repeating: [Double](repeating: 1000, count: m), count: n)
+        for i in 0..<n { cost[i][ds.count + i] = 0 }
+        for p in pairs { cost[row[p.t]!][col[p.d]!] = -Double(p.s) - 1 }
+        var u = [Double](repeating: 0, count: n + 1), v = [Double](repeating: 0, count: m + 1)
+        var p = [Int](repeating: 0, count: m + 1), way = [Int](repeating: 0, count: m + 1)
+        for i in 1...n {
+            p[0] = i
+            var j0 = 0
+            var minv = [Double](repeating: .infinity, count: m + 1), used = [Bool](repeating: false, count: m + 1)
+            repeat {
+                used[j0] = true
+                let i0 = p[j0]
+                var delta = Double.infinity, j1 = 0
+                for j in 1...m where !used[j] {
+                    let cur = cost[i0 - 1][j - 1] - u[i0] - v[j]
+                    if cur < minv[j] { minv[j] = cur; way[j] = j0 }
+                    if minv[j] < delta { delta = minv[j]; j1 = j }
+                }
+                for j in 0...m {
+                    if used[j] { u[p[j]] += delta; v[j] -= delta } else { minv[j] -= delta }
+                }
+                j0 = j1
+            } while p[j0] != 0
+            repeat { let j1 = way[j0]; p[j0] = p[j1]; j0 = j1 } while j0 != 0
+        }
+        return (1...m).compactMap { j in p[j] > 0 && j <= ds.count && cost[p[j] - 1][j - 1] < 0 ? (ts[p[j] - 1], ds[j - 1]) : nil }
     }
 
     private static var idCounter = 0

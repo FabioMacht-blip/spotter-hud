@@ -3,6 +3,7 @@ name: UI test (simulator)
 
 on:
   push:
+    branches: ["main", "feat/**"]
     paths: ["ios/**", ".github/workflows/ui-test.yml"]
   workflow_dispatch:
 

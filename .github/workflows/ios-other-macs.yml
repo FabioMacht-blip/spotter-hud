@@ -5,6 +5,7 @@ name: iOS build on other Macs
 
 on:
   push:
+    branches: ["main", "feat/**"]
     paths: ["ios/**", "tools/models/**", "tools/weapons/export.py", ".github/workflows/ios-other-macs.yml"]
   workflow_dispatch:
 

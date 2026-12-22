@@ -4,6 +4,7 @@ name: iOS build (unsigned IPA)
 
 on:
   push:
+    branches: ["main", "feat/**"]
     paths: ["ios/**", "tools/models/**", "tools/weapons/export.py", ".github/workflows/ios.yml"]
   workflow_dispatch:
 
