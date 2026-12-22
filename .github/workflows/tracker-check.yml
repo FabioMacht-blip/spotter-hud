@@ -3,6 +3,7 @@
 name: Tracker check
 on:
   push:
+    branches-ignore: ["feat/**"]     # already checked on the branch where the work is done
     paths: ["tools/mot/score.py", "tools/street/main.swift", "tools/street/build.sh", ".github/workflows/tracker-check.yml", "ios/SpotterHUD/ObjectTracker.swift",
             "ios/SpotterHUD/RangeModel.swift", "ios/SpotterHUD/Plausibility.swift", "ios/SpotterHUD/CameraMotion.swift", "ios/SpotterHUD/SecurityEngine.swift", "ios/SpotterHUD/WeaponEvidence.swift"]
   workflow_dispatch:

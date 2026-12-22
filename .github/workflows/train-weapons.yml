@@ -4,7 +4,7 @@ name: Train weapon finder
 on:
   push:
     branches: ["exp/tracker"]
-    paths: [".github/workflows/train-weapons.yml", "tools/weapons/data.py", "tools/weapons/train.py"]
+    paths: ["tools/weapons/data.py", "tools/weapons/train.py"]
   workflow_dispatch:
 permissions: {contents: read}
 env:

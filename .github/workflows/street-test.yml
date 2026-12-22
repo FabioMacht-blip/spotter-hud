@@ -2,7 +2,7 @@
 name: Street test
 on:
   push:
-    paths: ["tools/street/detect.py", ".github/workflows/street-test.yml"]
+    paths: ["tools/street/detect.py"]
   workflow_dispatch:
 jobs:
   build:

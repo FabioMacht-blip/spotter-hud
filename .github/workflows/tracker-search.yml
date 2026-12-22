@@ -1,8 +1,6 @@
 # Looks for better tracker settings, on MOT17 and on the street videos at the same time (see tools/mot/score.py).
 name: Tracker search
 on:
-  push:
-    paths: [".github/workflows/tracker-search.yml"]
   workflow_dispatch:
 env:
   MOT_RUN: "51102370134"

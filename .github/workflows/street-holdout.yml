@@ -1,9 +1,9 @@
-# Honest check against overfitting: videos that are NEVER used to choose settings (tune.py must not see them).
+# Honest check against overfitting: videos that are NEVER used to choose settings (tools/mot/score.py only shows them).
 # Compares the tracker without its newest change with the current one. Do not tune on these results.
 name: Street holdout
 on:
   push:
-    paths: [".github/workflows/street-holdout.yml"]
+    paths: ["tools/street/detect.py"]
   workflow_dispatch:
 jobs:
   build:

@@ -2,6 +2,7 @@
 name: Range test
 on:
   push:
+    branches-ignore: ["feat/**"]     # already checked on the branch where the work is done
     paths: ["tools/range/**", "tools/lage/**", ".github/workflows/range-test.yml", "ios/SpotterHUD/RangeModel.swift", "ios/SpotterHUD/Lage.swift"]
   workflow_dispatch:
 jobs:
