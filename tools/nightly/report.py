@@ -23,4 +23,13 @@ for n in NAME:
     else:
         stuck = next((k for k, x in enumerate(reversed(h)) if x["taken"]), len(h))
         print(f"- **{NAME[n]}:** heute Nacht kein Fortschritt" + (f", seit {stuck} Nächten nicht mehr. Braucht andere Bilder oder ein größeres Modell." if stuck >= 5 else "."))
+# How much a night still brings: the user wants to go on until it is next to nothing.
+print("\n| Spezialist | Gewinn pro Nacht (Schnitt der letzten 7) | Stand |\n|---|---|---|")
+for n, h in states.items():
+    level = [h[0]["before"]]
+    for x in h:
+        level.append(x["after"] if x["taken"] else level[-1])
+    last = level[-8:]
+    gain = (last[-1] - last[0]) / (len(last) - 1)
+    print(f"| {NAME[n]} | {gain:+.2f} Punkte | " + ("noch zu früh für ein Urteil" if len(h) < 7 else "ausgereizt: anderer Schritt nötig (neue Bilder, größeres Modell)" if gain < .1 else "lohnt sich weiter") + " |")
 print("\nFür Gefahrensituationen (Sturz, Angriff) gibt es noch keinen Spezialisten: Dafür fehlen freie Beispielvideos mit Angaben von Menschen.")

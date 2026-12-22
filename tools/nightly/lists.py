@@ -49,7 +49,7 @@ SUBJECTS = {
     "objects": {"classes": OBJECTS, "targets": {"person": ["person"], "vehicle": ["car", "truck", "bus"], "two-wheeler": ["motorcycle", "bicycle"]},
                 "asked": [["Person", "Man", "Woman", "Boy", "Girl"], ["Car", "Vehicle", "Land vehicle", "Truck"]],
                 "never": PEOPLE + CARS + ["Human face", "Human head", "Human body", "People", "Crowd", "Vehicle", "Land vehicle"], "own_gate": False}}
-MOST = {"train": 40000, "gate": 1500, "test": 1500}
+MOST = {"train": 200000, "gate": 3000, "test": 1500}
 
 
 def lines(url, codes):

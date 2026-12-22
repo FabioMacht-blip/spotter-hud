@@ -1,7 +1,8 @@
 """The night training on a PC with a graphics card: one specialist after the other, then the report.
   pc.py <folder> <hours per specialist> [subject ...]      0 hours = rehearsal in a few minutes
 
-<folder> keeps everything: pictures and weights stay on this PC. The lists of pictures and the first models come from this
+<folder> keeps the weights and the pictures for checking; the pictures that were learned from are deleted after every specialist.
+Nothing leaves this PC. The lists of pictures and the first models come from this
 project's own runs on GitHub (needs the program `gh`, signed in, and GH_REPO=owner/name outside of a checkout); only files made by
 its own branches, because a model file can contain a program. Night.py runs inside this small file so that Windows can load pictures in several processes at once.
 """
@@ -9,6 +10,7 @@ import ctypes
 import json
 import os
 import runpy
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -56,6 +58,7 @@ def night(subject, folder, hours):
         r = subprocess.run([sys.executable, __file__, "one", subject, str(state), str(hours)], cwd=folder, stdout=log, stderr=subprocess.STDOUT,
                            env={**os.environ, "DEVICE": "0", "MORE": "3", "PICTURES": str(folder / "pictures"), "PYTHONUTF8": "1", "MIOPEN_LOG_LEVEL": "2"},
                            creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))        # whoever uses the PC goes first
+    shutil.rmtree(folder / "work", ignore_errors=True)        # tonight's pictures: the next night takes other ones
     print(f"{subject}: {'done' if r.returncode == 0 else 'FAILED, see ' + log.name}", flush=True)
 
 

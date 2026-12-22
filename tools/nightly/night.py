@@ -3,7 +3,8 @@ a better one.
   night.py run  <subject> <state> <hours>     one night (0 hours = rehearsal in a few minutes); subjects: see lists.py
   night.py test <subject> <state>             opens the closed test part; every time makes it worth less, so it is written down
 
-<state> goes from night to night: model.pt (the best so far), first.pt (where it all began), hard.json, history.json.
+<state> goes from night to night: model.pt (the best so far), first.pt (where it all began), trail.pt (tonight's pupil, if it was not
+clearly better yet, but not worse either: small gains may add up over several nights), hard.json, history.json.
 The new model must beat the old one by half a point, and clearly so (see `compare`): whoever measures every night on the same
 pictures finds something that looks better by chance sooner or later (the "Ladder", Blum and Hardt 2015, arxiv.org/abs/1502.04585).
 Every kind of thing (people, vehicles, firearms, knives) also has a check of its own: none may get better at the cost of another.
@@ -51,8 +52,8 @@ KEEP = 60 if small else 6000                # pictures to learn from
 CHECK = 60 if small else 1000 if subject == "objects" else 1500
 DEVICE = os.environ.get("DEVICE", "cpu")    # "0" = the graphics card of a PC; it learns about 20 times as fast, so it needs
 MORE = int(os.environ.get("MORE", 1))       # this many times as many pictures, or it would learn a few by heart
-STORE = os.environ.get("PICTURES")          # keeps the pictures for the next nights, as long as there is room on the disk
-if not small: FRESH, KEEP = FRESH * MORE, KEEP * MORE
+STORE = os.environ.get("PICTURES")          # keeps the pictures for checking, which nobody learns from; the others are deleted after the night
+if not small: FRESH, KEEP, CHECK = FRESH * MORE, KEEP * MORE, CHECK * min(MORE, 2)
 SURE, TINY = .25, 8                         # counts as found; smaller faces (points in the picture) are not worth arguing about
 
 
@@ -65,7 +66,7 @@ def vehicle(b, W, H):
     return min(1 - w, max(0, b[0] + b[2] / 2 - w / 2)), min(1 - h, max(0, b[1] + b[3] / 2 - h / 2)), w, h
 
 
-def prepare(ids, boxes, folder, negative):
+def prepare(ids, boxes, folder, negative, keep=False):
     """Fetches pictures and returns what is on them: [{file, id, neg, items: [[class, x, y, w, h]]}]."""
     folder.mkdir(parents=True, exist_ok=True)
 
@@ -73,9 +74,9 @@ def prepare(ids, boxes, folder, negative):
         for _ in range(3):
             try:
                 kept = Path(STORE or ".") / f"{key}.jpg"
-                raw = kept.read_bytes() if STORE and kept.exists() else urllib.request.urlopen(f"https://open-images-dataset.s3.amazonaws.com/{key}.jpg", timeout=20).read()
+                raw = kept.read_bytes() if keep and STORE and kept.exists() else urllib.request.urlopen(f"https://open-images-dataset.s3.amazonaws.com/{key}.jpg", timeout=20).read()
                 im = Image.open(io.BytesIO(raw)).convert("RGB")
-                if STORE and not kept.exists() and shutil.disk_usage(STORE).free > 50e9:
+                if keep and STORE and not kept.exists():
                     kept.parent.mkdir(parents=True, exist_ok=True); kept.write_bytes(raw)
                 break
             except Exception:
@@ -194,7 +195,7 @@ if mode == "test":
 def complete(rows):
     """Counts the model's mistakes and adds things of a kind nobody marked in a picture: better the model's own opinion there
     than teaching "nothing there". What people did mark or deny stays as they said."""
-    for r, s in zip(rows, look(YOLO(model), rows)):
+    for r, s in zip(rows, look(YOLO(pupil), rows)):
         r["errors"] = sum(q < SURE for _, q in s["found"]) + 2 * sum(q >= SURE for _, q in s["wrong"])
         have = {i[0] for i in r["items"]} | {c for c, t in KIND.items() if t in {KIND.get(i[0]) for i in r["items"]}}
         r["items"] = r["items"] + [[c, *b] for c, q, b in s["sure"] if c not in have]
@@ -208,6 +209,8 @@ rows = [r for k in ("pos", "neg") for r in prepare(turn(order[k], FRESH // 2), l
 model = state / "model.pt"
 if START and not model.exists(): shutil.copy(START, model)
 first = not model.exists()
+trail = state / "trail.pt"
+pupil = trail if trail.exists() else model
 if first:
     print("no model yet: starts from", BASE); bad, good = rows, []
 else:
@@ -231,7 +234,7 @@ for k, r in enumerate(learn):
     shutil.copy(r["file"], work / "data/images" / part / f"{name}.jpg")
     (work / "data/labels" / part / f"{name}.txt").write_text("\n".join(f"{c} {x + w / 2:.5f} {y + h / 2:.5f} {w:.5f} {h:.5f}" for c, x, y, w, h in r["items"]))
 (work / "data/data.yaml").write_text(json.dumps({"path": str((work / "data").resolve()), "train": "images/train", "val": "images/val", "names": dict(enumerate(NAMES))}))
-net = YOLO(BASE if first else model)
+net = YOLO(BASE if first else pupil)
 # Small steps: it already knows a lot, and the usual big first steps (warmup_bias_lr) would shake a finished model.
 # Strong changes of size and brightness, because the app sees things far away and at night.
 net.train(data=str(work / "data/data.yaml"), **({"epochs": 1} if small else {"time": hours}), imgsz=SIZE, batch=16 if subject == "objects" else 32, device=DEVICE, workers=4, optimizer="SGD",
@@ -240,7 +243,7 @@ net.train(data=str(work / "data/data.yaml"), **({"epochs": 1} if small else {"ti
 new = Path(net.trainer.best)
 
 # 3. Is it really better? On pictures that neither of the two has learned from.
-gate = [r for k in ("pos", "neg") for r in prepare(list(lists[f"gate_{k}"])[:CHECK], lists[f"gate_{k}"], work / "gate", k == "neg")]
+gate = [r for k in ("pos", "neg") for r in prepare(list(lists[f"gate_{k}"])[:CHECK], lists[f"gate_{k}"], work / "gate", k == "neg", keep=True)]
 if first:
     checked = [look(YOLO(new), gate)] * 2
     now, sure, taken = compare(checked)[0], None, True
@@ -254,6 +257,9 @@ each = {t: [round(x, 2) for x in compare(checked, t)[0]] for t in S["targets"]}
 worse = [GERMAN[t] for t, (a, b) in each.items() if b < a - 1]
 taken = taken and not worse
 if taken: shutil.copy(new, model)
+goes_on = not taken and not worse and now[1] >= now[0] - .5
+if goes_on: shutil.copy(new, trail)
+else: trail.unlink(missing_ok=True)
 history.append({"night": night + 1, "date": str(today), "new_pictures": len(rows), "with_mistakes": len(bad), "learned_from": len(learn),
                 "checked_on": len(gate), "before": round(now[0], 2), "after": round(now[1], 2), "surely_between": sure and [round(x, 2) for x in sure], "each": each, "taken": bool(taken)})
 (state / "history.json").write_text(json.dumps(history, indent=1))
@@ -261,7 +267,7 @@ history.append({"night": night + 1, "date": str(today), "new_pictures": len(rows
 say(f"### {title}: Nacht {night + 1}\n"
     f"{len(rows)} neue Bilder angesehen, bei {len(bad)} Fehler gemacht, aus {len(learn)} gelernt, auf {len(gate)} anderen geprüft.\n\n"
     + ("Erstes Modell, noch nichts zum Vergleichen: " if first else f"Gefunden vorher {now[0]:.1f} %, neu ")
-    + f"**{now[1]:.1f} %**" + ("" if first else f" (Unterschied zu 95 % zwischen {sure[0]:+.1f} und {sure[1]:+.1f}). " + ("**Übernommen** als neuer Vorschlag." if taken else "**Nicht übernommen**, das alte Modell bleibt" + (f", weil schlechter bei: {', '.join(worse)}." if worse else "."))))
+    + f"**{now[1]:.1f} %**" + ("" if first else f" (Unterschied zu 95 % zwischen {sure[0]:+.1f} und {sure[1]:+.1f}). " + ("**Übernommen** als neuer Vorschlag." if taken else "**Nicht übernommen**, das alte Modell bleibt" + (f", weil schlechter bei: {', '.join(worse)}." if worse else ". Der neue Stand lernt morgen weiter." if goes_on else "."))))
 say("\n| Prüfer für | vorher | neu |\n|---|---|---|\n" + "\n".join(f"| {GERMAN[t]} | {a:.1f} % | {b:.1f} % |" for t, (a, b) in each.items()))
 say("\n| Nacht | vorher | neu | übernommen |\n|---|---|---|---|\n" + "\n".join(f"| {h['date']} | {h['before']:.1f} % | {h['after']:.1f} % | {'ja' if h['taken'] else 'nein'} |" for h in history[-14:]))
 print(f"RESULT done in {(time.time() - start) / 60:.0f} minutes")
