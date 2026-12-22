@@ -211,10 +211,14 @@ if mode == "power":
 if mode == "beats":
     # f whole picture, l c r enlarged part, - a look at something else (weapons, faces), which the app needs every fourth picture.
     head()
-    # With the number: a miss in the whole picture does not count for those it rarely finds (Tuning.zoomOnly).
-    tests = [(b, z) for z in (0, .35, .6) for b in ("fcf-", "f-f-", "flf-frf-", "fcf-flf-fcf-frf-", "fl-r", "fcl-fcr-", "fclr", "fcfc", "flfr", "ffff") if z == 0 or b not in ("f-f-", "ffff")]
-    for (b, z), res in zip(tests, runs([{"beat": b, "zoomOnly": z} for b, z in tests])):
-        line(f"{b:17s} {z:<4} {points(res):7.2f}", res)
+    # Round 1: a zoom that wanders (flf-frf-) is not better than one that stays in the centre (fcf-), but the whole picture in
+    # every frame is much better than both, except for far people in the street videos only checked. So round 2 asks how often the
+    # zoom is worth its frame. Decided before the results: of the orders with a "-" the one with the most points, both finders
+    # together, if neither MOT17 nor the street gets more than a point worse where it is only checked.
+    tests = ["fcf-", "fff-", "fcf-fff-", "fcf-fff-fff-fff-", "flf-fff-frf-fff-", "fcf-fff-flf-fff-fcf-fff-frf-fff-", "flf-fff-fcf-fff-frf-fff-",
+             "fcfc", "fffc", "fffffffc", "ffflfffr", "ffflfffcfffr", "ffff"]
+    for b, res in zip(tests, runs([{"beat": b} for b in tests])):
+        line(f"{b[:21]:21s} {points(res):7.2f}", res)
     sys.exit()
 
 if mode == "final":

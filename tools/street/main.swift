@@ -13,7 +13,7 @@ func set(_ key: String, _ path: WritableKeyPath<ObjectTracker.Tuning, Double>) {
 set("keepShown", \.keepShown); set("keepStill", \.keepStill); set("sizeCoast", \.sizeCoast); set("slowdown", \.slowdown); set("agility", \.agility); set("posNoise", \.posNoise)
 set("sizeNoise", \.sizeNoise); set("minHits", \.minHits); set("showScale", \.showScale); set("recent", \.recent)
 set("personStart", \.personStart); set("steadyShow", \.steadyShow); set("steadyHits", \.steadyHits); set("steadyRatio", \.steadyRatio)
-set("zoomOnly", \.zoomOnly); set("scaled", \.scaled); set("firstConf", \.firstConf); set("colours", \.colours)
+set("scaled", \.scaled); set("firstConf", \.firstConf); set("colours", \.colours)
 set("confNoise", \.confNoise); set("keepLost", \.keepLost); set("sameLook", \.sameLook); set("confPower", \.confPower)
 // In which order the phone looks at the whole picture (f), an enlarged part (l, c, r) or at something else (-), if all were recorded.
 let beat = Array(env["beat"] ?? "fcf-")
