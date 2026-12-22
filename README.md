@@ -163,7 +163,7 @@ house/      Hausmodell (Simulation)
 
 Dieses Projekt steht unter der [GNU Affero General Public License 3.0](LICENSE): Jeder darf es nutzen, ändern und weitergeben, muss den Quellcode dann aber unter derselben Lizenz offenlegen. Das gilt auch, wenn er es nur als Dienst im Netz anbietet.
 
-- Gegenstände in der Hand (optional): Ultralytics YOLO-World v2 (AGPL-3.0) mit fester Klassenliste. Klappt der Export im Build nicht, nutzt die App nur die Klassen von YOLO11s.
+- Waffen und Gegenstände in der Hand: Ultralytics YOLOE-26 (AGPL-3.0) mit fester Wortliste (`tools/weapons/export.py`).
 - Objekterkennung: Ultralytics YOLO11s (AGPL-3.0). Für private Nutzung oder ein offenes Projekt passt das. Wer die App verkaufen will, braucht eine Ultralytics-Lizenz oder ein anderes Modell.
 - Apple Vision (Gesichter, Text, Personen, Szene, Gegenprüfung), Core ML, AVFoundation.
 - Apple SoundAnalysis (Geräusch-Klassifikator), CoreMotion (Lage im Raum).
@@ -208,6 +208,8 @@ Einstellungen werden auf zwei verschiedenen Sammlungen gewählt und auf Szenen g
 | Straßenvideos: falsche Fahrzeug-Rahmen | 8,3 % | 6,1 % |
 | KITTI: Entfernung zu Personen in 15–30 m, mittlerer Fehler | 5,5 % | 4,6 % |
 | KITTI: Entfernung zu Lkw in 3–15 m, mittlerer Fehler | 11,9 % | 3,7 % |
+| Schusswaffe in der Hand: Alarm innerhalb von 8 s (198 freie Bilder, nachgerechnet) | 67 % | 77 % |
+| Fehlalarm bei ähnlichen Dingen wie Stativ oder Gitarre (620 Bilder, nachgerechnet) | 2,0 % | 2,7 % |
 
 Ideen aus öffentlichen Arbeiten: [ByteTrack](https://arxiv.org/abs/2110.06864), [BoT-SORT](https://arxiv.org/abs/2206.14651), [Deep OC-SORT](https://arxiv.org/abs/2302.11813), [HOTA](https://arxiv.org/abs/2009.07736). Prüfdaten: [MOT17](https://motchallenge.net/data/MOT17/) und [KITTI](https://www.cvlibs.net/datasets/kitti/) (beide CC BY-NC-SA 3.0, nur zum Messen benutzt, nichts davon steckt in der App), Straßenvideos von Wikimedia Commons.
 

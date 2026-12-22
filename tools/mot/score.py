@@ -177,10 +177,21 @@ def head():
 pool = ProcessPoolExecutor(os.cpu_count())
 OLD = {"scaled": 0, "colours": 0, "firstConf": 0, "confNoise": 0, "keepShown": 2, "keepStill": 3, "sizeCoast": .5, "slowdown": .8, "agility": .4, "posNoise": .06,
        "sizeNoise": .1, "minHits": 4, "showScale": 1, "personStart": .22, "steadyShow": .28, "steadyHits": 10, "steadyRatio": .4, "keepLost": 2, "sameLook": .8}
-GRID = {"scaled": [0, 1], "agility": [.05, .1, .2, .4, .8, 1.6], "posNoise": [.03, .045, .06, .08, .11, .15], "sizeNoise": [.05, .1, .16, .22],
+NOW = {"scaled": 1, "colours": .3, "firstConf": .4, "confNoise": 1.5, "keepShown": 1, "keepStill": 2, "sizeCoast": .3, "slowdown": .8, "agility": .4, "posNoise": .06,
+       "sizeNoise": .05, "minHits": 3, "showScale": .95, "personStart": .22, "steadyShow": .24, "steadyHits": 10, "steadyRatio": .3, "keepLost": 3, "sameLook": .9, "confPower": 1}
+OLD["confPower"] = 1
+GRID = {"confPower": [1, 1.05, 1.1, 1.15, 1.2, 1.3], "scaled": [0, 1], "agility": [.05, .1, .2, .4, .8, 1.6], "posNoise": [.03, .045, .06, .08, .11, .15], "sizeNoise": [.05, .1, .16, .22],
         "colours": [0, .1, .2, .3, .5], "firstConf": [0, .4, .5, .6], "confNoise": [0, .5, 1, 1.5, 2, 3], "keepLost": [1, 1.5, 2, 3], "sameLook": [.7, .75, .8, .85, .9],
         "keepShown": [1, 2, 3, 4], "keepStill": [2, 3, 5, 8], "slowdown": [.6, .8, .9, 1], "sizeCoast": [.3, .5, .8], "minHits": [3, 4, 5, 6],
         "showScale": [.85, .9, .95, 1, 1.05, 1.1], "personStart": [.22, .26, .3], "steadyShow": [.24, .28, .32, .36], "steadyHits": [6, 10, 16], "steadyRatio": [.3, .4, .5, .6]}
+
+
+def points(res):
+    """One number to compare object finders with each other; uses only the parts for choosing."""
+    t, s = numbers(res, "tune"), numbers(res, "street")
+    return (t["HOTA"] + .5 * t["IDF1"] - .3 * t["wrong"]) / 1.5 + s["p.f1"] + s["v.f1"] - .15 * s["short"]
+
+
 if mode == "compare":
     head()
     tests = [("before", OLD), ("app now", {})] + [(f"{k} {v}", {k: v}) for k, v in (("showScale", .85), ("showScale", 1), ("minHits", 4), ("steadyRatio", .4), ("keepShown", 2), ("scaled", 0), ("confNoise", 0))]
@@ -193,9 +204,7 @@ if mode == "power":
     head()
     tests = [1, 1.1, 1.2, 1.3, 1.45, 1.6, 1.8]
     for p, res in zip(tests, runs([{"confPower": p} for p in tests])):
-        t, s = numbers(res, "tune"), numbers(res, "street")
-        points = (t["HOTA"] + .5 * t["IDF1"] - .3 * t["wrong"]) / 1.5 + s["p.f1"] + s["v.f1"] - .15 * s["short"]
-        line(f"power {p:<5} {points:7.2f} points", res)
+        line(f"power {p:<5} {points(res):7.2f} points", res)
     sys.exit()
 
 if mode == "final":
@@ -217,7 +226,7 @@ def goal(res):
 if mode == "search":
     number, until = int(sys.argv[4]), time.time() + 60 * float(sys.argv[5])
     rnd = random.Random(number)
-    best = dict(OLD) if number % 2 else {**OLD, "scaled": 1, "confNoise": 1.5, "colours": .3, "firstConf": .4}
+    best = dict(OLD if number % 3 == 0 else NOW)
     for k in rnd.sample(sorted(GRID), 5):
         best[k] = rnd.choice(GRID[k])
     top, n = goal(runs([best])[0]), 0
@@ -240,9 +249,10 @@ else:
     middle = {k: min(GRID[k], key=lambda v: abs(v - statistics.median(x["set"][k] for x in good))) for k in sorted(GRID)}
     line("before", base)
     res = runs([middle] + [x["set"] for x in found])
-    line(f"middle of the best  {goal(res[0]):.2f}", res[0])
+    line(f"middle: {points(res[0]):.2f} points", res[0])
     for x, v in zip(found, res[1:]):
-        line(f"search {x['goal']:.2f} ({x['tries']} tries)", v)
+        line(f"search {x['goal']:.2f}: {points(v):.2f} points", v)
+    line(f"app now: {points(now := runs([NOW])[0]):.2f} points", now)
     print("MIDDLE", json.dumps(middle))
     for x in found:
         print(json.dumps(x))

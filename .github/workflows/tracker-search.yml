@@ -1,55 +1,61 @@
-# Looks for better tracker settings, on MOT17 and on the street videos at the same time (see tools/mot/score.py).
+# Looks for better tracker settings, on MOT17 and on the street videos at the same time (see tools/mot/score.py), for each
+# object finder on its own: only with settings of its own is a comparison between them fair.
+# Decided before the results were known: a finder that needs no more computing than YOLO11m (YOLO26m) is taken if it has more
+# points on the parts for choosing; one that needs a quarter more (YOLO26l) only with at least one point more. Neither may be
+# worse on the scenes that are only checked.
 name: Tracker search
 on:
+  push:
+    paths: [".github/workflows/tracker-search.yml"]
   workflow_dispatch:
+concurrency: {group: "tracker-search-${{ github.ref }}", cancel-in-progress: true}
 env:
-  MOT_RUN: "51102370134"
-  STREET_RUN: "51105228750"
-  HOLD_RUN: "51073238153"
+  SEEN_RUN: "51114016632"             # detections recorded by detector-bench.yml
 jobs:
   prepare:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions: {actions: read, contents: read}
+    strategy:
+      matrix: {model: [yolo11m, yolo26m, yolo26l]}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: {pattern: "mot-*", path: raw/mot, run-id: "${{ env.MOT_RUN }}", github-token: "${{ github.token }}"}
-      - uses: actions/download-artifact@v4
-        with: {pattern: "street-*", path: raw/street, run-id: "${{ env.STREET_RUN }}", github-token: "${{ github.token }}"}
-      - uses: actions/download-artifact@v4
-        with: {pattern: "street-*", path: raw/holdout, run-id: "${{ env.HOLD_RUN }}", github-token: "${{ github.token }}"}
+        with: {pattern: "seen-*", path: seen, run-id: "${{ env.SEEN_RUN }}", github-token: "${{ github.token }}"}
       - run: |
-          for p in mot street holdout; do mkdir -p data/$p; for d in raw/$p/*; do n=$(basename "$d"); find "$d" -name in.json -printf '%h\n' | while read x; do mv "$x" "data/$p/${n#*-}"; done; done; done; ls data/*
-      - run: bash tools/street/build.sh "$PWD/tracker" && tar czf bench.tgz tracker data
+          for a in seen/seen-*; do s=$(basename "$a" | cut -d- -f2); mkdir -p data/$s && mv "$a/${{ matrix.model }}"/* data/$s/; done; ls data/*
+          bash tools/street/build.sh "$PWD/tracker" && tar czf bench.tgz tracker data
       - uses: actions/upload-artifact@v4
-        with: {name: bench, path: bench.tgz, retention-days: 3}
+        with: {name: "bench-${{ matrix.model }}", path: bench.tgz, retention-days: 3}
   search:
     needs: prepare
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      matrix: {n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]}
+      matrix: {model: [yolo11m, yolo26m, yolo26l], n: [1, 2, 3, 4, 5, 6]}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: {name: bench}
+        with: {name: "bench-${{ matrix.model }}"}
       - run: |
           tar xzf bench.tgz && python3 -m venv v && v/bin/pip install -q numpy scipy
-          v/bin/python tools/mot/score.py ./tracker data search ${{ matrix.n }} 12
+          v/bin/python tools/mot/score.py ./tracker data search ${{ matrix.n }} 14
       - uses: actions/upload-artifact@v4
-        with: {name: "best-${{ matrix.n }}", path: "best-*.json", retention-days: 3}
+        with: {name: "best-${{ matrix.model }}-${{ matrix.n }}", path: "best-*.json", retention-days: 3}
   final:
     needs: search
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: {model: [yolo11m, yolo26m, yolo26l]}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: {name: bench}
+        with: {name: "bench-${{ matrix.model }}"}
       - uses: actions/download-artifact@v4
-        with: {pattern: "best-*", path: found}
+        with: {pattern: "best-${{ matrix.model }}-*", path: found}
       - run: |
           tar xzf bench.tgz && python3 -m venv v && v/bin/pip install -q numpy scipy
           v/bin/python tools/mot/score.py ./tracker data final found | tee "$GITHUB_STEP_SUMMARY"
