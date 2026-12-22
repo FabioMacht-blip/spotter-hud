@@ -5,7 +5,33 @@ on:
     paths: ["tools/street/**", ".github/workflows/street-test.yml", "ios/SpotterHUD/ObjectTracker.swift", "ios/SpotterHUD/Plausibility.swift", "ios/SpotterHUD/CameraMotion.swift"]
   workflow_dispatch:
 jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile the app's tracker and try it on a made-up car
+        run: |
+          mkdir -p b
+          # Linux has the geometry types in Foundation; of Models.swift the tracker needs only the part before FrameOutput.
+          sed '/^struct FrameOutput/,$d' ios/SpotterHUD/Models.swift > b/Models.swift
+          cp ios/SpotterHUD/{ObjectTracker,Plausibility,CameraMotion}.swift tools/street/main.swift b/
+          sed -i '/^import \(UIKit\|CoreGraphics\|Accelerate\)$/d' b/*.swift
+          for f in b/*.swift; do sed -i '1i import Foundation' $f; done
+          echo 'struct CGVector: Equatable { var dx: CGFloat; var dy: CGFloat; init(dx: CGFloat, dy: CGFloat) { self.dx = dx; self.dy = dy }; init(dx: Double, dy: Double) { self.dx = CGFloat(dx); self.dy = CGFloat(dy) }; static let zero = CGVector(dx: CGFloat(0), dy: CGFloat(0)) }' >> b/Models.swift
+          swiftc --version; swiftc -O b/*.swift -o b/street
+          python3 - <<'PY'
+          import json, os
+          os.makedirs("try", exist_ok=True)
+          open("try/gray.bin", "wb").write(bytes(108 * 192 * 30))
+          json.dump({"frames": [{"t": i / 15, "full": i % 2 == 0, "dets": [{"label": "car", "conf": 0.8, "rect": [0.4, 0.5, 0.3, 0.12]}]} for i in range(30)]}, open("try/in.json", "w"))
+          PY
+          b/street try
+          python3 -c "import json; r = json.load(open('try/out.json')); print(r[-1]); assert len(r) == 30 and len(r[-1]['shown']) == 1"
+      - uses: actions/upload-artifact@v4
+        with: {name: tracker, path: b/street, retention-days: 1}
   detect:
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -34,24 +60,19 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: {name: "street-${{ matrix.id }}", path: out, retention-days: 7}
   track:
-    needs: detect
-    if: always()
+    needs: [build, detect]
+    if: always() && needs.build.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: {pattern: "street-*", path: street, merge-multiple: true}
+      - uses: actions/download-artifact@v4
+        with: {name: tracker, path: b}
       - name: Track with the app's code and report
         run: |
-          mkdir -p b
-          # Linux has the geometry types in Foundation; of Models.swift the tracker needs only the part before FrameOutput.
-          sed '/^struct FrameOutput/,$d' ios/SpotterHUD/Models.swift > b/Models.swift
-          cp ios/SpotterHUD/{ObjectTracker,Plausibility,CameraMotion}.swift tools/street/main.swift b/
-          sed -i '/^import \(UIKit\|CoreGraphics\|Accelerate\)$/d' b/*.swift
-          for f in b/*.swift; do sed -i '1i import Foundation' $f; done
-          echo 'struct CGVector: Equatable { var dx: CGFloat; var dy: CGFloat; init(dx: CGFloat, dy: CGFloat) { self.dx = dx; self.dy = dy }; init(dx: Double, dy: Double) { self.dx = CGFloat(dx); self.dy = CGFloat(dy) }; static let zero = CGVector(dx: CGFloat(0), dy: CGFloat(0)) }' >> b/Models.swift
-          swiftc --version; swiftc -O b/*.swift -o b/street
+          chmod +x b/street
           for d in street/*/; do b/street "$d"; done
           python3 -m venv v && v/bin/pip install -q pillow
           v/bin/python tools/street/report.py street | tee street/report.txt

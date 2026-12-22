@@ -16,7 +16,7 @@ for (i, f) in (root["frames"] as! [[String: Any]]).enumerated() {
     let pan = motion.update(gray[(i * n)..<((i + 1) * n)].map { Float($0) / 255 })
     tracker.moveScene(dx: Double(pan.dx), dy: Double(pan.dy))
     let dets = (f["dets"] as! [[String: Any]]).map { d -> Detection in
-        let r = (d["rect"] as! [NSNumber]).map { CGFloat(truncating: $0) }
+        let r = (d["rect"] as! [NSNumber]).map { CGFloat($0.doubleValue) }
         return Detection(rect: CGRect(x: r[0], y: r[1], width: r[2], height: r[3]), label: d["label"] as! String,
                          conf: (d["conf"] as! NSNumber).floatValue)
     }
