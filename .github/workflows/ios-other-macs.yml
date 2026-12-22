@@ -5,8 +5,12 @@ name: iOS build on other Macs
 
 on:
   push:
-    paths: [".github/workflows/ios-other-macs.yml"]
+    paths: ["ios/**", "tools/models/**", ".github/workflows/ios-other-macs.yml"]
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:

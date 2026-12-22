@@ -27,6 +27,7 @@ final class SecurityEngine {
 
     private var footPrev: [Int: CGPoint] = [:]
     private var inside: [Int: Set<String>] = [:]
+    private var zoneAlerted = Set<String>()
     private var dwellStart: [Int: Double] = [:]
     private var loiterAlerted = Set<Int>()
     private var stats: [String: ZoneStat] = [:]
@@ -55,6 +56,7 @@ final class SecurityEngine {
     func resetZones() {
         stats = [:]
         inside = [:]
+        zoneAlerted = []
         dwellStart = [:]
         loiterAlerted = []
         footPrev = [:]
@@ -91,12 +93,20 @@ final class SecurityEngine {
                                                        critical: false))
                         }
                     case .area:
+                        // Also for objects that show up in the middle of the zone (out of a door, from behind a car).
+                        let key = "ZONE:\(z.id):\(t.id)", weak = key + ":?"
                         if z.rect.contains(foot) {
                             now.insert(z.id)
-                            if !(inside[t.id]?.contains(z.id) ?? false), t.hits > 8 {
-                                out.alerts.append(SecAlert(key: "ZONE:\(z.id):\(t.id)",
-                                                           text: "ZONE \(z.id) BREACH // \(t.code)", critical: true))
+                            guard t.hits > 8, !zoneAlerted.contains(key) else { break }
+                            if !t.unsure {
+                                zoneAlerted.insert(key)
+                                out.alerts.append(SecAlert(key: key, text: "ZONE \(z.id) BREACH // \(t.code)", critical: true))
+                            } else if zoneAlerted.insert(weak).inserted {
+                                out.alerts.append(SecAlert(key: weak, text: "ZONE \(z.id) POSSIBLE PERSON // CHECK VISUALLY", critical: false))
                             }
+                        } else {
+                            zoneAlerted.remove(key)
+                            zoneAlerted.remove(weak)
                         }
                     }
                 }
@@ -127,6 +137,7 @@ final class SecurityEngine {
         } else {
             footPrev = [:]
             inside = [:]
+            zoneAlerted = []
             dwellStart = [:]
         }
         out.zoneStats = stats

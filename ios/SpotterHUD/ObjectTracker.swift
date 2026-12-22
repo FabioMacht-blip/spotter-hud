@@ -135,6 +135,8 @@ final class ObjectTracker {
         var group = false
         /// How often shape and place did not fit the label lately (0…1); from 0.5 on the box is not shown.
         var oddness: Double = 0
+        /// Person shown only because of many weak finds, not confirmed by Apple's check: no red alarm.
+        var unsure: Bool { kind == .person && verified != true && meanConf < ObjectTracker.showConf["person"]! }
         var odd: Bool { oddness > 0.5 }
         var lidarDist: Double?
         var lidarTime: Double = 0

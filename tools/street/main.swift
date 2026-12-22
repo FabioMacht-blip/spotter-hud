@@ -13,6 +13,9 @@ set("keepShown", \.keepShown); set("keepStill", \.keepStill); set("sizeCoast", \
 set("sizeNoise", \.sizeNoise); set("minHits", \.minHits); set("showScale", \.showScale); set("recent", \.recent)
 set("personStart", \.personStart); set("steadyShow", \.steadyShow); set("steadyHits", \.steadyHits); set("steadyRatio", \.steadyRatio)
 let tracker = ObjectTracker()
+// Trial scenes only: a watch zone, and people that Apple's check has not confirmed.
+let security = SecurityEngine(), confirmed = root["unconfirmed"] == nil
+let zones = (root["zone"] as? [NSNumber]).map { [Zone(id: "A", shape: .area, ax: $0[0].doubleValue, ay: $0[1].doubleValue, bx: $0[2].doubleValue, by: $0[3].doubleValue)] } ?? []
 var motion = CameraMotion()
 let n = CameraMotion.w * CameraMotion.h
 var out: [[String: Any]] = []
@@ -29,10 +32,12 @@ for (i, f) in (root["frames"] as! [[String: Any]]).enumerated() {
     }
     let t = (f["t"] as! NSNumber).doubleValue + 1
     let tile = CGRect(x: 0.2, y: 0.22, width: 0.6, height: 0.6)
-    for x in tracker.tracks where x.hits >= 3 { x.verified = true }
+    for x in tracker.tracks where confirmed && x.hits >= 3 { x.verified = true }
     let shown = tracker.update(ObjectTracker.merge(dets), time: t, dt: 1.0 / 15, focalPx: 1000, frameHeightPx: 1280, frameWidthPx: 720,
                                egoSpeed: nil, coverage: (f["full"] as! Bool) ? CGRect(x: 0, y: 0, width: 1, height: 1) : tile)
-    out.append(["shown": shown.map { ["id": $0.id, "label": $0.label, "rect": json($0.rect), "conf": Double($0.conf)] as [String: Any] },
+    let sec = security.process(tracks: tracker.tracks, detections: [], handDetections: [], time: t, armed: !zones.isEmpty, zones: zones,
+                               strict: false, luma: nil).0
+    out.append(["alerts": sec.alerts.map { $0.critical ? "red" : "yellow" }, "shown": shown.map { ["id": $0.id, "label": $0.label, "rect": json($0.rect), "conf": Double($0.conf)] as [String: Any] },
                 // Confident boxes that only the shape rules keep off the screen.
                 "odd": tracker.tracks.filter { $0.odd && $0.hits >= 4 && $0.misses == 0 && $0.meanConf >= ObjectTracker.showConf[$0.label, default: 0.6] }
                     .map { ["label": $0.label, "rect": json($0.rect)] as [String: Any] }])
