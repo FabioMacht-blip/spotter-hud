@@ -564,8 +564,8 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         }
         try? handler.perform(requests)
 
-        let fullDets: [Detection] = Self.detections(fullReq?.results)
-        let tileDets: [Detection] = doTile ? Self.detections(tileReq?.results).compactMap { d in
+        let fullDets: [Detection] = Self.detections(fullReq?.results, calibrated: true)
+        let tileDets: [Detection] = doTile ? Self.detections(tileReq?.results, calibrated: true).compactMap { d in
             // Tile result → full-frame coordinates; boxes cut by the tile edge are left to the full frame.
             let t = Self.tile
             let r = CGRect(x: t.minX + d.rect.minX * t.width, y: t.minY + d.rect.minY * t.height,
@@ -902,10 +902,11 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         return CGRect(x: min(1 - w, max(0, box.midX - w / 2)), y: min(1 - h, max(0, box.midY - h / 2)), width: w, height: h)
     }
 
-    static func detections(_ results: [VNObservation]?) -> [Detection] {
+    static func detections(_ results: [VNObservation]?, calibrated: Bool = false) -> [Detection] {
         (results as? [VNRecognizedObjectObservation] ?? []).compactMap { obs in
             guard let top = obs.labels.first else { return nil }
-            return Detection(rect: topLeft(obs.boundingBox), label: top.identifier, conf: top.confidence)
+            return Detection(rect: topLeft(obs.boundingBox), label: top.identifier,
+                             conf: calibrated ? ObjectTracker.calibrated(top.confidence) : top.confidence)
         }
     }
 

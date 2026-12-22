@@ -86,8 +86,13 @@ final class ObjectTracker {
         var confNoise = 1.5       // unsure finds move the box less
         var keepLost = 3.0        // seconds a hidden track lives on unseen
         var sameLook = 0.9        // likeness needed to get the old number back
+        var confPower = 1.0       // how sure the object finder really is: its confidence to this power (1 = as it says)
     }
     static var tuning = Tuning()
+
+    /// Every generation of object finders means something else by "60 % sure". This brings them onto one scale, so that
+    /// all limits here and in the security rules keep their meaning (tools/mot/score.py, mode "power").
+    static func calibrated(_ conf: Float) -> Float { tuning.confPower == 1 ? conf : Float(pow(Double(conf), tuning.confPower)) }
 
     final class Track {
         var id: Int

@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 concurrency: {group: "detector-bench-${{ github.ref }}", cancel-in-progress: true}
 env:
-  MODELS: "yolo11m yolo26m yolo26l"
+  MODELS: "yolo11s yolo26s"          # the candidates of this round (before: yolo11m yolo26m yolo26l)
 jobs:
   coco:
     runs-on: ubuntu-24.04
@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        model: [yolo11m, yolo26m, yolo26l, yolo11s, yolo26s]
+        model: [yolo11s, yolo26s]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -94,9 +94,10 @@ jobs:
       - run: |
           for a in seen/seen-*; do s=$(basename "$a" | cut -d- -f2); for m in $MODELS; do [ -d "$a/$m" ] && mkdir -p "data-$m/$s" && mv "$a/$m"/* "data-$m/$s/"; done; done
           bash tools/street/build.sh "$PWD/tracker" & python3 -m venv v && v/bin/pip install -q numpy scipy pillow; wait
-          for m in $MODELS; do echo "##### $m"; v/bin/python tools/mot/score.py ./tracker data-$m compare; done | tee "$GITHUB_STEP_SUMMARY"
+          for m in $MODELS; do echo "##### $m"; v/bin/python tools/mot/score.py ./tracker data-$m compare; v/bin/python tools/mot/score.py ./tracker data-$m power; done | tee "$GITHUB_STEP_SUMMARY"
       - name: Pictures of what the app would show
         run: |
+          mkdir -p pics
           for m in $MODELS; do mkdir -p pics/$m; for d in data-$m/street/* data-$m/holdout/*; do i=$(basename $d); cp -r $d pics/$m/; cp seen/*-$i/pictures/$i/*.jpg pics/$m/$i/; ./tracker pics/$m/$i; done; echo "##### $m"; v/bin/python tools/street/report.py pics/$m; done | tee pics/report.txt
       - uses: actions/upload-artifact@v4
         with:

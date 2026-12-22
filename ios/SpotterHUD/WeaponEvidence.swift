@@ -54,9 +54,9 @@ struct WeaponEvidence {
         if model == "c" { return g == .firearm ? 0 : conf >= 0.5 ? 1 : conf >= 0.3 ? 0.4 : -0.2 }
         let steps: [Double]
         switch g {
-        case .firearm: steps = [-1.2, 1.4, 2.6, 3.2, 4.2]
+        case .firearm: steps = [-1.6, 0.0, 2.2, 2.8, 4.2]
         case .blade: steps = [-0.6, 0.3, 1.0, 2.0, 3.0]
-        case .tool: steps = [-1.6, 0.3, 1.4, 2.6, 3.8]
+        case .tool: steps = [-1.7, 0.0, 0.9, 1.0, 3.6]
         }
         // Looks shortly after each other see nearly the same picture, so each counts only partly.
         return 0.6 * steps[[0.05, 0.15, 0.3, 0.5].filter { conf >= $0 }.count]

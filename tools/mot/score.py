@@ -8,6 +8,7 @@ points fewer people on the street. CHECK and holdout are looked at to see whethe
 Usage: score.py <tracker program> data compare                      before, now, and one change each
        score.py <tracker program> data search <number> <minutes>    climbs from a random start, writes best-<number>.json
        score.py <tracker program> data final <folder with best-*.json>
+       score.py <tracker program> data power                        how sure this object finder really is (Tuning.confPower)
 """
 import json
 import os
@@ -185,6 +186,16 @@ if mode == "compare":
     tests = [("before", OLD), ("app now", {})] + [(f"{k} {v}", {k: v}) for k, v in (("showScale", .85), ("showScale", 1), ("minHits", 4), ("steadyRatio", .4), ("keepShown", 2), ("scaled", 0), ("confNoise", 0))]
     for (name, _), res in zip(tests, runs([c for _, c in tests])):
         line(name, res)
+    sys.exit()
+
+if mode == "power":
+    # One number per object finder, chosen by the points: they use only the parts for choosing and can be compared between finders.
+    head()
+    tests = [1, 1.1, 1.2, 1.3, 1.45, 1.6, 1.8]
+    for p, res in zip(tests, runs([{"confPower": p} for p in tests])):
+        t, s = numbers(res, "tune"), numbers(res, "street")
+        points = (t["HOTA"] + .5 * t["IDF1"] - .3 * t["wrong"]) / 1.5 + s["p.f1"] + s["v.f1"] - .15 * s["short"]
+        line(f"power {p:<5} {points:7.2f} points", res)
     sys.exit()
 
 if mode == "final":

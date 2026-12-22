@@ -13,7 +13,7 @@ set("keepShown", \.keepShown); set("keepStill", \.keepStill); set("sizeCoast", \
 set("sizeNoise", \.sizeNoise); set("minHits", \.minHits); set("showScale", \.showScale); set("recent", \.recent)
 set("personStart", \.personStart); set("steadyShow", \.steadyShow); set("steadyHits", \.steadyHits); set("steadyRatio", \.steadyRatio)
 set("scaled", \.scaled); set("firstConf", \.firstConf); set("colours", \.colours)
-set("confNoise", \.confNoise); set("keepLost", \.keepLost); set("sameLook", \.sameLook)
+set("confNoise", \.confNoise); set("keepLost", \.keepLost); set("sameLook", \.sameLook); set("confPower", \.confPower)
 var before = 0.0
 let tracker = ObjectTracker()
 // Trial scenes only: a watch zone, and people that Apple's check has not confirmed.
@@ -31,7 +31,7 @@ for (i, f) in (root["frames"] as! [[String: Any]]).enumerated() {
     let dets = (f["dets"] as! [[String: Any]]).map { d -> Detection in
         let r = (d["rect"] as! [NSNumber]).map { CGFloat($0.doubleValue) }
         return Detection(rect: CGRect(x: r[0], y: r[1], width: r[2], height: r[3]), label: d["label"] as! String,
-                         conf: (d["conf"] as! NSNumber).floatValue, look: (d["look"] as? [NSNumber]).map { Appearance(cells: $0.map { $0.floatValue / 255 }) })
+                         conf: ObjectTracker.calibrated((d["conf"] as! NSNumber).floatValue), look: (d["look"] as? [NSNumber]).map { Appearance(cells: $0.map { $0.floatValue / 255 }) })
     }
     let t = (f["t"] as! NSNumber).doubleValue + 1
     let dt = before > 0 ? t - before : 1.0 / 15
