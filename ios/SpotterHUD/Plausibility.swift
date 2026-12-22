@@ -23,7 +23,8 @@ enum Plausibility {
             // A big square, glowing thing is a sign. Small ones may look square (far away, seen from the side).
             return (!cut && h / w < 1.35 && r.width > 0.08) || r.height > 0.5
         case "car", "truck", "bus":
-            return !cut && !(0.45...5).contains(w / h)
+            // Only the flat side: a car half hidden behind something may look as narrow as a door.
+            return !cut && w / h > 5
         case "airplane", "kite":
             // Things in the sky are above the horizon (known from the phone's tilt), unless the detector is sure.
             guard let y = horizon, conf < 0.7 else { return false }

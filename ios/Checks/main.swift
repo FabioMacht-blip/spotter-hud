@@ -142,6 +142,7 @@ expect("far traffic light seen from the side stays", !odd("traffic light", 0.6, 
 expect("traffic light stays", !odd("traffic light", 0.6, 0.3, 0.05, 0.07))
 expect("car stays", !odd("car", 0.4, 0.5, 0.3, 0.12, speed: 12))
 expect("near car cut by one side stays", !odd("car", 0, 0.4, 0.7, 0.35))
+expect("car half hidden behind a post stays", !odd("car", 0.9, 0.4, 0.04, 0.07))
 expect("close person stays", !odd("person", 0, 0, 1, 1))
 func hz(_ x: Double, _ y: Double, _ z: Double, _ col: Double = 0.5) -> Double? {
     Plausibility.horizon(gx: x, gy: y, gz: z, x: col, focalPx: 1000, width: 720, height: 1280)

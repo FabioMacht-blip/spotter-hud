@@ -60,7 +60,7 @@ def implausible(label, b, W, H):  # keep in step with ios/SpotterHUD/Plausibilit
     if label == "traffic light":
         return (not cut and h / w < 1.35 and w > .08 * W) or h > .5 * H
     if label in VEH and not cut:
-        return not .45 <= w / h <= 5
+        return w / h > 5
     return False
 
 
