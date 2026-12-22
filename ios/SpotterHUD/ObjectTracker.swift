@@ -76,12 +76,12 @@ final class ObjectTracker {
     /// Settings measured with the street test (tools/street/tune.py).
     struct Tuning {
         var keepShown = 2.0       // searched frames without a find before a shown box disappears
-        var keepStill = 6.0       // the same for well-known objects that stand still
-        var sizeCoast = 0.0       // how much an unseen box goes on growing or shrinking
+        var keepStill = 3.0       // the same for well-known objects that stand still
+        var sizeCoast = 0.5       // how much an unseen box goes on growing or shrinking
         var slowdown = 0.8        // how fast an unseen box stops moving
-        var agility = 1.0         // how quickly the box follows a change of speed
+        var agility = 0.4         // how quickly the box follows a change of speed
         var posNoise = 0.06       // how much the detector's position jitters (share of the box size)
-        var sizeNoise = 0.06
+        var sizeNoise = 0.1 
         var minHits = 4.0         // finds before a box is shown
         var showScale = 1.0       // on the confidence needed to be shown
         var recent = 0.0          // current confidence needed to stay on screen
