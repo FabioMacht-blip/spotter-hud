@@ -1,0 +1,26 @@
+# Measures the night picture and the shape rules on public pictures with known answers (COCO val2017).
+name: Night benchmark
+on:
+  push:
+    paths: ["tools/night_benchmark.py", ".github/workflows/night-benchmark.yml"]
+  workflow_dispatch:
+jobs:
+  bench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install and download
+        run: |
+          pip install -q "torch==2.7.1" "torchvision==0.22.1" --index-url https://download.pytorch.org/whl/cpu &
+          mkdir -p coco && cd coco
+          curl -sSLO http://images.cocodataset.org/zips/val2017.zip &
+          curl -sSLO http://images.cocodataset.org/annotations/annotations_trainval2017.zip
+          wait
+          unzip -q val2017.zip; unzip -q annotations_trainval2017.zip
+          pip install -q "numpy<2.3" ultralytics
+      - name: Measure
+        run: python tools/night_benchmark.py coco
