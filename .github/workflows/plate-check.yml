@@ -1,20 +1,23 @@
-# Checks the trained plate finder on pictures it never saw, makes the file small and tries the conversion for the app.
+# Compares the plate finder of this branch with the one before, the way the app uses it, on pictures neither ever saw
+# (Open Images V7 "test"; the trainings only ever take the "train" part), and tries the conversion for the app.
 name: Plate check
 on:
   push:
-    paths: [".github/workflows/plate-check.yml", "tools/plates/check.py"]
+    branches: ["exp/tracker"]
+    paths: [".github/workflows/plate-check.yml", "tools/plates/check.py", "tools/models/plates.pt"]
   workflow_dispatch:
 env:
-  TRAIN_RUN: "51053690075"
+  BEFORE: "3e73877"                     # the last commit with the old finder
 jobs:
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    permissions: {actions: read, contents: read}
+    strategy:
+      fail-fast: false
+      matrix: {which: [before, now]}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: {name: plate-finder, path: new, run-id: "${{ env.TRAIN_RUN }}", github-token: "${{ github.token }}"}
+        with: {fetch-depth: 0}
       - uses: actions/setup-python@v5
         with: {python-version: "3.11"}
       - name: Install
@@ -22,10 +25,10 @@ jobs:
           pip install -q "torch==2.7.1" "torchvision==0.22.1" --index-url https://download.pytorch.org/whl/cpu
           pip install -q "numpy<2.3" "coremltools==9.0" ultralytics fiftyone
       - name: Check
-        run: python tools/plates/check.py "$(find new -name plates.pt)" plates.pt | tee "$GITHUB_STEP_SUMMARY"
+        run: |
+          if [ ${{ matrix.which }} = before ]; then git show $BEFORE:tools/models/plates.pt > a.pt; else cp tools/models/plates.pt a.pt; fi; sha1sum a.pt
+          python tools/plates/check.py a.pt plates.pt | tee "$GITHUB_STEP_SUMMARY"
       - name: Conversion for the app
         run: |
           python -c "from ultralytics import YOLO; YOLO('plates.pt').export(format='coreml', nms=True, imgsz=[384, 640])"
           du -sh plates.pt plates.mlpackage
-      - uses: actions/upload-artifact@v4
-        with: {name: plates-small, path: plates.pt, retention-days: 30}
