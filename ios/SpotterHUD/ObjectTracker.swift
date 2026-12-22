@@ -480,7 +480,8 @@ final class ObjectTracker {
         // small people inside a tall box are standing behind somebody close to the camera.
         for g in people {
             let limit: CGFloat = was.contains(g.id) ? 0.65 : 0.8
-            let parts = people.filter { $0 !== g && $0.published && $0.area < g.area * 0.75
+            // Not only shown people: otherwise the big box comes first and keeps the others hidden for good.
+            let parts = people.filter { $0 !== g && ($0.published || $0.hits >= 3) && $0.area < g.area * 0.75
                 && $0.rect.height > g.rect.height * 0.55 && inside($0.rect, g.rect) > limit }
             let separate = parts.contains { a in parts.contains { b in a !== b && ObjectTracker.iou(a.rect, b.rect) < 0.1 } }
             if separate { g.duplicate = true; g.group = true }

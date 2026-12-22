@@ -1,4 +1,4 @@
-"""Tries tracker settings on the recorded detections of a street test. One line per setting; the score is the mean
+"""Tries tracker settings (TURNS=2) on the recorded detections of a street test. One line per setting; the score is the mean
 of the F1 values of people and vehicles. Usage: tune.py <tracker program> <folder with the videos>"""
 import json
 import os
