@@ -4,6 +4,7 @@ import SwiftUI
 /// (vehicles and objects only; people are never searched).
 struct DossierView: View {
     @EnvironmentObject var state: AppState
+    @EnvironmentObject var frame: LiveFrame
     @Environment(\.dismiss) private var dismiss
     let target: DossierTarget
 
@@ -13,7 +14,7 @@ struct DossierView: View {
         var id: String { key }
     }
 
-    private var live: TrackSnapshot? { state.tracks.first { $0.id == target.id } }
+    private var live: TrackSnapshot? { frame.tracks.first { $0.id == target.id } }
     private var info: VehicleInfo? { state.vehicleInfo[target.id] }
     private var result: SearchResult? { state.searchResults[target.id] }
 
@@ -59,12 +60,13 @@ struct DossierView: View {
     private var rows: [Row] {
         var r: [Row] = [Row(key: "TYP", value: target.label.uppercased())]
         if let t = live {
-            if let d = t.distM { r.append(Row(key: "DISTANZ", value: String(format: "~%.0f M", d))) }
+            if let d = t.distM { r.append(Row(key: "DISTANZ", value: String(format: "%.0f M ± %.0f", d, max(1, t.distSD)))) }
             r.append(Row(key: "BEWEGUNG", value: t.motion))
             if let v = t.groundSpeedKmh(ego: state.telemetry.speed, view: info?.view), v >= 2 {
                 r.append(Row(key: "TEMPO", value: String(format: "~%.0f KM/H", v)))
             }
-            r.append(Row(key: "ERKENNUNG", value: String(format: "%.0f %%", t.conf * 100)))
+            r.append(Row(key: "ERKENNUNG", value: String(format: "%.0f %%", t.conf * 100) + (t.confirmed ? " // BESTÄTIGT" : "")))
+            r.append(Row(key: "SPURGÜTE", value: "\(t.quality) VON 15"))
             r.append(Row(key: "IM BILD", value: String(format: "%.0f S", t.age)))
             if let p = t.person {
                 r.append(Row(key: "AKTION", value: p.posture))

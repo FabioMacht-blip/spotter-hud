@@ -25,11 +25,34 @@ enum SettingsKey {
     static let testMode = "testMode"
     static let testLog = "testLog"
     static let testSince = "testSince"
+    static let plan = "showPlan"
+}
+
+/// What changes with every camera frame. Apart from AppState, so that only the views that show it are drawn again.
+final class LiveFrame: ObservableObject {
+    struct Content: Equatable {
+        var tracks: [TrackSnapshot] = []
+        var crowd = CrowdInfo()
+        var security = SecurityFrame()
+        var debug: [DebugBox] = []
+    }
+    @Published var content = Content()
+    var tracks: [TrackSnapshot] { content.tracks }
+    var crowd: CrowdInfo { content.crowd }
+    var security: SecurityFrame { content.security }
+    var debugBoxes: [DebugBox] { content.debug }
 }
 
 /// Central state. All @Published properties are only changed on the main thread.
 final class AppState: ObservableObject {
-    @Published var tracks: [TrackSnapshot] = []
+    let live = LiveFrame()
+    let lage = LageModel()
+    var tracks: [TrackSnapshot] { live.tracks }
+    struct Counts: Equatable { var vehicles = 0, moving = 0, people = 0 }
+    @Published var counts = Counts()
+    /// Alarms of this app session for the plan view (memory only).
+    @Published var events: [LageEvent] = []
+    @Published var showLage = false
     @Published var vehicleInfo: [Int: VehicleInfo] = [:]
     @Published var recent: [RecentRead] = []
     @Published var env = EnvironmentInfo()
@@ -62,13 +85,10 @@ final class AppState: ObservableObject {
     /// Last known crop per track (vehicles from the crop pipeline, others captured when the dossier opens).
     @Published var thumbs: [Int: UIImage] = [:]
     @Published var alerts: [HUDAlert] = []
-    @Published var crowd = CrowdInfo()
     @Published var sounds: [AudioRadar.Sound] = []
     @Published var blueFlash = false
     @Published var audioStatus: String?
-    @Published var security = SecurityFrame()
     @Published var detInfo = ""
-    @Published var debugBoxes: [DebugBox] = []
     @Published var night = false
     @Published var weaponModel = false
     @Published var armed = false
@@ -152,7 +172,7 @@ final class AppState: ObservableObject {
             DispatchQueue.main.async { self?.scene = labels }
         }
         pipeline.onStatus = { [weak self] msg in
-            DispatchQueue.main.async { self?.statusMessage = msg }
+            DispatchQueue.main.async { self?.statusMessage = msg.isEmpty ? nil : msg }
         }
         pipeline.onCrop = { [weak self] snap, jpeg, image in
             guard let self else { return }
@@ -175,7 +195,7 @@ final class AppState: ObservableObject {
         }
         sensors.onUpdate = { [weak self] t in
             DispatchQueue.main.async {
-                self?.telemetry = t
+                if self?.telemetry != t { self?.telemetry = t }
                 self?.flags.egoSpeed = t.speed
                 if let lat = t.lat, let lon = t.lon { self?.sky.observer = (lat, lon, t.alt ?? 0) }
                 self?.sky.egoSpeed = t.speed
@@ -217,7 +237,34 @@ final class AppState: ObservableObject {
                 self?.updatePower()
             },
             Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in self?.updateLock() },
+            Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in self?.updateLage() },
+            Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.forgetOld() },
         ]
+    }
+
+    /// The plan view: positions in the world from the direction of view and the distances.
+    private func updateLage(heading: Double? = nil) {
+        var p = lage.picture
+        p.update(tracks, heading: heading ?? sky.azimuth, speed: telemetry.speed, course: telemetry.course, focalPx: sky.focalPx,
+                 width: Double(imageSize.width), time: ProcessInfo.processInfo.systemUptime)
+        if p != lage.picture { lage.picture = p }
+    }
+
+    /// Pictures and texts of objects that are long gone, so that the app does not grow for hours.
+    private func forgetOld() {
+        var keep = Set(tracks.map { $0.id } + recent.map { $0.id })
+        if let d = dossier { keep.insert(d.id) }
+        guard let newest = (Array(thumbs.keys) + Array(vehicleInfo.keys) + Array(searchResults.keys)).max() else { return }
+        let old = { (id: Int) -> Bool in id < newest - 60 && !keep.contains(id) }
+        if thumbs.keys.contains(where: old) { thumbs = thumbs.filter { !old($0.key) } }
+        if vehicleInfo.keys.contains(where: old) { vehicleInfo = vehicleInfo.filter { !old($0.key) } }
+        if searchResults.keys.contains(where: old) { searchResults = searchResults.filter { !old($0.key) } }
+        // Track numbers only go up: a number that is far behind never comes back.
+        seenVehicleIds = seenVehicleIds.filter { !old($0) }
+        seenPersonIds = seenPersonIds.filter { !old($0) }
+        airMatch = airMatch.filter { keep.contains($0.key) }
+        let now = Date()
+        alertCooldown = alertCooldown.filter { now.timeIntervalSince($0.value) < 300 }
     }
 
     func reconnect() {
@@ -356,6 +403,8 @@ final class AppState: ObservableObject {
         alerts.removeAll { $0.key == key }
         alerts.insert(HUDAlert(key: key, text: text, time: now, critical: critical), at: 0)
         if alerts.count > 3 { alerts.removeLast(alerts.count - 3) }
+        events.append(LageEvent(time: now, text: text, critical: critical))
+        if events.count > 60 { events.removeFirst(events.count - 60) }
         if testOn, let kind = TestKinds.kind(ofAlarmKey: key) {
             testLog.append(TestEntry(kind: kind, text: text, time: now))
             saveTest()
@@ -512,22 +561,31 @@ final class AppState: ObservableObject {
                                      "conf": Double(s.conf), "motion": s.motion, "age": s.age,
                                      "box": [s.rect.minX, s.rect.minY, s.rect.width, s.rect.height].map { Double($0) }]
             if let d = s.distM, d.isFinite { it["dist"] = d }
+            it["q"] = s.quality
+            it["sure"] = s.confirmed
+            if s.distSD > 0, s.distSD.isFinite { it["sd"] = s.distSD }
+            it["az"] = LagePicture.bearing(x: Double(s.rect.midX), heading: lage.picture.heading, width: Double(imageSize.width), focalPx: sky.focalPx)
             if let c = s.closingMS, c.isFinite { it["closing"] = c }
             if let v = s.groundSpeedKmh(ego: telemetry.speed, view: vehicleInfo[s.id]?.view), v.isFinite {
                 it["speed_kmh"] = v
             }
             return it
         }
-        link.send(["type": "tracks", "t": Date().timeIntervalSince1970, "items": items])
+        link.send(["type": "tracks", "t": Date().timeIntervalSince1970, "items": items, "heading": lage.picture.heading,
+                   "north": lage.picture.trueNorth, "fov": lage.picture.fov])
     }
 
     // MARK: incoming
 
     private func apply(_ out: FrameOutput) {
         // Only publish what changed: every published value redraws the HUD.
-        if tracks != out.tracks { tracks = out.tracks }
+        let content = LiveFrame.Content(tracks: out.tracks, crowd: out.crowd, security: out.security, debug: out.debug)
+        if live.content != content { live.content = content }
         if imageSize != out.imageSize { imageSize = out.imageSize }
-        if crowd != out.crowd { crowd = out.crowd }
+        let vehicles = out.tracks.filter { $0.kind == .vehicle }
+        let c = Counts(vehicles: vehicles.count, moving: vehicles.filter { $0.motion == "MOVING" }.count,
+                       people: out.tracks.filter { $0.kind == .person }.count)
+        if counts != c { counts = c }
         sky.focalPx = out.focalPx
         sky.imageSize = out.imageSize
         let now = Date()
@@ -544,7 +602,7 @@ final class AppState: ObservableObject {
                 let age = now.timeIntervalSince(a.time)
                 guard a.key.hasPrefix("WEAPON:"), age <= 8 else { return age > 8 }
                 let who = a.key.components(separatedBy: ":")[1]
-                return age > 2.5 && (who == "SCENE" ? self.security.loose.isEmpty : !armedPeople.contains(who))
+                return age > 2.5 && (who == "SCENE" ? self.live.security.loose.isEmpty : !armedPeople.contains(who))
             }
             if alerts.contains(where: old) {
                 alerts.removeAll(where: old)
@@ -562,8 +620,6 @@ final class AppState: ObservableObject {
         for t in out.tracks where t.crossing {
             raise("CROSS:\(t.id)", "\(t.code) // CROSSING AHEAD", cooldown: 15)
         }
-        if security != out.security { security = out.security }
-        if debugBoxes != out.debug { debugBoxes = out.debug }
         if night != out.night { night = out.night }
         if weaponModel != out.weaponModel { weaponModel = out.weaponModel }
         if lidarActive != out.lidarActive { lidarActive = out.lidarActive }
@@ -690,6 +746,7 @@ private extension AppState {
             Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
                 let t = Date().timeIntervalSince(t0)
                 self?.apply(FrameOutput(tracks: Self.demoTracks(t), platesMasked: 1, facesMasked: 2, fps: 20, imageSize: size))
+                self?.updateLage(heading: 40 + 4 * sin(t / 3))
             },
             Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in self?.updateLock() },
         ]
@@ -709,13 +766,14 @@ private extension AppState {
                           distM: 6, closingMS: 0.8, motion: "MOVING", age: t,
                           person: PersonAttributes(upper: "BLUE", lower: "BLACK", shoes: "WHITE", carrying: ["BACKPACK"],
                                                    posture: "WALKING", pose: pose(r)),
-                          lateralMS: 0.5, predicted: CGPoint(x: r.midX + 0.1, y: r.maxY))
+                          lateralMS: 0.5, predicted: CGPoint(x: r.midX + 0.1, y: r.maxY), distSD: 0.6, quality: 13, confirmed: true,
+                          trail: (0..<8).map { CGPoint(x: r.midX - CGFloat($0) * 0.012, y: r.maxY) })
         }
         return [person(1, CGRect(x: 0.4 + dx, y: 0.35, width: 0.2, height: 0.3)),
                 person(2, CGRect(x: 0.2 - dx, y: 0.42, width: 0.1, height: 0.15)),
                 TrackSnapshot(id: 3, code: "VEH 001", kind: .vehicle, label: "car",
                               rect: CGRect(x: 0.64, y: 0.48, width: 0.22, height: 0.1), conf: 0.9, distM: 14,
-                              closingMS: 0, motion: "STATIONARY", age: t)]
+                              closingMS: 0, motion: "STATIONARY", age: t, distSD: 1.6, quality: 9)]
     }
 }
 #endif

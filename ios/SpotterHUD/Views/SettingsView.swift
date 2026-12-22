@@ -55,7 +55,7 @@ struct SettingsView: View {
                         Text("Maximal").tag("max")
                     }
                     .onChange(of: power) { _ in state.updatePower() }
-                    Toggle("Profi-Look (ruhige Rahmen und Schilder)", isOn: $proLook)
+                    Toggle("Lagebild-Look (Symbole, Kompass, Lageplan)", isOn: $proLook)
                     Toggle("Kompakte Anzeige (mehr Überblick)", isOn: $compact)
                     Toggle("Genaues Erkennungsmodell (YOLO11m)", isOn: $detectMax)
                     Toggle("Nachtmodus automatisch", isOn: $autoNight)

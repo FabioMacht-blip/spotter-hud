@@ -5,6 +5,7 @@ struct HUDChrome: View {
     @EnvironmentObject var state: AppState
     @AppStorage(SettingsKey.compact) private var compact = true
     @AppStorage(SettingsKey.debug) private var debug = false
+    @AppStorage(SettingsKey.plan) private var showPlan = true
     @State private var showReads = false
 
     var body: some View {
@@ -15,6 +16,7 @@ struct HUDChrome: View {
                     Spacer(minLength: 4)
                     HeaderRight(compact: compact)
                 }
+                if HUD.pro { CompassTape().padding(.top, 3) }
                 if let msg = state.statusMessage ?? state.audioStatus {
                     Text(msg).font(HUD.mono(10, .bold)).foregroundColor(HUD.red)
                         .padding(4).background(HUD.panel).padding(.top, 4)
@@ -36,6 +38,9 @@ struct HUDChrome: View {
             .padding(.top, 6)
             Spacer()
             VStack(spacing: 0) {
+            if HUD.pro && showPlan && !state.testOn {
+                HStack { Spacer(); MiniPlan() }.padding(.bottom, 5)
+            }
             if state.testOn { TestPanel().padding(.bottom, 4) }
             HStack(alignment: .bottom, spacing: 6) {
                 // Compact view: host panel only while scanning or matched, reads on demand.
@@ -47,14 +52,28 @@ struct HUDChrome: View {
                     Image(systemName: "gearshape").font(.system(size: 15)).foregroundColor(HUD.dim)
                         .padding(6)
                 }
-                SkyButton(title: "AIR", key: SettingsKey.aircraft)
-                SkyButton(title: "SAT", key: SettingsKey.satellites)
+                if HUD.pro {
+                    HUDButton(title: "LAGE", on: showPlan) { showPlan.toggle() }
+                } else {
+                    SkyButton(title: "AIR", key: SettingsKey.aircraft)
+                    SkyButton(title: "SAT", key: SettingsKey.satellites)
+                }
                 HUDButton(title: "ZONE", on: state.editingZones || !state.zones.isEmpty) {
                     state.editingZones.toggle()
                 }
                 HUDButton(title: state.viewMode == .normal ? "VIEW" : String(state.viewMode.title.prefix(7)),
                           on: state.viewMode != .normal) { state.cycleViewMode() }
-                if compact {
+                if HUD.pro {
+                    Menu {
+                        Button(UserDefaults.standard.bool(forKey: SettingsKey.aircraft) ? "✓ Flugzeuge" : "Flugzeuge") { state.toggleSky(SettingsKey.aircraft) }
+                        Button(UserDefaults.standard.bool(forKey: SettingsKey.satellites) ? "✓ Satelliten" : "Satelliten") { state.toggleSky(SettingsKey.satellites) }
+                        Button(state.hostScan ? "✓ Eigenes Auto erkennen" : "Eigenes Auto erkennen") { state.toggleHostScan() }
+                            .disabled(!state.linkUp)
+                        Button(showReads ? "✓ Letzte Fahrzeuge" : "Letzte Fahrzeuge") { showReads.toggle() }
+                    } label: {
+                        Text("MEHR").font(HUD.mono(8, .bold)).modifier(HUDButtonLook(on: false))
+                    }
+                } else if compact {
                     HUDButton(title: "HOST", on: state.hostScan || state.host.locked == true) {
                         state.toggleHostScan()
                     }
@@ -113,10 +132,13 @@ struct HeaderLeft: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text("SPOTTER // MOBILE UNIT \(state.unit)").font(HUD.mono(11, .bold)).foregroundColor(HUD.white)
+            Text(HUD.pro ? "SPOTTER \(state.unit)" : "SPOTTER // MOBILE UNIT \(state.unit)").font(HUD.mono(11, .bold)).foregroundColor(HUD.white)
             TimelineView(.periodic(from: .now, by: HUD.pro ? 1 : 0.1)) { ctx in
-                Text((HUD.pro ? Fmt.clockCalm : Fmt.clock).string(from: ctx.date))
+                Text(HUD.pro ? "\(Fmt.short.string(from: ctx.date))  \(Grid.dtg(ctx.date))" : Fmt.clock.string(from: ctx.date))
                     .font(HUD.mono(10)).foregroundColor(HUD.white)
+            }
+            if HUD.pro, let lat = state.telemetry.lat, let lon = state.telemetry.lon, let g = Grid.mgrs(lat: lat, lon: lon) {
+                Text("\(g)  ±\(Fmt.n(state.telemetry.acc)) M").font(HUD.mono(9)).foregroundColor(HUD.white)
             }
             if !compact {
                 line("CAM", camText)
@@ -184,8 +206,6 @@ struct HeaderRight: View {
     var compact = false
 
     var body: some View {
-        let vehicles = state.tracks.filter { $0.kind == .vehicle }
-        let moving = vehicles.filter { $0.motion == "MOVING" }.count
         VStack(alignment: .trailing, spacing: 1) {
             HStack(spacing: 4) {
                 if state.linkUp {
@@ -198,13 +218,13 @@ struct HeaderRight: View {
             .font(HUD.mono(11, .bold))
             // Always visible while the PC gets the live picture.
             if state.watched { Text("LIVE AN PC").foregroundColor(HUD.red).font(HUD.mono(9, .bold)) }
-            Text("VEHICLES \(vehicles.count)  MOVING \(moving)")
+            Text("VEHICLES \(state.counts.vehicles)  MOVING \(state.counts.moving)")
             if compact {
-                Text("PEDS \(state.tracks.filter { $0.kind == .person }.count)  SESSION \(state.vehiclesTotal)")
+                Text("PEDS \(state.counts.people)  SESSION \(state.vehiclesTotal)")
                 if state.armed { guardLine }
                 if state.host.locked == true || state.hostScan { hostLine }
             } else {
-                Text("SESSION \(state.vehiclesTotal)  PEDS \(state.tracks.filter { $0.kind == .person }.count)")
+                Text("SESSION \(state.vehiclesTotal)  PEDS \(state.counts.people)")
                 Text("PLATES \(state.platesMasked)  FACES \(state.facesMasked) MASKED")
                 Text("LINK \(state.rttMs.map { "\($0) MS" } ?? "--")  \(state.telemetry.thermal)")
                 SkyLine(sky: state.sky)
@@ -422,14 +442,14 @@ struct AudioPanel: View {
 }
 
 struct CrowdPanel: View {
-    @EnvironmentObject var state: AppState
+    @EnvironmentObject var live: LiveFrame
 
     var body: some View {
-        if state.crowd.count >= 3 {
+        if live.crowd.count >= 3 {
             VStack(alignment: .leading, spacing: 1) {
                 Text("CROWD // ANALYSIS").font(HUD.mono(8, .bold)).foregroundColor(HUD.red)
-                Text("PERSONS \(state.crowd.count)").font(HUD.mono(8)).foregroundColor(HUD.white)
-                Text("FLOW \(state.crowd.flow)").font(HUD.mono(8)).foregroundColor(HUD.white)
+                Text("PERSONS \(live.crowd.count)").font(HUD.mono(8)).foregroundColor(HUD.white)
+                Text("FLOW \(live.crowd.flow)").font(HUD.mono(8)).foregroundColor(HUD.white)
             }
             .padding(5)
             .background(HUD.panel)
@@ -504,9 +524,10 @@ struct HUDButtonLook: ViewModifier {
 /// Guard mode, zone counters, unattended objects, tamper state, view mode, LiDAR.
 struct SecurityPanel: View {
     @EnvironmentObject var state: AppState
+    @EnvironmentObject var live: LiveFrame
 
     var body: some View {
-        let sec = state.security
+        let sec = live.security
         let show = !state.zones.isEmpty || !sec.unattended.isEmpty || sec.tamper != nil
             || state.viewMode != .normal || state.lidarActive
         if show {
@@ -543,10 +564,11 @@ struct SecurityPanel: View {
 /// Zoomed picture of the target locked with a double tap.
 struct LockPanel: View {
     @EnvironmentObject var state: AppState
+    @EnvironmentObject var live: LiveFrame
 
     var body: some View {
         if let id = state.lockedId {
-            let t = state.tracks.first { $0.id == id }
+            let t = live.tracks.first { $0.id == id }
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
                     if state.lockLost {

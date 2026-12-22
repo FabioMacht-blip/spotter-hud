@@ -54,6 +54,7 @@ class DB:
         self.conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA journal_mode=WAL")
+        self.conn.execute("PRAGMA synchronous=NORMAL")     # safe with WAL, and far fewer waits for the disk
         self.conn.executescript(SCHEMA)
         self.lock = threading.Lock()
 

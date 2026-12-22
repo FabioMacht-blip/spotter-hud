@@ -50,7 +50,7 @@ const bytes = b => b > 1e9 ? num(b / 1e9, 1) + " GB" : num(b / 1e6, 1) + " MB";
 const span = sec => { const m = Math.round(sec / 60); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
 
 const S = {view: "live", day: ymd(new Date()), units: [], uid: null, tracks: {}, alarms: [], alarmDay: "",
-  filter: "open", sel: null, live: null, ws: null, sound: localStorage.sound === "1"};
+  filter: "open", sel: null, live: null, ws: null, seen: {}, sound: localStorage.sound === "1"};
 
 // ---- server ----------------------------------------------------------------
 async function api(path, data) {
@@ -119,9 +119,10 @@ function connect() {
       drawUnit();
       if (S.view === "system") drawDevices();
     } else if (m.type === "tracks") {
-      S.tracks[m.uid] = {t: Date.now(), items: m.items};
+      S.tracks[m.uid] = {t: Date.now(), items: m.items, heading: m.heading ?? 0, north: m.north, fov: m.fov ?? 45};
+      place(m.uid);
       drawBoxes(m.uid);
-      if (m.uid === S.uid) drawInView();
+      if (m.uid === S.uid) { drawInView(); drawPlan(); }
     } else if (m.type === "alarm") onAlarm(m.alarm, m.fresh);
   };
 }
@@ -153,7 +154,7 @@ const zoneShape = q => q.shape === "line"
 function newTile(uid) {
   const t = {img: h("img", {alt: "", hidden: true}), svg: s("svg", {viewBox: "0 0 100 100", preserveAspectRatio: "none"}),
     boxes: h("div"), name: h("b"), info: h("span"), note: h("span", {className: "note"}), map: {}, at: 0};
-  t.el = h("button", {className: "tile", onclick: () => { S.uid = uid; drawWall(); drawUnit(); drawInView(); }},
+  t.el = h("button", {className: "tile", onclick: () => { S.uid = uid; drawWall(); drawUnit(); drawInView(); drawPlan(); }},
     t.img, t.svg, t.boxes, h("span", {className: "bar"}, t.name, t.info), t.note);
   $("wall").append(t.el);
   return t;
@@ -165,8 +166,9 @@ function drawWall() {
     if (tiles[id].url) URL.revokeObjectURL(tiles[id].url);
     delete tiles[id];
     delete S.tracks[id];
+    delete S.seen[id];
   }
-  if (!ids.has(S.uid)) { S.uid = S.units.length ? S.units[0].uid : null; drawUnit(); drawInView(); }
+  if (!ids.has(S.uid)) { S.uid = S.units.length ? S.units[0].uid : null; drawUnit(); drawInView(); drawPlan(); }
   const empty = wall.querySelector(".empty");
   if (!S.units.length && !empty) wall.append(h("p", {className: "empty"}, h("b", {}, "Keine Kamera verbunden"),
     "Öffne die Spotter-App auf dem iPhone. Sie verbindet sich von selbst mit diesem PC."));
@@ -206,13 +208,59 @@ function drawBoxes(uid) {
     seen.add(String(it.id));
     const b = t.map[it.id] || (t.map[it.id] = t.boxes.appendChild(h("div", {}, h("span"))));
     const [x, y, w, hh] = it.box;
-    b.className = `box ${it.kind}${y < .07 ? " low" : ""}`;
+    b.className = `box ${it.kind}${y < .07 ? " low" : ""}${it.sure ? "" : " unsure"}`;
     Object.assign(b.style, {left: x * 100 + "%", top: y * 100 + "%", width: w * 100 + "%", height: hh * 100 + "%"});
     b.firstChild.textContent = label(it.label) + (it.dist != null ? ` ${num(it.dist)} m` : "");
   }
   for (const id of Object.keys(t.map)) if (!seen.has(id)) { t.map[id].remove(); delete t.map[id]; }
 }
-setInterval(() => { for (const id of Object.keys(tiles)) drawBoxes(id); drawInView(); }, 1000);
+setInterval(() => { for (const id of Object.keys(tiles)) drawBoxes(id); drawInView(); drawPlan(); }, 1000);
+
+// ---- plan view: everything in the picture from above, and for ten seconds what was in it before (only in this window) ----
+const EXPIRY = 10000, SCALES = [10, 20, 50, 100, 200, 400], rad = d => d * Math.PI / 180;
+function place(uid) {
+  const d = S.tracks[uid], seen = S.seen[uid] || (S.seen[uid] = {});
+  for (const it of d.items) if (it.dist != null && it.az != null)
+    seen[it.id] = {...it, t: d.t, n: it.dist * Math.cos(rad(it.az)), e: it.dist * Math.sin(rad(it.az))};
+  for (const [id, x] of Object.entries(seen)) if (d.t - x.t > EXPIRY) delete seen[id];
+}
+/** Frame of the symbol: clover = unknown (person), square = neutral. */
+function symbol(kind, x, y, r, cls) {
+  if (kind !== "person") return s("rect", {x: x - r * .85, y: y - r * .85, width: r * 1.7, height: r * 1.7, class: cls});
+  const q = r / 2, a = `A${q} ${q} 0 0 1`;
+  return s("path", {class: cls, d: `M${x + q} ${y - q}${a} ${x + q} ${y + q}${a} ${x - q} ${y + q}${a} ${x - q} ${y - q}${a} ${x + q} ${y - q}Z`});
+}
+function drawPlan() {
+  const d = S.tracks[S.uid], list = Object.values(S.seen[S.uid] || {}).filter(x => Date.now() - x.t < EXPIRY);
+  $("planPanel").hidden = !S.units.length;
+  if (!S.units.length) return;
+  const far = Math.max(0, ...list.map(x => x.dist)), range = SCALES.find(r => r >= far * 1.1) || 400;
+  const heading = d ? d.heading : 0, fov = d ? Math.min(d.fov, 160) : 45, C = 120, D = 172, R = 150;
+  const at = (deg, r) => [C + Math.sin(rad(deg - heading)) * r, D - Math.cos(rad(deg - heading)) * r];
+  const svg = s("svg", {viewBox: "0 0 240 210", role: "img", "aria-label": `Lageplan, ${list.length} Objekte`});
+  const [x1, y1] = at(heading - fov / 2, R), [x2, y2] = at(heading + fov / 2, R);
+  svg.append(s("path", {class: "cone", d: `M${C} ${D}L${x1} ${y1}A${R} ${R} 0 0 1 ${x2} ${y2}Z`}));
+  for (const i of [1, 2]) {   // the distances stand beside the field of view, where they cover nothing
+    const [x, y] = at(heading - fov / 2 - 4, R * i / 2);
+    svg.append(s("circle", {class: "ring", cx: C, cy: D, r: R * i / 2}), s("text", {x, y: y + 10, "text-anchor": "end"}, `${num(range * i / 2)} m`));
+  }
+  if (d && d.north) for (const [deg, name] of [[0, "N"], [90, "O"], [180, "S"], [270, "W"]]) {
+    const [x, y] = at(deg, R + 9);
+    svg.append(s("text", {x, y: y + 3, "text-anchor": "middle"}, name));
+  }
+  for (const it of list.sort((a, b) => a.t - b.t)) {
+    const [x, y] = at(it.az, it.dist / range * R), gone = Date.now() - it.t > 1600;
+    const cls = `e ${it.kind}${gone ? " gone" : it.sure ? "" : " unsure"}`, along = (it.sd || 0) / range * R;
+    if (!gone && along > 3) svg.append(s("ellipse", {class: cls + " sd", cx: x, cy: y, rx: 3, ry: along, transform: `rotate(${it.az - heading} ${x} ${y})`}));
+    const g = symbol(it.kind, x, y, 6, cls);
+    g.append(s("title", {}, `${label(it.label)} ${it.code}: ${num(it.dist)} m, Richtung ${num(it.az)}°${gone ? ", zuletzt gesehen" : ""}`));
+    svg.append(g, s("text", {class: "code", x: x + 9, y: y + 3}, it.code.replace(/^\w+ 0*/, m => m[0])));
+  }
+  svg.append(s("circle", {class: "own", cx: C, cy: D, r: 4.5}));
+  const key = (kind, name) => { const i = s("svg", {viewBox: "0 0 16 16"}); i.append(symbol(kind, 8, 8, 6, "e " + kind)); return h("span", {}, i, name); };
+  $("plan").replaceChildren(svg, h("div", {className: "legendRow"}, key("person", "Person"), key("vehicle", "Fahrzeug"), key("object", "Gegenstand")));
+  $("planScale").textContent = `${num(range)} m`;
+}
 
 function drawInView() {
   const items = [...current(S.uid)].sort((a, b) => (a.dist ?? 1e9) - (b.dist ?? 1e9));

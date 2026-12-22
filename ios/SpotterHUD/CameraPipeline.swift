@@ -1409,9 +1409,4 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         CGRect(x: r.minX, y: 1 - r.maxY, width: r.width, height: r.height)
     }
 
-    /// Normalized top-left rect → Core Image pixel rect (origin bottom-left).
-    static func ciRect(_ r: CGRect, size: CGSize) -> CGRect {
-        CGRect(x: r.minX * size.width, y: (1 - r.maxY) * size.height,
-               width: r.width * size.width, height: r.height * size.height)
-    }
 }

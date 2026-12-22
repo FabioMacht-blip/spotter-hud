@@ -7,6 +7,8 @@ import asyncio
 import base64
 import json
 import logging
+import re
+import secrets
 import socket
 import sys
 import threading
@@ -51,6 +53,11 @@ APP_EVENTS = {"EMERG", "CROSS", "ZONE", "LOITER", "UNATTENDED", "FALL", "WEAPON"
 # Tail detection: the same make/model/colour seen as separate tracks this often, over this long,
 # while you drove at least this far and turned at least this often.
 TAIL_SIGHTINGS, TAIL_MIN_S, TAIL_MIN_M, TAIL_TURNS = 3, 240, 1500, 2
+
+
+def safe_name(text, length: int = 64) -> str:
+    """Only letters, digits, - and _: these texts become folder and file names."""
+    return re.sub(r"[^A-Za-z0-9_-]", "_", str(text))[:length] or "x"
 
 
 class Conn:
@@ -112,7 +119,7 @@ def health():
 
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket, token: str = Query("")):
-    if token != config.TOKEN:
+    if not secrets.compare_digest(token.encode(), config.TOKEN.encode()):
         log.warning("rejected connection with wrong token from %s", ws.client)
         await ws.close(code=4401)
         return
@@ -137,7 +144,7 @@ async def ws_endpoint(ws: WebSocket, token: str = Query("")):
             try:
                 await handle(c, msg)
                 if msg.get("type") == "tracks" and c.session:
-                    hub.tracks(uid, msg.get("items"))
+                    hub.tracks(uid, msg)
             except Exception:
                 log.exception("error while handling %s", msg.get("type"))
     except WebSocketDisconnect:
@@ -157,7 +164,7 @@ async def handle(c: Conn, m: dict):
         await c.send({"type": "pong", "t": m.get("t")})
         return
     if kind == "hello":
-        c.session = str(m.get("session"))[:64]
+        c.session = safe_name(m.get("session"))
         c.tz = str(m.get("tz") or "UTC")
         c.unit = str(m.get("unit") or "01")[:4]
         c.device = str(m.get("device", ""))[:40]
@@ -196,7 +203,9 @@ async def handle(c: Conn, m: dict):
         for it in m.get("items", []):
             if "id" not in it:
                 continue
-            if db.upsert_track(c.session, it, c.pos):
+            person = it.get("kind") == "person"
+            # People are only counted: no place and no distance is stored for them.
+            if db.upsert_track(c.session, {**it, "dist": None} if person else it, None if person else c.pos):
                 if it.get("kind") == "vehicle":
                     dist = it.get("dist")
                     d = f" @ {dist:.0f} m" if isinstance(dist, (int, float)) else ""
@@ -211,7 +220,7 @@ async def handle(c: Conn, m: dict):
             return
         folder = config.CROPS / c.session
         folder.mkdir(exist_ok=True)
-        path = folder / f"{m.get('code', tid)}_{int(time.time())}.jpg".replace(" ", "_")
+        path = folder / f"{safe_name(m.get('code', tid), 24)}_{int(time.time())}.jpg"
         path.write_bytes(jpeg)
         db.set_crop(c.session, tid, str(path.relative_to(config.DATA)))
         c.spawn(identify(c, tid, str(m.get("code", "")), str(m.get("label", "vehicle")), jpeg))

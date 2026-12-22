@@ -22,10 +22,10 @@ WMO = {
     81: "RAIN SHOWERS", 82: "VIOLENT SHOWERS", 85: "SNOW SHOWERS", 86: "SNOW SHOWERS",
     95: "THUNDERSTORM", 96: "THUNDERSTORM + HAIL", 99: "THUNDERSTORM + HAIL",
 }
-# Public Overpass servers, tried in order (they are sometimes slow or down).
+# Public Overpass servers in Europe, tried in order (they are sometimes slow or down). They get the position, so only
+# servers of the OpenStreetMap community are used.
 OVERPASS = [
     "https://overpass-api.de/api/interpreter",
-    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
     "https://overpass.private.coffee/api/interpreter",
     "https://overpass.kumi.systems/api/interpreter",
 ]
@@ -111,7 +111,7 @@ class EnvService:
     async def _weather(self, lat, lon):
         try:
             r = await self.http.get("https://api.open-meteo.com/v1/forecast", params={
-                "latitude": lat, "longitude": lon, "timezone": "auto", "forecast_days": 1,
+                "latitude": round(lat, 2), "longitude": round(lon, 2), "timezone": "auto", "forecast_days": 1,
                 "current": "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,"
                            "cloud_cover,wind_speed_10m,wind_direction_10m,is_day",
                 "daily": "precipitation_probability_max",
@@ -137,7 +137,7 @@ class EnvService:
     async def _place(self, lat, lon):
         try:
             r = await self.http.get("https://nominatim.openstreetmap.org/reverse", params={
-                "format": "jsonv2", "lat": lat, "lon": lon, "zoom": 17, "addressdetails": 1})
+                "format": "jsonv2", "lat": round(lat, 4), "lon": round(lon, 4), "zoom": 17, "addressdetails": 1})
             r.raise_for_status()
             a = r.json().get("address", {})
             self.data["road"] = a.get("road") or a.get("pedestrian") or a.get("path")
@@ -149,7 +149,7 @@ class EnvService:
             log.warning("place lookup failed: %s", e)
 
     async def _road(self, lat, lon):
-        q = f'[out:json][timeout:15];way(around:25,{lat},{lon})["highway"];out tags 6;'
+        q = f'[out:json][timeout:15];way(around:30,{lat:.4f},{lon:.4f})["highway"];out tags 6;'
         for url in list(self.overpass_order):
             try:
                 r = await self.http.post(url, data={"data": q}, timeout=20)

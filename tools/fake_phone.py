@@ -76,11 +76,14 @@ async def main(args):
                 c["dist"] = max(4, c["dist"] - random.uniform(-0.5, 1.0))
                 items.append({"id": i, "code": f"VEH {i:03d}", "kind": "vehicle", "label": c["label"],
                               "conf": 0.8, "motion": random.choice(["MOVING", "STATIONARY"]),
-                              "dist": c["dist"], "closing": 0.4, "age": el,
+                              "dist": c["dist"], "closing": 0.4, "age": el, "sure": i != 4, "q": 11, "sd": 0.12 * c["dist"],
+                              "az": (92 - 20 + 8 * i) % 360,
                               "box": [0.1 * i, 0.4, 0.15, 0.1 + 0.02 * math.sin(el)]})
             items.append({"id": 99, "code": "PED 001", "kind": "person", "label": "person", "conf": 0.7,
-                          "motion": "MOVING", "dist": 12.0, "age": el, "box": [0.7, 0.5, 0.05, 0.2]})
-            await ws.send(json.dumps({"type": "tracks", "t": time.time(), "items": items}))
+                          "motion": "MOVING", "dist": 12.0, "age": el, "box": [0.7, 0.5, 0.05, 0.2],
+                          "sure": True, "q": 13, "sd": 0.7, "az": 92 + 12 * math.sin(el / 4)})
+            await ws.send(json.dumps({"type": "tracks", "t": time.time(), "items": items, "heading": 92, "north": True,
+                                      "fov": 45}))
             if args.image and not sent_crop and el > 2:
                 sent_crop = True
                 jpeg = open(args.image, "rb").read()

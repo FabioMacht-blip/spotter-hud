@@ -8,11 +8,21 @@ enum HUD {
     static let dim = Color.white.opacity(0.55)
     static let panel = Color.black.opacity(0.62)
 
-    /// Calm look of professional camera systems (filled tags, plain frames); off = the classic HUD.
+    /// Look of professional situation displays (corner frames, standard symbols, plan view); off = the classic HUD.
     static var pro = true
-    static let vehicle = Color(red: 0.22, green: 0.53, blue: 0.90)
-    static let person = Color(red: 0.79, green: 0.52, blue: 0.0)
-    static let object = Color(red: 0.10, green: 0.62, blue: 0.44)
+    /// Colours of the open NATO symbol standard (MIL-STD-2525): neutral green, unknown yellow, own blue.
+    static let vehicle = Color(red: 170 / 255, green: 1.0, blue: 170 / 255)
+    static let person = Color(red: 1.0, green: 1.0, blue: 128 / 255)
+    static let object = Color(red: 150 / 255, green: 215 / 255, blue: 190 / 255)
+    static let own = Color(red: 128 / 255, green: 224 / 255, blue: 1.0)
+
+    static func tint(_ kind: ObjectKind) -> Color {
+        switch kind {
+        case .vehicle: return pro ? vehicle : white
+        case .person: return pro ? person : amber
+        case .object: return pro ? object : green
+        }
+    }
 
     static func mono(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
         pro ? Font.system(size: size + 0.5, weight: weight).monospacedDigit()

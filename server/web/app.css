@@ -1,6 +1,8 @@
-/* Colour only carries meaning: blue vehicles, ochre people, green objects, red/orange alarms. */
+/* Colours of the open NATO symbol standard: yellow = unknown (people), green = neutral (vehicles, objects), blue = own unit.
+   Red and orange are for alarms only. The -live steps are for frames on top of a picture. */
 :root{color-scheme:dark;--ground:#0f1113;--panel:#17191c;--raise:#22252a;--line:#2d3136;--ink:#eef0f2;--soft:#a5abb3;
---vehicle:#3987e5;--person:#c98500;--object:#199e70;--crit:#ff6257;--high:#f09a4a;--ok:#4cc38a;
+--vehicle:#1f8f5f;--person:#b89c1f;--object:#6f9a8c;--own:#80e0ff;
+--vehicle-live:#aaffaa;--person-live:#ffff80;--object-live:#96d7be;--crit:#ff6257;--high:#f09a4a;--ok:#4cc38a;
 font:15px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%;margin:0}
@@ -44,7 +46,7 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:5px 16px;margin:0}dt{color:va
 
 .liveGrid{flex:1 1 0;display:grid;grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,1.5fr) minmax(220px,.8fr) minmax(250px,1fr);gap:14px;min-height:460px}
 #wall{background:#060708;border:1px solid var(--line);border-radius:8px;display:flex;justify-content:center;align-items:center;gap:8px;overflow:hidden;container-type:size}
-.side{display:flex;flex-direction:column;gap:14px;min-height:0}.side .grow{min-height:120px}
+.side{display:flex;flex-direction:column;gap:14px;min-height:0;overflow:auto}.side>.panel{flex:none}.side>.grow{flex:1 0 auto}.side .grow{min-height:120px}
 #livePanel{overflow:auto}
 /* A portrait picture as large as the wall allows */
 .tile{position:relative;height:min(100cqh,177.7cqw);aspect-ratio:9/16;background:#14171a;overflow:hidden;border-radius:4px;flex:0 1 auto;padding:0;border:0}
@@ -54,10 +56,15 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:5px 16px;margin:0}dt{color:va
 .tile .bar{position:absolute;inset:0 0 auto 0;display:flex;justify-content:space-between;gap:8px;padding:8px 10px;font-size:13px;background:linear-gradient(#000b,#0000)}
 .tile .bar b{font-weight:600}.tile .rec{color:var(--ok)}.tile .off{color:var(--soft)}
 .tile .note{position:absolute;inset:auto 12px 14px;font-size:13px;color:var(--soft);text-align:center;background:#000a;border-radius:4px;padding:6px}
-.box{position:absolute;border:2px solid var(--c);border-radius:3px;transition:all .45s linear;--c:var(--object)}
-.box.vehicle{--c:var(--vehicle)}.box.person{--c:var(--person)}
-.box span{position:absolute;left:-2px;bottom:100%;background:var(--c);color:#0b0d0f;font-weight:600;font-size:12px;line-height:17px;padding:0 5px;white-space:nowrap;border-radius:3px 3px 0 0}
-.box.low span{bottom:auto;top:0;left:0;border-radius:0 0 3px 0}
+/* Corner frames: eight short strokes, dashed look (dimmer) until a second check agrees */
+.box{position:absolute;transition:all .45s linear;--c:var(--object-live);--l:min(16px,30%);
+background:linear-gradient(var(--c) 0 0) 0 0/var(--l) 2px,linear-gradient(var(--c) 0 0) 0 0/2px var(--l),
+linear-gradient(var(--c) 0 0) 100% 0/var(--l) 2px,linear-gradient(var(--c) 0 0) 100% 0/2px var(--l),
+linear-gradient(var(--c) 0 0) 0 100%/var(--l) 2px,linear-gradient(var(--c) 0 0) 0 100%/2px var(--l),
+linear-gradient(var(--c) 0 0) 100% 100%/var(--l) 2px,linear-gradient(var(--c) 0 0) 100% 100%/2px var(--l);background-repeat:no-repeat}
+.box.vehicle{--c:var(--vehicle-live)}.box.person{--c:var(--person-live)}.box.unsure{opacity:.6}
+.box span{position:absolute;left:0;bottom:calc(100% + 3px);background:#000000b0;color:#fff;border-left:2px solid var(--c);font-weight:600;font-size:12px;line-height:17px;padding:0 6px;white-space:nowrap}
+.box.low span{bottom:auto;top:4px;left:4px}
 .empty{color:var(--soft);padding:18px 8px;text-align:center;max-width:44ch;margin:auto}
 .empty b{display:block;color:var(--ink);font-weight:600;margin-bottom:4px}
 
@@ -73,6 +80,18 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:5px 16px;margin:0}dt{color:va
 .state{font-size:13px;color:var(--soft);white-space:nowrap}.state.new{color:var(--crit);font-weight:600}
 .key{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:8px;background:var(--object)}
 .key.vehicle{background:var(--vehicle)}.key.person{background:var(--person)}
+
+/* Plan view */
+#plan>svg{display:block;width:100%;height:auto;max-height:340px;background:#0b0d0f;border-radius:6px}
+#plan text{fill:var(--soft);font-size:9px}#plan text.code{fill:var(--ink);font-size:8.5px;font-weight:600}
+#plan .ring{fill:none;stroke:#ffffff2e}#plan .cone{fill:#80e0ff14;stroke:#80e0ff66;stroke-width:.8}
+#plan .own{fill:#0b0d0f;stroke:var(--own);stroke-width:1.6}
+#plan .e{--c:var(--object-live);stroke:var(--c);fill:color-mix(in srgb,var(--c) 22%,#0b0d0f);stroke-width:1.3}
+#plan .e.vehicle{--c:var(--vehicle-live)}#plan .e.person{--c:var(--person-live)}
+#plan .e.unsure{stroke-dasharray:2.5 2}#plan .e.gone{opacity:.4;stroke-dasharray:2.5 2}
+#plan .sd{fill:none;stroke-width:.7;opacity:.55}
+.legendRow{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:8px;color:var(--soft);font-size:13px}
+.legendRow svg{width:16px;height:16px;vertical-align:-3px;margin-right:5px}
 
 .timeline{position:relative;height:74px}
 .timeline svg,#hours svg{display:block;width:100%;height:100%;overflow:visible}

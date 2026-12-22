@@ -8,9 +8,12 @@ private final class LabelMemory {
 /// Boxes, crosshairs and info panels on top of the camera image.
 struct TrackOverlay: View {
     @EnvironmentObject var state: AppState
+    @EnvironmentObject var live: LiveFrame
     let size: CGSize
     /// Screen areas covered by the HUD panels; labels are never placed there.
     var avoid: [CGRect] = []
+    /// Lower edge of the header: warnings stay below it.
+    var top: CGFloat = 8
     @AppStorage(SettingsKey.compact) private var compact = true
     @State private var memory = LabelMemory()
 
@@ -19,29 +22,33 @@ struct TrackOverlay: View {
         let placed = layout(mapper)
 
         ZStack(alignment: .topLeading) {
-            if state.crowd.count >= 3 && !HUD.pro {
-                HeatLayer(heat: state.crowd.heat, mapper: mapper)
+            if live.crowd.count >= 3 && !HUD.pro {
+                HeatLayer(heat: live.crowd.heat, mapper: mapper)
             }
-            if !state.debugBoxes.isEmpty || UserDefaults.standard.bool(forKey: SettingsKey.debug) {
-                DebugLayer(boxes: state.debugBoxes, mapper: mapper)
+            if !live.debugBoxes.isEmpty || UserDefaults.standard.bool(forKey: SettingsKey.debug) {
+                DebugLayer(boxes: live.debugBoxes, mapper: mapper)
             }
-            ZoneLayer(zones: state.zones, stats: state.security.zoneStats, armed: state.armed, mapper: mapper)
-            UnattendedLayer(items: state.security.unattended, mapper: mapper)
+            ZoneLayer(zones: state.zones, stats: live.security.zoneStats, armed: state.armed, mapper: mapper)
+            UnattendedLayer(items: live.security.unattended, mapper: mapper)
             // Only when needed: its pulse animation redraws at full display rate.
-            let danger = state.tracks.filter { ($0.sec.holding.first?.threat ?? 0) >= 2 }
-            if !danger.isEmpty { DangerLayer(tracks: danger, mapper: mapper) }
-            if !state.security.loose.isEmpty { LooseWeaponLayer(items: state.security.loose, mapper: mapper) }
-            // Professional look: skeleton and arrow only where they matter (locked target, alarm, crossing).
+            let danger = live.tracks.filter { ($0.sec.holding.first?.threat ?? 0) >= 2 }
+            if !danger.isEmpty {
+                // The label of the person already says what was found; a second text would only lie on top of it.
+                DangerLayer(tracks: danger, mapper: mapper, named: Set(placed.keys), top: top)
+            }
+            if !live.security.loose.isEmpty { LooseWeaponLayer(items: live.security.loose, mapper: mapper, top: top) }
+            if HUD.pro { FrameLayer(tracks: live.tracks, mapper: mapper, labelled: Set(placed.keys)) }
+            // Professional look: skeleton only where it matters (locked target, alarm, crossing).
             BodyLayer(tracks: HUD.pro
-                        ? state.tracks.filter { state.lockedId == $0.id || isAlarm($0) || $0.crossing } : state.tracks,
+                        ? live.tracks.filter { state.lockedId == $0.id || isAlarm($0) || $0.crossing } : live.tracks,
                       mapper: mapper)
-            ForEach(state.tracks) { t in
+            ForEach(HUD.pro ? live.tracks.filter { state.lockedId == $0.id } : live.tracks) { t in
                 TrackMarker(track: t, frame: mapper.rect(t.rect), locked: state.lockedId == t.id,
-                            showCode: !HUD.pro && placed[t.id] == nil, quiet: placed[t.id] == nil)
+                            showCode: placed[t.id] == nil)
                     .transition(.identity)
             }
             // Labels last, so they lie above all boxes; none overlaps another or a HUD panel.
-            ForEach(state.tracks) { t in
+            ForEach(live.tracks) { t in
                 if let p = placed[t.id] {
                     TrackLabel(track: t, info: state.vehicleInfo[t.id], detailed: p.detailed,
                                origin: p.origin, ego: state.telemetry.speed, air: state.airMatch[t.id])
@@ -87,9 +94,9 @@ struct TrackOverlay: View {
             if isAlarm(t) { p += 20 }
             return p
         }
-        let ordered = state.tracks.sorted { priority($0) > priority($1) }
+        let ordered = live.tracks.sorted { priority($0) > priority($1) }
         // Full panel: the locked target and alarms; without compact view also the two largest of a kind.
-        var detailed = Set(state.tracks.filter { state.lockedId == $0.id || isAlarm($0) }.map { $0.id })
+        var detailed = Set(live.tracks.filter { state.lockedId == $0.id || isAlarm($0) }.map { $0.id })
         if !compact {
             detailed.formUnion(ordered.filter { $0.kind == .vehicle }.prefix(2).map { $0.id })
             detailed.formUnion(ordered.filter { $0.kind == .person }.prefix(1).map { $0.id })
@@ -133,7 +140,7 @@ struct TrackOverlay: View {
     }
 
     private func hit(_ p: CGPoint, _ mapper: FillMapper) -> TrackSnapshot? {
-        state.tracks
+        live.tracks
             .map { ($0, mapper.rect($0.rect).insetBy(dx: -14, dy: -14)) }
             .filter { $0.1.contains(p) }
             .min { $0.1.width * $0.1.height < $1.1.width * $1.1.height }?.0
@@ -146,26 +153,15 @@ struct TrackMarker: View {
     var locked = false
     /// Small code at the box when there was no room for a label.
     var showCode = false
-    /// No label: thinner, dimmer frame in the professional look.
-    var quiet = false
 
     var color: Color {
-        if track.sec.fallen || (track.sec.holding.first?.threat ?? 0) >= 2 { return HUD.red }
-        switch track.kind {
-        case .vehicle: return HUD.pro ? HUD.vehicle : HUD.white
-        case .person: return HUD.pro ? HUD.person : HUD.amber
-        case .object: return HUD.pro ? HUD.object : HUD.green
-        }
+        track.sec.fallen || (track.sec.holding.first?.threat ?? 0) >= 2 ? HUD.red : HUD.tint(track.kind)
     }
 
     var body: some View {
         ZStack {
-            if HUD.pro {
-                RoundedRectangle(cornerRadius: 3)
-                    .stroke(color.opacity(quiet ? 0.6 : 1), lineWidth: quiet ? 1 : 1.5)
-                    .frame(width: frame.width, height: frame.height)
-                    .position(x: frame.midX, y: frame.midY)
-            } else {
+            // In the professional look FrameLayer draws the frames of all objects at once.
+            if !HUD.pro {
                 Brackets(length: track.kind == .vehicle ? 16 : 9)
                     .stroke(color, lineWidth: track.kind == .vehicle ? 1.6 : 1)
                     .frame(width: frame.width, height: frame.height)
@@ -212,26 +208,20 @@ struct TrackLabel: View {
         let name: String
         switch track.kind {
         case .vehicle: name = info?.title ?? track.label.uppercased()
-        case .person: name = "PERSON"
+        case .person: name = track.code
         case .object: name = track.label.uppercased()
         }
         guard let d = track.distM else { return name }
-        return "\(name) \(Fmt.n(d)) M"
-    }
-
-    private var tagColor: Color {
-        switch track.kind {
-        case .vehicle: return HUD.vehicle
-        case .person: return HUD.person
-        case .object: return HUD.object
-        }
+        // Coming closer or going away, if it is fast enough to be sure.
+        let way = track.closingMS.map { $0 > 0.7 ? " ▼" : $0 < -0.7 ? " ▲" : "" } ?? ""
+        return "\(name) \(Fmt.n(d)) M\(track.motion == "MOVING" ? way : "")"
     }
 
     var panelWidth: CGFloat {
         if detailed { return 196 }
         guard HUD.pro else { return 136 }
         let font = UIFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .semibold)
-        return min(170, (tag as NSString).size(withAttributes: [.font: font]).width.rounded(.up) + 12)
+        return min(170, (tag as NSString).size(withAttributes: [.font: font]).width.rounded(.up) + 27)
     }
     struct Row: Identifiable {
         let key: String
@@ -259,6 +249,7 @@ struct TrackLabel: View {
         }
         if let d = track.sec.dwell { r.append(Row(key: "DWELL", value: dwellText(d))) }
         r.append(Row(key: "ID", value: idText))
+        if HUD.pro { r.append(Row(key: "TRACK", value: trackText)) }
         r.append(Row(key: "PLATE", value: "▮▮▮▮▮▮▮ MASKED"))
         return r
     }
@@ -283,9 +274,13 @@ struct TrackLabel: View {
         r.append(Row(key: "BOTTOM", value: p?.lower ?? "--"))
         r.append(Row(key: "SHOES", value: p?.shoes ?? "--"))
         if let c = p?.carrying, !c.isEmpty { r.append(Row(key: "CARRY", value: c.joined(separator: ", "))) }
+        if HUD.pro { r.append(Row(key: "TRACK", value: trackText)) }
         r.append(Row(key: "FACE", value: "▮▮▮▮▮▮▮ MASKED"))
         return r
     }
+
+    /// Track quality 0…15 and whether a second check agreed.
+    private var trackText: String { "TQ \(track.quality)/15 " + (track.confirmed ? "CONFIRMED" : "PENDING") }
 
     private var statusText: String {
         if track.motion == "EGO-MOTION" || track.motion == "UNKNOWN",
@@ -297,7 +292,8 @@ struct TrackLabel: View {
 
     private var distText: String {
         guard let d = track.distM else { return "--" }
-        var s = track.lidar ? "\(Fmt.n(d, 1)) M LIDAR" : "~\(Fmt.n(d)) M"
+        var s = track.lidar ? "\(Fmt.n(d, 1)) M LIDAR"
+            : track.distSD >= 0.5 ? "\(Fmt.n(d)) ±\(Fmt.n(track.distSD)) M" : "~\(Fmt.n(d)) M"
         if let c = track.closingMS, abs(c) > 0.5 {
             s += c > 0 ? "  ▼ \(Fmt.n(c, 1)) M/S" : "  ▲ \(Fmt.n(-c, 1)) M/S"
         }
@@ -332,24 +328,28 @@ struct TrackLabel: View {
 
     private var titleColor: Color {
         switch track.kind {
-        case .vehicle: return info?.title != nil ? HUD.white : HUD.amber
+        case .vehicle: return info?.title != nil ? HUD.white : (HUD.pro ? HUD.vehicle : HUD.amber)
         case .person:
-            return track.sec.fallen || (track.sec.holding.first?.threat ?? 0) >= 2 ? HUD.red : HUD.amber
-        case .object: return air == "NO TRANSPONDER" ? HUD.red : HUD.green
+            return track.sec.fallen || (track.sec.holding.first?.threat ?? 0) >= 2 ? HUD.red : HUD.tint(.person)
+        case .object: return air == "NO TRANSPONDER" ? HUD.red : HUD.tint(.object)
         }
     }
 
     var body: some View {
         if HUD.pro && !detailed {
-            Text(tag)
-                .font(HUD.mono(9, .semibold))
-                .foregroundColor(.black)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .padding(.horizontal, 5)
-                .frame(width: panelWidth, height: estimatedHeight, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 3).fill(tagColor))
-                .offset(x: origin.x, y: origin.y)
+            HStack(spacing: 4) {
+                GlyphView(kind: track.kind, confirmed: track.confirmed, size: 5.5)
+                Text(tag)
+                    .font(HUD.mono(9, .semibold))
+                    .foregroundColor(HUD.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .padding(.horizontal, 4)
+            .frame(width: panelWidth, height: estimatedHeight, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 3).fill(Color.black.opacity(0.68)))
+            .overlay(alignment: .leading) { Rectangle().fill(HUD.tint(track.kind)).frame(width: 2) }
+            .offset(x: origin.x, y: origin.y)
         } else {
             panel
         }
@@ -393,6 +393,45 @@ struct TrackLabel: View {
 }
 
 
+/// Corner frames of all objects, drawn in one go: dashed until a second check agrees, with the way of the last seconds
+/// and a line to where the object will be in two seconds.
+struct FrameLayer: View {
+    let tracks: [TrackSnapshot]
+    let mapper: FillMapper
+    let labelled: Set<Int>
+
+    var body: some View {
+        Canvas { ctx, _ in
+            for t in tracks {
+                let r = mapper.rect(t.rect), strong = labelled.contains(t.id)
+                let alarm = t.sec.fallen || (t.sec.holding.first?.threat ?? 0) >= 2
+                let color = alarm ? HUD.red : HUD.tint(t.kind)
+                if strong, t.motion == "MOVING", t.trail.count > 2 {
+                    for (i, p) in t.trail.enumerated() {
+                        let q = mapper.point(p), a = Double(i + 1) / Double(t.trail.count)
+                        ctx.fill(Path(ellipseIn: CGRect(x: q.x - 1.4, y: q.y - 1.4, width: 2.8, height: 2.8)), with: .color(color.opacity(0.75 * a)))
+                    }
+                }
+                let frame = Brackets(length: max(7, min(18, min(r.width, r.height) * 0.25))).path(in: r)
+                let w: CGFloat = alarm ? 2.6 : strong ? 1.8 : 1.2
+                // A dark edge keeps the frame readable on bright pictures.
+                ctx.stroke(frame, with: .color(.black.opacity(strong ? 0.55 : 0.35)), style: StrokeStyle(lineWidth: w + 1.8, lineCap: .round))
+                ctx.stroke(frame, with: .color(color.opacity(strong ? 1 : 0.7)),
+                           style: StrokeStyle(lineWidth: w, lineCap: .butt, dash: t.confirmed || alarm ? [] : [4, 2.5]))
+                if strong, !t.crossing, let p = t.predicted {
+                    let from = CGPoint(x: r.midX, y: r.maxY), to = mapper.point(p)
+                    var line = Path()
+                    line.move(to: from)
+                    line.addLine(to: to)
+                    ctx.stroke(line, with: .color(color.opacity(0.9)), lineWidth: 1.4)
+                    ctx.fill(Path(ellipseIn: CGRect(x: to.x - 2.5, y: to.y - 2.5, width: 5, height: 5)), with: .color(color))
+                }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
 /// Stick figures for people and 2-second motion arrows for everything that moves.
 struct BodyLayer: View {
     let tracks: [TrackSnapshot]
@@ -423,7 +462,7 @@ struct BodyLayer: View {
                                    with: .color(ink), lineWidth: 1.5)
                     }
                 }
-                if let p = t.predicted {
+                if !HUD.pro || t.crossing, let p = t.predicted {
                     let from = mapper.point(CGPoint(x: t.rect.midX, y: t.rect.maxY))
                     let to = mapper.point(p)
                     let color = t.crossing ? HUD.red : HUD.amber
@@ -553,6 +592,7 @@ struct UnattendedLayer: View {
 struct LooseWeaponLayer: View {
     let items: [HeldItem]
     let mapper: FillMapper
+    var top: CGFloat = 8
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -565,7 +605,7 @@ struct LooseWeaponLayer: View {
                 Text("⚠ POSSIBLE \(items[i].label) \(Int(items[i].conf * 100))%")
                     .font(HUD.mono(9, .heavy)).foregroundColor(.white)
                     .padding(.horizontal, 4).padding(.vertical, 2).background(HUD.red).fixedSize()
-                    .position(x: r.midX, y: max(8, r.minY - 9))
+                    .position(x: r.midX, y: max(top + 10, r.minY - 9))
             }
         }
         .allowsHitTesting(false)
@@ -576,6 +616,9 @@ struct LooseWeaponLayer: View {
 struct DangerLayer: View {
     let tracks: [TrackSnapshot]
     let mapper: FillMapper
+    /// Tracks whose own label is on the screen.
+    var named: Set<Int> = []
+    var top: CGFloat = 8
 
     var body: some View {
         TimelineView(.animation) { ctx in
@@ -589,13 +632,15 @@ struct DangerLayer: View {
                         .overlay(Rectangle().stroke(HUD.red, lineWidth: 2.5 + 1.5 * pulse))
                         .frame(width: r.width, height: r.height)
                         .position(x: r.midX, y: r.midY)
-                    Text("⚠ THREAT // POSSIBLE \(item.label) \(Int(item.conf * 100))%")
-                        .font(HUD.mono(9, .heavy))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 4).padding(.vertical, 2)
-                        .background(HUD.red)
-                        .fixedSize()
-                        .position(x: r.midX, y: max(8, r.minY - 9))
+                    if !named.contains(t.id) {
+                        Text("⚠ POSSIBLE \(item.label) \(Int(item.conf * 100))% // CHECK")
+                            .font(HUD.mono(9, .heavy))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 4).padding(.vertical, 2)
+                            .background(HUD.red)
+                            .fixedSize()
+                            .position(x: r.midX, y: max(top + 10, r.minY - 9))
+                    }
                     if item.rect.width > 0 {
                         let w = mapper.rect(item.rect).insetBy(dx: -4, dy: -4)
                         Rectangle()

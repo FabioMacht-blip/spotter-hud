@@ -8,6 +8,8 @@ struct SpotterApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(state)
+                .environmentObject(state.live)
+                .environmentObject(state.lage)
                 .preferredColorScheme(.dark)
                 .statusBarHidden(true)
                 .onAppear {
@@ -30,7 +32,7 @@ struct RootView: View {
             CameraView(pipeline: state.pipeline)
                 .ignoresSafeArea()
             GeometryReader { geo in
-                TrackOverlay(size: geo.size, avoid: Array(chrome.values))
+                TrackOverlay(size: geo.size, avoid: Array(chrome.values), top: chrome["top"]?.maxY ?? 8)
             }
             .ignoresSafeArea()
             GeometryReader { geo in
@@ -52,8 +54,11 @@ struct RootView: View {
         .sheet(isPresented: $state.showSettings) {
             SettingsView().environmentObject(state)
         }
+        .sheet(isPresented: $state.showLage) {
+            LageScreen().environmentObject(state).environmentObject(state.lage)
+        }
         .sheet(item: $state.dossier) { target in
-            DossierView(target: target).environmentObject(state)
+            DossierView(target: target).environmentObject(state).environmentObject(state.live)
         }
     }
 }

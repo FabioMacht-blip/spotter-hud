@@ -172,10 +172,10 @@ class SkyService:
                     name, l1, l2 = lines[i], lines[i + 1], lines[i + 2]
                     if not (l1.startswith("1 ") and l2.startswith("2 ")):
                         continue
-                    norad = int(l1[2:7])
-                    if norad in seen:
-                        continue
                     try:
+                        norad = int(l1[2:7])      # new catalogue numbers may contain letters
+                        if norad in seen:
+                            continue
                         sats.append(Satrec.twoline2rv(l1, l2))
                         meta.append((name.strip(), norad, group))
                         seen.add(norad)

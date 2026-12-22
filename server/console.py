@@ -82,7 +82,8 @@ def clean_items(raw) -> list[dict]:
         out.append({"id": it.get("id"), "code": str(it.get("code", ""))[:12], "kind": str(it.get("kind", ""))[:8],
                     "label": str(it.get("label", ""))[:24], "motion": str(it.get("motion", ""))[:12],
                     "conf": _num(it.get("conf"), 0, 1), "dist": _num(it.get("dist"), 0, 5000),
-                    "kmh": _num(it.get("speed_kmh"), 0, 500), "box": box})
+                    "kmh": _num(it.get("speed_kmh"), 0, 500), "box": box, "az": _num(it.get("az"), 0, 360),
+                    "sd": _num(it.get("sd"), 0, 500), "q": _num(it.get("q"), 0, 15), "sure": it.get("sure") is True})
     return out[:40]
 
 
@@ -184,9 +185,12 @@ class Hub:
             for v in self.viewers:
                 v.push(text)
 
-    def tracks(self, uid: int, items):
+    def tracks(self, uid: int, msg: dict):
+        """Boxes and places for the live view: passed on, never stored."""
         if self.viewers:
-            self.broadcast({"type": "tracks", "uid": uid, "items": clean_items(items)})
+            self.broadcast({"type": "tracks", "uid": uid, "items": clean_items(msg.get("items")),
+                            "heading": _num(msg.get("heading"), 0, 360), "north": msg.get("north") is True,
+                            "fov": _num(msg.get("fov"), 1, 179)})
 
     def frame(self, uid: int, jpeg: bytes):
         """Newest masked live picture: passed on, never stored."""

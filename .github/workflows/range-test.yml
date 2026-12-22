@@ -1,8 +1,8 @@
-# Distance estimates of the app against laser measurements (KITTI labels).
+# Checks on Linux what the plan view works out: distances against laser measurements (KITTI labels), grid references, places.
 name: Range test
 on:
   push:
-    paths: ["tools/range/**", ".github/workflows/range-test.yml", "ios/SpotterHUD/RangeModel.swift"]
+    paths: ["tools/range/**", "tools/lage/**", ".github/workflows/range-test.yml", "ios/SpotterHUD/RangeModel.swift", "ios/SpotterHUD/Lage.swift"]
   workflow_dispatch:
 jobs:
   range:
@@ -10,7 +10,17 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          mkdir b && cp ios/SpotterHUD/RangeModel.swift tools/range/main.swift b/ && sed -i 's/^import CoreGraphics$//' b/*.swift
-          swiftc -O b/*.swift -o range
-          python3 -m venv v && v/bin/pip install -q numpy && v/bin/python tools/range/kitti.py ./range | tee "$GITHUB_STEP_SUMMARY"
+      - name: Compile
+        run: |
+          mkdir r l
+          cp ios/SpotterHUD/RangeModel.swift tools/range/main.swift r/
+          sed '/^struct FrameOutput/,$d' ios/SpotterHUD/Models.swift > l/Models.swift
+          cp ios/SpotterHUD/Lage.swift tools/lage/main.swift l/
+          sed -i '/^import \(UIKit\|CoreGraphics\)$/d' r/*.swift l/*.swift
+          for f in r/*.swift l/*.swift; do sed -i '1i import Foundation' $f; done
+          swiftc -O r/*.swift -o range & swiftc -O l/*.swift -o lage & wait
+          python3 -m venv v && v/bin/pip install -q numpy mgrs
+      - name: Places and grid references
+        run: ./lage && v/bin/python tools/lage/check.py ./lage
+      - name: Distances
+        run: v/bin/python tools/range/kitti.py ./range | tee "$GITHUB_STEP_SUMMARY"

@@ -53,6 +53,8 @@ final class SkyTracker: ObservableObject {
     private var stillSince: Date?
     private var armedSince: Date?
     private(set) var armed = false
+    /// Direction the camera looks in (degrees from true north); nil without a compass.
+    private(set) var azimuth: Double?
 
     // Inputs set by AppState
     var observer: (lat: Double, lon: Double, alt: Double)?
@@ -119,12 +121,6 @@ final class SkyTracker: ObservableObject {
         guard let m = motion.deviceMotion else { return }
         updateGuard(m)
         onGravity?(m.gravity.x, m.gravity.y, m.gravity.z)
-        guard enabled, let obs = observer else {
-            if !markers.isEmpty { markers = [] }
-            aircraftPoints = []
-            aircraftFresh = false
-            return
-        }
         let r = m.attitude.rotationMatrix
         // Which way CoreMotion's matrix maps reference → device is checked against gravity:
         // "down" in the reference frame (0,0,-1) must come out as the measured gravity vector.
@@ -134,6 +130,15 @@ final class SkyTracker: ObservableObject {
         let da = pow(a.0 - g.0, 2) + pow(a.1 - g.1, 2) + pow(a.2 - g.2, 2)
         let db = pow(b.0 - g.0, 2) + pow(b.1 - g.1, 2) + pow(b.2 - g.2, 2)
         if abs(da - db) > 0.05 { useR = da < db }
+        // The camera looks along -Z of the phone; reference X = north, Y = west.
+        let look = useR ? (-r.m31, -r.m32) : (-r.m13, -r.m23)
+        if hypot(look.0, look.1) > 0.3 { azimuth = Grid.wrap(atan2(-look.1, look.0) * 180 / .pi) }
+        guard enabled, let obs = observer else {
+            if !markers.isEmpty { markers = [] }
+            aircraftPoints = []
+            aircraftFresh = false
+            return
+        }
 
         var out: [SkyMarker] = []
         let now = Date()
