@@ -219,14 +219,17 @@ Ideen aus öffentlichen Arbeiten: [ByteTrack](https://arxiv.org/abs/2110.06864),
 
 ## Nachtlauf: das System lernt aus seinen Fehlern
 
-`.github/workflows/nightly.yml` läuft jede Nacht auf GitHub, auch wenn der PC aus ist, für den Waffen-Finder und den Gesichts-Finder (nur zum Verpixeln, erkennt niemanden):
+`.github/workflows/nightly.yml` läuft jede Nacht auf GitHub, auch wenn der PC aus ist. Es gibt Spezialisten für Waffen, für Gesichter und Kennzeichen (beide nur zum Verpixeln, erkennt niemanden) und für Personen und Fahrzeuge (gemeinsames Modell, getrennt geprüft):
 
 1. **Sammeln:** neue freie Bilder von Open Images V7 (Bilder CC BY 2.0, Angaben CC BY 4.0), jede Nacht andere. Die Hälfte sind Verwechslungs-Kandidaten, bei denen Menschen bestätigt haben: „keine Waffe“ oder „kein Gesicht“.
 2. **Fehler suchen:** Was wurde übersehen, was fälschlich gemeldet? Maßstab sind immer die Angaben von Menschen, nie die Meinung eines anderen Modells.
 3. **Lernen:** aus diesen Fehlern, denen der letzten Nächte und genauso vielen gewöhnlichen Bildern, damit nichts vergessen wird.
-4. **Prüfen:** Das neue Modell ersetzt das alte nur, wenn es auf eigenen Prüfbildern mindestens einen halben Punkt und eindeutig besser ist (nach der Idee der [„Ladder“](https://arxiv.org/abs/1502.04585) gegen Zufallstreffer durch ständiges Messen). Ein zweiter Test bleibt verschlossen; jedes Öffnen wird notiert.
+4. **Prüfen:** Das neue Modell ersetzt das alte nur, wenn es auf eigenen Prüfbildern mindestens einen halben Punkt und eindeutig besser ist und in keinem Bereich mehr als einen Punkt schlechter (nach der Idee der [„Ladder“](https://arxiv.org/abs/1502.04585) gegen Zufallstreffer durch ständiges Messen). Ein zweiter Test bleibt verschlossen; jedes Öffnen wird notiert.
+5. **Morgenbericht:** Eine Übersicht zeigt, wer besser geworden ist und wer feststeckt.
 
 Nach zehn Nächten ohne Fortschritt läuft er nur noch sonntags. Ergebnisse stehen auf GitHub unter **Actions → Night training**; das Modell liegt dort als Datei. In die App kommt nichts von allein.
+
+Mit einer passenden Grafikkarte geht dasselbe auf dem eigenen PC rund 20-mal so schnell wie auf dessen Prozessor: `python tools/nightly/pc.py <Ordner> <Stunden je Spezialist>` (gemessen mit einer Radeon RX 6600 unter Windows und PyTorch von [AMD](https://github.com/ROCm/TheRock)).
 
 ## Testmodus: wie zuverlässig sind die Alarme?
 
