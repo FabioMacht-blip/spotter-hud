@@ -73,6 +73,19 @@ struct DebugBox: Identifiable, Equatable {
 /// or by being stable over many frames (small, far objects, where those checks are unreliable).
 /// Rejected tracks stay alive internally but hidden, so the same false detection does not pop up again.
 final class ObjectTracker {
+    /// Settings measured with the street test (tools/street/tune.py).
+    struct Tuning {
+        var keepShown = 8.0       // searched frames without a find before a shown box disappears
+        var slowdown = 0.9        // how fast an unseen box stops moving
+        var agility = 0.4         // how quickly the box follows a change of speed
+        var posNoise = 0.04       // how much the detector's position jitters (share of the box size)
+        var sizeNoise = 0.06
+        var minHits = 4.0         // finds before a box is shown
+        var showScale = 1.0       // on the confidence needed to be shown
+        var recent = 0.0          // current confidence needed to stay on screen
+    }
+    static var tuning = Tuning()
+
     final class Track {
         var id: Int
         let kind: ObjectKind
@@ -141,8 +154,8 @@ final class ObjectTracker {
             self.born = time
             self.lastSeen = time
             self.labelVotes = [det.label: det.conf]
-            kx = Kalman1D(Double(det.rect.midX), q: 0.4)
-            ky = Kalman1D(Double(det.rect.midY), q: 0.4)
+            kx = Kalman1D(Double(det.rect.midX), q: ObjectTracker.tuning.agility)
+            ky = Kalman1D(Double(det.rect.midY), q: ObjectTracker.tuning.agility)
             kw = Kalman1D(Double(det.rect.width), q: 0.05, velVar: 0.01)
             kh = Kalman1D(Double(det.rect.height), q: 0.05, velVar: 0.01)
         }
@@ -157,7 +170,7 @@ final class ObjectTracker {
         /// Measurement noise grows with the box size (big boxes jitter more in absolute terms).
         func correct(_ r: CGRect) {
             let s = Double(max(r.width, r.height))
-            let rp = pow(0.002 + 0.04 * s, 2), rs = pow(0.003 + 0.06 * s, 2)
+            let rp = pow(0.002 + ObjectTracker.tuning.posNoise * s, 2), rs = pow(0.003 + ObjectTracker.tuning.sizeNoise * s, 2)
             kx.update(Double(r.midX), r: rp)
             ky.update(Double(r.midY), r: rp)
             kw.update(Double(r.width), r: rs)
@@ -387,7 +400,7 @@ final class ObjectTracker {
         // Unmatched tracks coast along their (slowing) velocity; shown tracks survive short occlusions.
         for (ti, t) in tracks.enumerated() where !usedT.contains(ti) && covered(t) {
             t.misses += 1
-            t.kx.v *= 0.9; t.ky.v *= 0.9; t.kw.v *= 0.8; t.kh.v *= 0.8
+            t.kx.v *= ObjectTracker.tuning.slowdown; t.ky.v *= ObjectTracker.tuning.slowdown; t.kw.v *= 0.8; t.kh.v *= 0.8
             t.syncRect()
         }
         let expired = tracks.filter { t in
@@ -547,8 +560,12 @@ final class ObjectTracker {
 
     private func isVisible(_ t: Track) -> Bool {
         // Once shown, a track stays visible through short gaps (up to ~8 frames).
-        guard !t.rejected, !t.duplicate, !t.odd, t.hits >= (night ? 6 : 4), t.misses <= (t.published ? (panning > 0.015 ? 4 : 8) : 3),
-              t.meanConf >= ObjectTracker.showConf[t.label, default: 0.6] * (night ? 0.9 : 1) else { return false }
+        let k = ObjectTracker.tuning
+        let keep = Int(k.keepShown)
+        guard !t.rejected, !t.duplicate, !t.odd, t.hits >= Int(k.minHits) + (night ? 2 : 0),
+              t.misses <= (t.published ? (panning > 0.015 ? min(4, keep) : keep) : min(3, keep)),
+              Double(t.conf) >= k.recent,
+              Double(t.meanConf) >= Double(ObjectTracker.showConf[t.label, default: 0.6]) * k.showScale * (night ? 0.9 : 1) else { return false }
         if t.published { return t.verified != false || t.meanConf >= 0.88 }
         switch t.kind {
         case .person:

@@ -1,0 +1,28 @@
+# Tries tracker settings on the recorded detections of an earlier street test (no new detection needed).
+name: Street tuning
+on:
+  push:
+    paths: ["tools/street/tune.py", ".github/workflows/street-tune.yml"]
+  workflow_dispatch:
+env:
+  STREET_RUN: "51007790034"
+jobs:
+  tune:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions: {actions: read, contents: read}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {pattern: "street-*", path: street, merge-multiple: true, run-id: "${{ env.STREET_RUN }}", github-token: "${{ github.token }}"}
+      - name: Compile and try
+        run: |
+          mkdir -p b
+          # Linux has the geometry types in Foundation; of Models.swift the tracker needs only the part before FrameOutput.
+          sed '/^struct FrameOutput/,$d' ios/SpotterHUD/Models.swift > b/Models.swift
+          cp ios/SpotterHUD/{ObjectTracker,Plausibility,CameraMotion}.swift tools/street/main.swift b/
+          sed -i '/^import \(UIKit\|CoreGraphics\|Accelerate\)$/d' b/*.swift
+          for f in b/*.swift; do sed -i '1i import Foundation' $f; done
+          echo 'struct CGVector: Equatable { var dx: CGFloat; var dy: CGFloat; init(dx: CGFloat, dy: CGFloat) { self.dx = dx; self.dy = dy }; init(dx: Double, dy: Double) { self.dx = CGFloat(dx); self.dy = CGFloat(dy) }; static let zero = CGVector(dx: CGFloat(0), dy: CGFloat(0)) }' >> b/Models.swift
+          swiftc --version; swiftc -O b/*.swift -o b/street
+          python3 tools/street/tune.py b/street street
