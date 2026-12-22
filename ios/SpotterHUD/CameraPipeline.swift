@@ -99,6 +99,8 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private var weaponRequest: VNCoreMLRequest?
     /// Own small plate finder (tools/models/plates.pt), run on the vehicle boxes in turn.
     private var plateRequest: VNCoreMLRequest?
+    /// Own face finder (tools/faces): only says where a face is, so that it can be covered. The app works without it.
+    private var faceFinder: VNCoreMLRequest?
     /// Plates per vehicle track, relative to the vehicle box, so they move with it between checks.
     private struct PlateState {
         var rels: [CGRect] = []
@@ -336,6 +338,13 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             let r = VNCoreMLRequest(model: vn)
             r.imageCropAndScaleOption = .scaleFill
             plateRequest = r
+        }
+        if let url = Bundle.main.url(forResource: "faces", withExtension: "mlmodelc", subdirectory: "Extra"),
+           let ml = try? MLModel(contentsOf: url), let vn = try? VNCoreMLModel(for: ml) {
+            vn.featureProvider = ThresholdProvider(iou: 0.45, confidence: Self.faceConf)
+            let r = VNCoreMLRequest(model: vn)
+            r.imageCropAndScaleOption = .scaleFill
+            faceFinder = r
         }
         // Optional second model; the app works without it (then only COCO classes are recognised in hands).
         if let url = Bundle.main.url(forResource: "handheld", withExtension: "mlmodelc", subdirectory: "Extra"),
@@ -1291,10 +1300,19 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         if let area = HeadRules.faceArea(people: near, turn: faceTurn) {
             for f in lookForFaces(in: area, handler: handler) where !found.contains(where: { ObjectTracker.iou($0, f) > 0.3 }) { found.append(f) }
         }
+        // A second, independent pair of eyes, above all for small faces in a crowd.
+        var sure: [CGRect] = []
+        if let req = faceFinder {
+            try? handler.perform([req])
+            for d in Self.detections(req.results) where !found.contains(where: { ObjectTracker.iou($0, d.rect) > 0.3 }) {
+                found.append(d.rect)
+                if d.conf >= 0.5 { sure.append(d.rect) }
+            }
+        }
         doubtfulFaces.removeAll { lastTS - $0.time > 2 }
         var looks = 0
         let faces = found.filter { r in
-            if HeadRules.supported(face: r, people: near) { return true }
+            if HeadRules.supported(face: r, people: near) || sure.contains(r) { return true }
             if let known = doubtfulFaces.first(where: { ObjectTracker.iou($0.rect, r) > 0.4 }) { return known.real }
             // Not judged yet (at most two per round): better one mask too many for a moment.
             guard looks < 2 else { return true }
@@ -1331,6 +1349,8 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     /// Minimum confidence of the plate finder, chosen on 700 pictures it never saw (tools/plates/check.py): three of four
     /// plates in a single look (each vehicle is looked at again and again), 12 needless small patches per 100 vehicles.
     static let plateConf = 0.2
+    /// Minimum confidence of the own face finder.
+    static let faceConf = 0.3
 
     /// The vehicle with a little room, widened to the shape of the model's input: a squashed picture costs finds.
     static func plateArea(_ v: CGRect, frame: CGSize) -> CGRect {
