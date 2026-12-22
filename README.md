@@ -161,6 +161,8 @@ house/      Hausmodell (Simulation)
 
 ## Bausteine und Lizenzen
 
+Dieses Projekt steht unter der [GNU Affero General Public License 3.0](LICENSE): Jeder darf es nutzen, ändern und weitergeben, muss den Quellcode dann aber unter derselben Lizenz offenlegen. Das gilt auch, wenn er es nur als Dienst im Netz anbietet.
+
 - Gegenstände in der Hand (optional): Ultralytics YOLO-World v2 (AGPL-3.0) mit fester Klassenliste. Klappt der Export im Build nicht, nutzt die App nur die Klassen von YOLO11s.
 - Objekterkennung: Ultralytics YOLO11s (AGPL-3.0). Für private Nutzung oder ein offenes Projekt passt das. Wer die App verkaufen will, braucht eine Ultralytics-Lizenz oder ein anderes Modell.
 - Apple Vision (Gesichter, Text, Personen, Szene, Gegenprüfung), Core ML, AVFoundation.
