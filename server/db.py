@@ -37,6 +37,11 @@ CREATE INDEX IF NOT EXISTS tracks_t ON tracks(first_seen);
 CREATE TABLE IF NOT EXISTS audit (
     id INTEGER PRIMARY KEY AUTOINCREMENT, t REAL, actor TEXT, action TEXT, detail TEXT, hash TEXT
 );
+CREATE TABLE IF NOT EXISTS mistakes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT, t REAL, kind TEXT, label TEXT, was TEXT, conf REAL,
+    data TEXT, picture TEXT, verdict TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS mistakes_t ON mistakes(t);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 """
 
@@ -218,6 +223,35 @@ class DB:
         return {"total": len(hits), "hits": hits[:200], "labels": sorted(labels), "colors": sorted(colors)}
 
     # settings, audit log ------------------------------------------------------------
+    # mistakes the watchdog has noted -------------------------------------------------
+    @staticmethod
+    def _mistake(r) -> dict:
+        return {k: r[k] for k in ("id", "t", "kind", "label", "was", "conf", "picture", "verdict")} | json.loads(r["data"])
+
+    def add_mistake(self, session: str, t: float, m: dict, picture: str | None) -> dict:
+        more = {k: m[k] for k in ("box", "px", "seconds", "light", "sharp", "people", "cars")}
+        n = self._x("INSERT INTO mistakes(session, t, kind, label, was, conf, data, picture) VALUES(?,?,?,?,?,?,?,?)",
+                    (session, t, m["kind"], m["label"], m.get("was", ""), m["conf"], json.dumps(more), picture)).lastrowid
+        return self.mistake(n)
+
+    def mistake(self, mid: int) -> dict | None:
+        r = self._one("SELECT * FROM mistakes WHERE id=?", (mid,))
+        return self._mistake(r) if r else None
+
+    def mistakes(self, a: float, b: float, n: int = 500) -> list[dict]:
+        return [self._mistake(r) for r in self._all("SELECT * FROM mistakes WHERE t >= ? AND t < ? ORDER BY t DESC LIMIT ?", (a, b, n))]
+
+    def judge_mistake(self, mid: int, verdict: str):
+        self._x("UPDATE mistakes SET verdict=? WHERE id=?", (verdict, mid))
+
+    def verdicts(self) -> list[tuple]:
+        """What people said to the last 200 judged ones: (kind, right, wrong)."""
+        return [(r["kind"], r["r"], r["w"]) for r in self._all(
+            "SELECT kind, SUM(verdict='right') AS r, SUM(verdict='wrong') AS w FROM (SELECT kind, verdict FROM mistakes WHERE verdict<>'' ORDER BY id DESC LIMIT 200) GROUP BY kind")]
+
+    def forget_picture(self, picture: str):
+        self._x("UPDATE mistakes SET picture=NULL WHERE picture=?", (picture,))
+
     def setting(self, key: str, default: str) -> str:
         r = self._one("SELECT value FROM settings WHERE key=?", (key,))
         return r["value"] if r else default
@@ -251,7 +285,7 @@ class DB:
 
     # retention ----------------------------------------------------------------------
     TIMED = {"telemetry": "t", "environment": "t", "host": "t", "events": "t", "searches": "t",
-             "tracks": "last_seen", "alarms": "last_t"}
+             "tracks": "last_seen", "alarms": "last_t", "mistakes": "t"}
 
     def oldest(self) -> float | None:
         return self._one("SELECT MIN(started) AS t FROM sessions")["t"]
@@ -265,6 +299,8 @@ class DB:
         n = 0
         for r in self._all("SELECT crop FROM tracks WHERE last_seen < ? AND crop IS NOT NULL", (t,)):
             (data_dir / r["crop"]).unlink(missing_ok=True)
+        for r in self._all("SELECT picture FROM mistakes WHERE t < ? AND picture IS NOT NULL", (t,)):
+            (data_dir / "mistakes" / r["picture"]).unlink(missing_ok=True)
         for tab, col in self.TIMED.items():
             n += self._x(f"DELETE FROM {tab} WHERE {col} < ?", (t,)).rowcount
         self._x("DELETE FROM sessions WHERE last_seen < ?", (t,))

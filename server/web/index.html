@@ -23,6 +23,7 @@
     <div class="brand"><img src="/console/icon.svg" alt="" width="28" height="28"><span>Spotter</span></div>
     <button data-view="live">Live</button>
     <button data-view="alarms">Alarme <b id="badge" hidden></b></button>
+    <button data-view="mistakes">Fehler</button>
     <button data-view="search">Suche</button>
     <button data-view="stats">Auswertung</button>
     <button data-view="system">System</button>
@@ -64,6 +65,17 @@
         <section class="panel"><div id="alarmList" class="rows"></div></section>
         <section class="panel" id="alarmDetail"></section>
       </div>
+    </section>
+
+    <section id="mistakes" hidden>
+      <section class="panel">
+        <h2>Fehler-Wächter <span id="watchState"></span></h2>
+        <p class="hint">Ein viel größeres Modell auf diesem PC schaut das verpixelte Livebild mit an und notiert, wo sich das iPhone vermutlich geirrt hat. Es ist eine zweite Meinung und kann selbst falsch liegen. Mit „Stimmt“ und „Stimmt nicht“ bringst du ihm bei, wie streng er sein soll.</p>
+        <div class="filters" id="watchSwitches"></div>
+        <p class="hint" id="watchHint"></p>
+      </section>
+      <div id="mistakeSums"></div>
+      <section class="panel"><h2>Was heute schiefging <span id="mistakeCount"></span></h2><div id="mistakeList" class="rows"></div></section>
     </section>
 
     <section id="search" hidden>

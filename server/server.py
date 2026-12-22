@@ -91,6 +91,9 @@ class Conn:
         self.env_data: dict = {}
         self.live_allowed = False
         self.live_on = False
+        self.view: dict | None = None           # boxes that belong to the next picture (newer apps)
+        self.views = False                      # this app sends them
+        self.boxes: tuple[float, list] = (0.0, [])
 
     async def send(self, obj: dict):
         try:
@@ -136,6 +139,7 @@ async def ws_endpoint(ws: WebSocket, token: str = Query("")):
             if packet.get("bytes"):
                 if c.live_on:
                     hub.frame(uid, packet["bytes"])     # masked live picture, memory only
+                    check_live(uid, c, packet["bytes"])
                 continue
             try:
                 msg = json.loads(packet.get("text") or "")
@@ -156,6 +160,21 @@ async def ws_endpoint(ws: WebSocket, token: str = Query("")):
         await c.env.close()
         c.event("LINK", "phone disconnected")
         await hub.remove_unit(uid)
+
+
+def check_live(uid: int, c: Conn, jpeg: bytes):
+    """Hands the live picture to the watchdog together with what the phone showed. Newer apps send the boxes right before each picture;
+    for older ones the last list has to do (it comes twice a second, and not at all when there is nothing to show)."""
+    if not hub.watch.on or not c.session:
+        return
+    if c.views:
+        view, c.view = c.view, None
+        if view and view.get("mode") == 0:      # the night, heat and edge looks change the picture too much to compare anything
+            arms = [{"label": str(a.get("label", ""))[:24], "box": a["box"]} for a in console.clean_items([{**a, "kind": "arm"} for a in view.get("arms") or [] if isinstance(a, dict)])]
+            hub.check(uid, c, jpeg, console.clean_items(view.get("items")), arms, True)
+    else:
+        t, items = c.boxes
+        hub.check(uid, c, jpeg, items if time.time() - t < 1.2 else [], [], False)
 
 
 async def handle(c: Conn, m: dict):
@@ -210,6 +229,11 @@ async def handle(c: Conn, m: dict):
                     dist = it.get("dist")
                     d = f" @ {dist:.0f} m" if isinstance(dist, (int, float)) else ""
                     c.event("NEW", f"{it.get('code')} {it.get('label', '')}{d}")
+
+        c.boxes = (time.time(), console.clean_items(m.get("items")))
+
+    elif kind == "view":
+        c.view, c.views = m, True               # memory only, until the picture that follows
 
     elif kind == "crop":
         tid = int(m.get("track", -1))

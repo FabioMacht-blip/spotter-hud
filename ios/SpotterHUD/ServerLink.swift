@@ -66,11 +66,16 @@ final class ServerLink: NSObject, URLSessionWebSocketDelegate {
         }
     }
 
-    /// Live picture. Skipped while the previous one is still on its way, so a slow network never piles up.
-    func sendPicture(_ jpeg: Data) {
+    /// Live picture, right after the list of what was marked in it (the server puts the two together).
+    /// Skipped while the previous one is still on its way, so a slow network never piles up.
+    func sendPicture(_ jpeg: Data, view: [String: Any]) {
         queue.async {
             guard self.connected, !self.pictureInFlight, let task = self.task else { return }
             self.pictureInFlight = true
+            if JSONSerialization.isValidJSONObject(view), let data = try? JSONSerialization.data(withJSONObject: view),
+               let text = String(data: data, encoding: .utf8) {
+                task.send(.string(text)) { _ in }       // a failure shows with the picture that follows
+            }
             task.send(.data(jpeg)) { [weak self] error in
                 self?.queue.async {
                     self?.pictureInFlight = false

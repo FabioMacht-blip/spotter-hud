@@ -146,7 +146,8 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private var lastLiveTS: Double = 0
     private let liveQueue = DispatchQueue(label: "spotter.live", qos: .utility)
     /// Masked picture for the control room on the PC (small JPEG).
-    var onLivePicture: ((Data) -> Void)?
+    /// Masked picture, and what was marked in it at that moment (for the control room and its watchdog).
+    var onLivePicture: ((Data, [TrackSnapshot], [HeldItem], ViewMode) -> Void)?
     /// Face / plate masks from the last two detection rounds (normalized, top-left origin).
     private var maskHistory: [[PrivacyMask]] = []
     private var cameraMotion = CameraMotion()
@@ -692,8 +693,10 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         // 6. Live view and crops for the server (taken from the masked image only)
         if flags.liveToPC, ts - lastLiveTS > (power.saving ? 0.5 : 0.2) {
             lastLiveTS = ts
+            let mode = flags.viewMode
+            let weapons = snaps.flatMap { $0.sec.holding.filter { $0.threat >= 2 } } + secFrame.loose
             liveQueue.async { [weak self] in
-                if let jpeg = Self.livePicture(cg) { self?.onLivePicture?(jpeg) }
+                if let jpeg = Self.livePicture(cg) { self?.onLivePicture?(jpeg, snaps, weapons, mode) }
             }
         }
         if flags.sendCrops { sendCrops(snaps, from: cg) }

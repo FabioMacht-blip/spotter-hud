@@ -45,7 +45,7 @@ struct SettingsView: View {
                 } header: {
                     Text("PC-Server")
                 } footer: {
-                    Text("Das Livebild geht nur an deinen PC, nur solange dort die Leitstelle mit der Live-Ansicht offen ist, und nur mit verpixelten Köpfen und Kennzeichen. Der PC speichert es nicht. Adresse und Port 8765 werden automatisch ergänzt. Über Tailscale funktioniert das auch unterwegs über Mobilfunk.")
+                    Text("Das Livebild geht nur an deinen PC, nur solange dort die Live-Ansicht der Leitstelle offen oder der Fehler-Wächter eingeschaltet ist, und nur mit verpixelten Köpfen und Kennzeichen. Der PC speichert es nicht; nur wenn du dort „Fehlerbilder behalten“ einschaltest, bleiben einzelne Bilder einige Tage auf deinem PC. Adresse und Port 8765 werden automatisch ergänzt. Über Tailscale funktioniert das auch unterwegs über Mobilfunk.")
                 }
 
                 Section {

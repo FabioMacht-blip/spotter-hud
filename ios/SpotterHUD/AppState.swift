@@ -186,9 +186,10 @@ final class AppState: ObservableObject {
                 }
             }
         }
-        pipeline.onLivePicture = { [weak self] jpeg in
+        pipeline.onLivePicture = { [weak self] jpeg, marked, weapons, mode in
             // Checked again here: switching it off takes effect at once.
-            if self?.flags.liveToPC == true { self?.link.sendPicture(jpeg) }
+            guard let self, self.flags.liveToPC else { return }
+            self.link.sendPicture(jpeg, view: Self.view(of: marked, weapons: weapons, mode: mode))
         }
         pipeline.onHostFrame = { [weak self] jpeg in
             self?.link.send(["type": "host_frame", "jpeg": jpeg.base64EncodedString()])
@@ -552,6 +553,19 @@ final class AppState: ObservableObject {
             ["id": z.id, "shape": z.shape.rawValue, "ax": z.ax, "ay": z.ay, "bx": z.bx, "by": z.by]
         }
         link.send(m)
+    }
+
+    /// What was marked in one live picture, so that the PC can compare it with what a bigger model sees there.
+    private static func view(of marked: [TrackSnapshot], weapons: [HeldItem], mode: ViewMode) -> [String: Any] {
+        func box(_ r: CGRect) -> [Double] { [r.minX, r.minY, r.width, r.height].map { Double($0) } }
+        let items = marked.map { (t: TrackSnapshot) -> [String: Any] in
+            let sure = t.confirmed || t.quality >= 8
+            return ["id": t.id, "code": t.code, "kind": t.kind.rawValue, "label": t.label, "conf": Double(t.conf), "sure": sure, "box": box(t.rect)]
+        }
+        let arms = weapons.map { (w: HeldItem) -> [String: Any] in
+            return ["label": w.label, "conf": Double(w.conf), "box": box(w.rect)]
+        }
+        return ["type": "view", "mode": mode.rawValue, "items": items, "arms": arms]
     }
 
     private func sendTracks() {

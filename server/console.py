@@ -3,6 +3,8 @@
 Privacy rules built in here:
 - Live pictures are already masked by the phone, are kept in memory only (the newest one) and never stored.
   The phone only sends them while somebody has the live view open and only if it is allowed in the app.
+- The watchdog (watch.py) is off until it is switched on here. It looks at the same masked picture and notes the phone's mistakes as
+  text. Pictures of mistakes are only kept if that is switched on, too: masked again, a few days, on this PC.
 - The search covers vehicles and objects of one single day. People are only counted.
 - Every access that matters (login, live view, alarm handling, export, deletion) goes into a hash-chained log.
 """
@@ -21,6 +23,7 @@ from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisco
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 import config
+import watch
 
 STATIC = Path(__file__).resolve().parent / "web"
 COOKIE = "spotter_console"
@@ -130,6 +133,7 @@ class Hub:
         self.next_uid = 1
         self.started = time.time()
         self.vision_state = lambda: {}
+        self.watch = watch.Watch(self, db)
 
     # login --------------------------------------------------------------------
     def new_code(self) -> str:
@@ -175,7 +179,7 @@ class Hub:
                 "place": {k: c.env_data.get(k) for k in ("road", "place", "weather", "temp_c")}}
 
     def state(self) -> dict:
-        return {"type": "state", "t": time.time(),
+        return {"type": "state", "t": time.time(), "watch": self.watch.info(),
                 "units": [self.unit_info(u, c) for u, c in self.units.items() if c.session],
                 "open": self.db.open_alarms()}
 
@@ -200,6 +204,11 @@ class Hub:
             if v.watching:
                 v.push_frame(uid, jpeg)
 
+    def check(self, uid: int, c, jpeg: bytes, items: list, arms: list, exact: bool):
+        """The same picture for the watchdog, with the boxes the phone showed at that moment."""
+        if self.watch.on and len(jpeg) <= MAX_FRAME and jpeg.startswith(b"\xff\xd8"):
+            self.watch.offer(uid, c.session, jpeg, items, arms, exact)
+
     @property
     def watched(self) -> bool:
         return any(v.watching for v in self.viewers)
@@ -210,7 +219,7 @@ class Hub:
             await self.sync_unit(c)
 
     async def sync_unit(self, c):
-        want = self.watched and c.live_allowed
+        want = (self.watched or self.watch.on and not self.watch.possible) and c.live_allowed
         if c.session and want != c.live_on:
             c.live_on = want
             await c.send({"type": "live", "on": want})
@@ -225,6 +234,7 @@ class Hub:
     async def background(self):
         """Once a second the unit states, once an hour the automatic deletion."""
         last_cleanup = 0.0
+        self.watch.loop = asyncio.get_running_loop()
         while True:
             try:
                 if self.viewers:
@@ -238,6 +248,7 @@ class Hub:
             await asyncio.sleep(1)
 
     def cleanup(self) -> int:
+        self.watch.cleanup()
         hours = int(self.db.setting("retention_h", "0"))
         if hours <= 0:
             return 0
@@ -415,6 +426,51 @@ def make_router(hub: Hub) -> APIRouter:
         if not path.is_relative_to(config.CROPS.resolve()) or not path.is_file():
             raise HTTPException(404)
         return FileResponse(path, media_type="image/jpeg", headers={**HEADERS, "Cache-Control": "private, max-age=600"})
+
+    # watchdog -------------------------------------------------------------------
+    @r.get("/api/mistakes")
+    async def mistakes(req: Request, day: str | None = None):
+        need(req)
+        a, b = day_range(day)
+        rows = [watch.describe(m) for m in db.mistakes(a, b)]
+        return {"mistakes": rows, "watch": hub.watch.info(), "words": watch.WORDS}
+
+    @r.post("/api/mistakes/{mid}")
+    async def judge(mid: int, req: Request):
+        need(req)
+        verdict = (await body(req)).get("verdict")
+        if verdict not in ("", "right", "wrong"):
+            raise HTTPException(400, "Ungültige Antwort")
+        if not db.mistake(mid):
+            raise HTTPException(404, "Eintrag nicht gefunden")
+        db.judge_mistake(mid, verdict)
+        hub.watch.report()
+        return watch.describe(db.mistake(mid))
+
+    @r.get("/api/mistakes/{mid}/picture")
+    async def mistake_picture(mid: int, req: Request):
+        need(req)
+        m = db.mistake(mid)
+        path = watch.PICTURES / Path(m["picture"]).name if m and m["picture"] else None
+        if not path or not path.is_file():
+            raise HTTPException(404)
+        return FileResponse(path, media_type="image/jpeg", headers={**HEADERS, "Cache-Control": "private, max-age=600"})
+
+    @r.post("/api/watch")
+    async def watch_switch(req: Request):
+        need(req)
+        data = await body(req)
+        on, pictures = data.get("on"), data.get("pictures")
+        if on is True and hub.watch.possible:
+            raise HTTPException(409, hub.watch.possible)
+        if isinstance(on, bool):
+            hub.watch.set(on=on)
+            db.audit(who(req), "Fehler-Wächter " + ("eingeschaltet" if on else "ausgeschaltet"), "")
+        if isinstance(pictures, bool):
+            hub.watch.set(pictures=pictures)
+            db.audit(who(req), "Fehlerbilder " + ("werden behalten" if pictures else "werden nicht behalten"), f"{watch.PICTURE_DAYS} Tage" if pictures else "")
+        await hub.sync_live()
+        return hub.watch.info()
 
     # system ---------------------------------------------------------------------
     @r.get("/api/system")

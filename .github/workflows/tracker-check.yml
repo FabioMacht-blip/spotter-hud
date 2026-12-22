@@ -28,6 +28,11 @@ jobs:
           bash tools/street/build.sh "$PWD/tracker" & python3 -m venv v && v/bin/pip install -q numpy scipy; wait
           for m in accurate fast; do echo "#### rules, $m"; model=$m python3 tools/street/rules.py ./tracker; done
           for m in accurate:yolo26l fast:yolo26s; do echo "#### ${m#*:}"; model=${m%:*} v/bin/python tools/mot/score.py ./tracker ${m#*:} compare; done | tee "$GITHUB_STEP_SUMMARY"
+      # What the app would have shown in every video, to measure the watchdog of the control room with it (tools/watch/video.py).
+      - run: |
+          for m in accurate:yolo26l fast:yolo26s; do for d in ${m#*:}/*/*/; do model=${m%:*} ./tracker "$d" shown.json; done; done; tar czf shown.tgz yolo26?/*/*/shown.json
+      - uses: actions/upload-artifact@v4
+        with: {name: shown, path: shown.tgz, retention-days: 30}
   # SwiftUI and Core ML exist only on Macs, but spelling and brackets of every file can be checked here at once.
   syntax:
     runs-on: ubuntu-24.04

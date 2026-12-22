@@ -113,6 +113,8 @@ function connect() {
     const m = JSON.parse(ev.data);
     if (m.type === "state") {
       S.units = m.units;
+      S.watch = m.watch;
+      if (S.view === "mistakes") drawWatch();
       badge(m.open);
       drawLink(true);
       drawWall();
@@ -124,6 +126,7 @@ function connect() {
       drawBoxes(m.uid);
       if (m.uid === S.uid) { drawInView(); drawPlan(); }
     } else if (m.type === "alarm") onAlarm(m.alarm, m.fresh);
+    else if (m.type === "mistake") onMistake(m.uid, m.mistake);
   };
 }
 /** Only ask for pictures while the live view is really visible. */
@@ -394,6 +397,61 @@ function openAlarm(a) {
   show("alarms");
 }
 
+// ---- mistakes the watchdog has found ---------------------------------------------------
+const WATCHING = {off: "aus", wait: "wartet auf das Livebild", load: "lädt die großen Modelle …", watch: "schaut mit", error: "angehalten"};
+function drawWatch() {
+  const w = S.watch;
+  if (!w) return;
+  $("watchState").textContent = w.possible ? "nicht möglich" : WATCHING[w.state] || "";
+  $("watchState").className = w.state === "watch" ? "good" : w.state === "error" ? "bad" : "";
+  const set = (data, text) => guard(async () => { S.watch = await api("watch", data); drawWatch(); toast(text); });
+  const key = JSON.stringify([w.on, w.pictures, w.possible]);
+  if ($("watchSwitches").dataset.key !== key) {       // not rebuilt every second, or a click could get lost
+    $("watchSwitches").dataset.key = key;
+    $("watchSwitches").replaceChildren(
+      h("button", {"aria-pressed": w.on, disabled: !!w.possible, onclick: set({on: !w.on}, w.on ? "Wächter ausgeschaltet" : "Wächter eingeschaltet")}, w.on ? "Wächter ist an" : "Wächter einschalten"),
+      h("button", {"aria-pressed": w.pictures, disabled: !!w.possible, onclick: set({pictures: !w.pictures}, w.pictures ? "Fehlerbilder werden nicht mehr behalten" : "Fehlerbilder werden behalten")},
+        w.pictures ? "Fehlerbilder werden behalten" : "Fehlerbilder behalten"));
+  }
+  $("watchHint").textContent = w.possible || w.error || [w.on && w.checked ? `${num(w.checked)} Bilder geprüft, zuletzt ${num(w.ms)} ms pro Bild${w.card ? "" : " (ohne Grafikkarte, deshalb langsam)"}.` : "",
+    w.pictures ? `Fehlerbilder bleiben ${w.picture_days} Tage auf diesem PC. Köpfe und Kennzeichen werden darin noch einmal verpixelt.` : "Es werden keine Bilder gespeichert, nur Text.",
+    w.on && S.units.some(u => u.online && !u.live) ? "Am iPhone ist „Livebild an Leitstelle“ aus, deshalb gibt es nichts zu prüfen." : ""].filter(Boolean).join(" ");
+}
+async function loadMistakes() {
+  const day = S.day, r = await api("mistakes?day=" + day);
+  S.mistakes = r.mistakes;
+  S.mistakeDay = day;
+  S.watch = r.watch;
+  drawWatch();
+  drawMistakes();
+}
+function drawMistakes() {
+  const list = S.mistakes || [], sums = {};
+  for (const m of list) if (m.verdict !== "wrong") sums[m.title] = (sums[m.title] || 0) + 1;
+  $("mistakeSums").replaceChildren(...Object.entries(sums).sort((a, b) => b[1] - a[1]).map(([t, n]) => h("div", {}, h("b", {}, num(n)), h("span", {}, t))));
+  $("mistakeCount").textContent = list.length || "";
+  const answer = (m, verdict, text) => h("button", {"aria-pressed": m.verdict === verdict, onclick: guard(async () => {
+    Object.assign(m, await api("mistakes/" + m.id, {verdict: m.verdict === verdict ? "" : verdict}));
+    drawMistakes();
+  })}, text);
+  $("mistakeList").replaceChildren(...(list.length ? list.map(m => h("div", {className: "mistake" + (m.verdict === "wrong" ? " off" : "")},
+    m.picture ? h("a", {href: `/api/mistakes/${m.id}/picture`, target: "_blank", rel: "noopener"},
+      h("img", {src: `/api/mistakes/${m.id}/picture`, alt: "Fehlerbild, verpixelt", loading: "lazy"})) : null,
+    h("div", {}, h("div", {className: "r1"}, h("b", {}, m.title), h("time", {}, hms(m.t))), h("div", {}, m.text),
+      h("div", {className: "r2"}, [`${num(m.conf * 100)} % sicher`, `${num(m.seconds, 1)} s lang gesehen`, `${m.px[0]} × ${m.px[1]} Punkte groß`, m.light < .22 ? "dunkel" : m.light < .35 ? "dämmrig" : "hell"].join(" · "))),
+    h("div", {className: "actions"}, answer(m, "right", "Stimmt"), answer(m, "wrong", "Stimmt nicht"))))
+    : [h("p", {className: "empty"}, h("b", {}, "Keine Fehler notiert"), S.watch && S.watch.on ? "Der Wächter meldet sich hier, sobald ihm im Livebild etwas auffällt." : "Schalte oben den Wächter ein und am iPhone das Livebild.")]));
+}
+function onMistake(uid, m) {
+  if (S.mistakes && S.mistakeDay === ymd(new Date(m.t * 1000))) { S.mistakes.unshift(m); if (S.view === "mistakes") drawMistakes(); }
+  const t = tiles[uid];
+  if (!t) return;
+  const [x, y, w, hh] = m.box, e = h("div", {className: "miss" + (y < .07 ? " low" : "")}, h("span", {}, m.title + (m.kind === "plate" ? "" : ": " + label(m.label))));
+  Object.assign(e.style, {left: x * 100 + "%", top: y * 100 + "%", width: w * 100 + "%", height: hh * 100 + "%"});
+  t.el.append(e);
+  setTimeout(() => e.remove(), 4000);
+}
+
 // ---- day strip ---------------------------------------------------------------------
 const tip = $("tip");
 function tipOn(el, text) {
@@ -560,8 +618,8 @@ async function askRetention(hours, now) {
 }
 
 // ---- app frame -------------------------------------------------------------------------------
-const TITLES = {live: "Live", alarms: "Alarme", search: "Suche", stats: "Auswertung", system: "System"};
-const LOAD = {live: loadLive, alarms: guard(loadAlarms), search: guard(loadSearch), stats: guard(loadStats), system: guard(loadSystem)};
+const TITLES = {live: "Live", alarms: "Alarme", mistakes: "Fehler", search: "Suche", stats: "Auswertung", system: "System"};
+const LOAD = {live: loadLive, alarms: guard(loadAlarms), mistakes: guard(loadMistakes), search: guard(loadSearch), stats: guard(loadStats), system: guard(loadSystem)};
 const navButtons = document.querySelectorAll("nav [data-view]");
 function show(view) {
   S.view = view;
