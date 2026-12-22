@@ -1,0 +1,225 @@
+"""Night training, step 2: looks for its own mistakes on pictures it has never seen, learns from them, and is only replaced by
+a better one.
+  night.py run  <faces|weapons> <state> <hours>     one night (0 hours = rehearsal in a few minutes)
+  night.py test <faces|weapons> <state>             opens the closed test part; every time makes it worth less, so it is written down
+
+<state> goes from night to night: model.pt (the best so far), first.pt (where it all began), hard.json, history.json.
+The new model must beat the old one by half a point, and clearly so (see `compare`): whoever measures every night on the same
+pictures finds something that looks better by chance sooner or later (the "Ladder", Blum and Hardt 2015, arxiv.org/abs/1502.04585).
+Nothing gets into the app from here. That is decided by people.
+"""
+import datetime
+import gzip
+import io
+import json
+import os
+import random
+import shutil
+import sys
+import time
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+from ultralytics import YOLO
+
+from lists import PEOPLE, SUBJECTS
+from crops import roi                       # weapons/crops.py: cut the way the app looks at a person (path set in lists.py)
+
+mode, subject, state = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+hours = float(sys.argv[4]) if mode == "run" else 1
+S, small = SUBJECTS[subject], hours == 0 or os.environ.get("TRIAL") == "true"
+NAMES = list(S["classes"])
+OF = {n: i for i, v in enumerate(S["classes"].values()) for n in v}
+TARGETS = [NAMES.index(t) for t in S["targets"]]
+BASE = {"faces": "yolo26n.pt", "weapons": "yolo11n.pt"}[subject]
+SIZE = {"faces": 640, "weapons": 512}[subject]             # while learning
+LOOK = {"faces": 1024, "weapons": 800}[subject]            # as in the app
+FALSE = {"faces": (.02, .05, .1), "weapons": (.01, .03, .05)}[subject]     # wrong finds per picture that we accept
+FRESH = 60 if small else 5000               # new pictures per night, half of them look-alikes
+KEEP = 60 if small else 6000                # pictures to learn from
+CHECK = 60 if small else 1500
+SURE, TINY = .25, 8                         # counts as found; smaller faces (points in the picture) are not worth arguing about
+
+
+def prepare(ids, boxes, folder, negative):
+    """Fetches pictures and returns what is on them: [{file, id, neg, items: [[class, x, y, w, h]]}]."""
+    folder.mkdir(parents=True, exist_ok=True)
+
+    def one(key):
+        for _ in range(3):
+            try:
+                im = Image.open(io.BytesIO(urllib.request.urlopen(f"https://open-images-dataset.s3.amazonaws.com/{key}.jpg", timeout=20).read())).convert("RGB")
+                break
+            except Exception:
+                im = None
+        if im is None:
+            return []
+        W, H = im.size
+        things = [[OF[b[0]], *b[1:5]] for b in boxes[key] if b[0] in OF]
+        name, res = key.split("/")[1], []
+
+        def save(name, pic, items):
+            pic.save(folder / f"{name}.jpg", quality=90)
+            res.append({"file": str(folder / f"{name}.jpg"), "id": key, "neg": negative, "items": items})
+        whole = im.copy(); whole.thumbnail((1024, 1024))
+        save(name, whole, things)
+        if subject == "weapons":
+            big = sorted((b for b in boxes[key] if b[0] in PEOPLE and b[4] * H >= 110), key=lambda b: -b[3] * b[4])[:2]
+            for k, p in enumerate(big):
+                x, y, w, h = roi(p[1:5], W, H)
+                inside = []
+                for c, a, d, bw, bh in things:
+                    x0, y0, x1, y1 = max(a, x), max(d, y), min(a + bw, x + w), min(d + bh, y + h)
+                    if x1 > x0 and y1 > y0 and (x1 - x0) * (y1 - y0) > .4 * bw * bh:
+                        inside.append([c, (x0 - x) / w, (y0 - y) / h, (x1 - x0) / w, (y1 - y0) / h])
+                if negative or any(i[0] in TARGETS for i in inside):          # else its owner is somebody else
+                    save(f"{name}-{k}", im.crop((int(x * W), int(y * H), int((x + w) * W), int((y + h) * H))).resize((448, 800), Image.BILINEAR), inside)
+        return res
+    with ThreadPoolExecutor(32) as pool:
+        return [r for rs in pool.map(one, ids) for r in rs]
+
+
+def overlap(a, b):
+    w, h = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0]), min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
+    i = max(0, w) * max(0, h)
+    return i / max(1e-9, a[2] * a[3] + b[2] * b[3] - i)
+
+
+def look(model, rows):
+    """What the model says to each picture: per real thing how sure it was (0 = missed), and how sure it was of wrong finds."""
+    out = []
+    for k in range(0, len(rows), 16):
+        part = rows[k:k + 16]
+        for r, p in zip(part, model.predict([x["file"] for x in part], imgsz=LOOK, conf=.02, iou=.5, device="cpu", verbose=False)):
+            H, W = p.orig_shape
+            det = [(int(c), float(q), (x0 / W, y0 / H, (x1 - x0) / W, (y1 - y0) / H)) for (x0, y0, x1, y1), q, c in
+                   zip(p.boxes.xyxy.tolist(), p.boxes.conf.tolist(), p.boxes.cls.tolist())]
+            scale = LOOK / max(W, H)
+            real = [i for i in r["items"] if i[0] in TARGETS]
+            found = [max([q for c, q, b in det if c == i[0] and overlap(b, i[1:]) >= .3], default=0.) for i in real
+                     if min(i[3] * W, i[4] * H) * scale >= TINY]
+            # In a picture with a weapon not everything is marked; there only the pictures without one tell what is wrong.
+            count = r["neg"] or subject == "faces"
+            wrong = [q for c, q, b in det if c in TARGETS and not any(overlap(b, i[1:]) >= .3 for i in real)] if count else []
+            out.append({"found": found, "wrong": wrong, "count": count, "other": [(c, q, b) for c, q, b in det if c not in TARGETS and q >= .5]})
+    return out
+
+
+def compare(looks):
+    """Share of the real things found while wrong finds stay as rare as FALSE says, for one or more models on the same pictures;
+    with two models also how much of the difference could be chance (pictures drawn again 1000 times)."""
+    n = len(looks[0])
+    count = np.array([x["count"] for x in looks[0]], float)
+    flat = []
+    for l in looks:
+        f = np.array([(k, q) for k, x in enumerate(l) for q in x["found"]] or [(0, 0)], float)
+        w = np.array([(k, q) for k, x in enumerate(l) for q in x["wrong"]] or [(0, 0)], float)
+        flat.append((f[:, 0].astype(int), f[:, 1], *(lambda o: (w[o, 0].astype(int), w[o, 1]))(np.argsort(-w[:, 1]))))
+
+    def share(m, weight):
+        fk, fq, wk, wq = flat[m]
+        many, res = np.cumsum(weight[wk]), []
+        for a in FALSE:
+            over = np.nonzero(many > a * (weight * count).sum())[0]
+            limit = wq[over[0]] if len(over) else 0.
+            res.append((weight[fk] * (fq > max(limit, .02))).sum() / max(1, weight[fk].sum()))
+        return 100 * float(np.mean(res))
+    now = [share(m, np.ones(n)) for m in range(len(looks))]
+    if len(looks) < 2:
+        return now, None
+    rng = np.random.default_rng(1)
+    d = [share(1, w) - share(0, w) for w in (np.bincount(rng.integers(0, n, n), minlength=n).astype(float) for _ in range(1000))]
+    return now, (float(np.percentile(d, 2.5)), float(np.percentile(d, 97.5)))
+
+
+def say(text):
+    print(text, flush=True)
+    if "GITHUB_STEP_SUMMARY" in os.environ:
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+            f.write(text + "\n")
+
+
+title = {"faces": "Gesichts-Finder (nur zum Verpixeln)", "weapons": "Waffen-Finder"}[subject]
+state.mkdir(parents=True, exist_ok=True)
+load = lambda f, d: json.loads((state / f).read_text()) if (state / f).exists() else d
+history, hard = load("history.json", []), load("hard.json", [])
+night, work = len(history), Path("work")
+shutil.rmtree(work, ignore_errors=True)
+today = datetime.date.today()
+if mode == "run" and not small and len(history) >= 10 and not any(h["taken"] for h in history[-10:]) and today.weekday() != 6:
+    say(f"### {title}\nZehn Nächte ohne Fortschritt: ab jetzt nur noch sonntags. Mehr vom Gleichen hilft nicht, es braucht andere Bilder oder ein größeres Modell.")
+    sys.exit()
+with gzip.open(f"lists-{subject}.json.gz", "rt") as f:
+    lists = json.load(f)
+
+if mode == "test":
+    rows = [r for k in ("pos", "neg") for r in prepare(list(lists[f"test_{k}"])[:CHECK], lists[f"test_{k}"], work / k, k == "neg")]
+    now, sure = compare([look(YOLO(state / "first.pt"), rows), look(YOLO(state / "model.pt"), rows)])
+    opened = load("opened.json", []) + [{"date": str(today), "night": night, "first": now[0], "now": now[1]}]
+    (state / "opened.json").write_text(json.dumps(opened, indent=1))
+    say(f"### {title}: verschlossener Test, zum {len(opened)}. Mal geöffnet\n{len(rows)} Bilder. Am Anfang {now[0]:.1f} %, jetzt {now[1]:.1f} % gefunden (Unterschied zu 95 % zwischen {sure[0]:+.1f} und {sure[1]:+.1f}).")
+    sys.exit()
+
+# 1. New pictures: every night other ones, and look for mistakes.
+start = time.time()
+order = {k: random.Random(3).sample(sorted(lists[f"train_{k}"]), len(lists[f"train_{k}"])) for k in ("pos", "neg")}
+turn = lambda ids, n: [ids[(night * n + j) % len(ids)] for j in range(min(n, len(ids)))]
+rows = [r for k in ("pos", "neg") for r in prepare(turn(order[k], FRESH // 2), lists[f"train_{k}"], work / "fresh", k == "neg")]
+model = state / "model.pt"
+first = not model.exists()
+if first:
+    print("no model yet: starts from", BASE); bad, good = rows, []
+else:
+    seen = look(YOLO(model), rows)
+    for r, s in zip(rows, seen):
+        r["errors"] = sum(q < SURE for q in s["found"]) + 2 * sum(q >= SURE for q in s["wrong"])
+        have = {i[0] for i in r["items"]}           # harmless things nobody marked: better the model's own opinion than "nothing there"
+        r["items"] = r["items"] + [[c, *b] for c, q, b in s["other"] if c not in have]
+    bad, good = [r for r in rows if r["errors"]], [r for r in rows if not r["errors"]]
+print(f"{len(rows)} new pictures, mistakes in {len(bad)}, {time.time() - start:.0f} s", flush=True)
+
+# 2. Learn: tonight's mistakes, those of the nights before, and as many ordinary pictures, so that nothing is forgotten.
+bad.sort(key=lambda r: -r.get("errors", 0))
+old = [h for h in hard if h not in {r["id"] for r in bad}][-KEEP // 3:]
+again = [r for k in ("pos", "neg") for r in prepare([h for h in old if h in lists[f"train_{k}"]], lists[f"train_{k}"], work / "again", k == "neg")]
+learn = (bad[:KEEP // 2] + again)[:KEEP * 2 // 3]
+learn += random.Random(night).sample(good, min(len(good), max(KEEP // 10, len(learn))))
+random.Random(night).shuffle(learn)
+for k, r in enumerate(learn):
+    part = "val" if k % 20 == 0 else "train"
+    for kind in ("images", "labels"):
+        (work / "data" / kind / part).mkdir(parents=True, exist_ok=True)
+    name = Path(r["file"]).stem
+    shutil.copy(r["file"], work / "data/images" / part / f"{name}.jpg")
+    (work / "data/labels" / part / f"{name}.txt").write_text("\n".join(f"{c} {x + w / 2:.5f} {y + h / 2:.5f} {w:.5f} {h:.5f}" for c, x, y, w, h in r["items"]))
+(work / "data/data.yaml").write_text(json.dumps({"path": str((work / "data").resolve()), "train": "images/train", "val": "images/val", "names": dict(enumerate(NAMES))}))
+net = YOLO(BASE if first else model)
+# Small steps: it already knows a lot. Strong changes of size and brightness, because the app sees things far away and at night.
+net.train(data=str(work / "data/data.yaml"), **({"epochs": 1} if small else {"time": hours}), imgsz=SIZE, batch=32, device="cpu", workers=4, optimizer="SGD",
+          lr0=.01 if first else .002, warmup_epochs=.5, scale=.8, degrees=10, hsv_v=.6, mosaic=.6, close_mosaic=1, cache=False,
+          project=str((work / "runs").resolve()), name="n", exist_ok=True, plots=False)
+new = Path(net.trainer.best)
+
+# 3. Is it really better? On pictures that neither of the two has learned from.
+gate = [r for k in ("pos", "neg") for r in prepare(list(lists[f"gate_{k}"])[:CHECK], lists[f"gate_{k}"], work / "gate", k == "neg")]
+if first:
+    now, sure, taken = compare([look(YOLO(new), gate)])[0] * 2, None, True
+    shutil.copy(new, state / "first.pt")
+else:
+    now, sure = compare([look(YOLO(model), gate), look(YOLO(new), gate)])
+    taken = now[1] - now[0] >= .5 and sure[0] > 0
+    if not (state / "first.pt").exists(): shutil.copy(model, state / "first.pt")
+if taken: shutil.copy(new, model)
+history.append({"night": night + 1, "date": str(today), "new_pictures": len(rows), "with_mistakes": len(bad), "learned_from": len(learn),
+                "checked_on": len(gate), "before": round(now[0], 2), "after": round(now[1], 2), "surely_between": sure and [round(x, 2) for x in sure], "taken": bool(taken)})
+(state / "history.json").write_text(json.dumps(history, indent=1))
+(state / "hard.json").write_text(json.dumps(list(dict.fromkeys(old + [r["id"] for r in bad[:KEEP // 2]]))[-KEEP:]))
+say(f"### {title}: Nacht {night + 1}\n"
+    f"{len(rows)} neue Bilder angesehen, bei {len(bad)} Fehler gemacht, aus {len(learn)} gelernt, auf {len(gate)} anderen geprüft.\n\n"
+    + ("Erstes Modell, noch nichts zum Vergleichen: " if first else f"Gefunden vorher {now[0]:.1f} %, neu ")
+    + f"**{now[1]:.1f} %**" + ("" if first else f" (Unterschied zu 95 % zwischen {sure[0]:+.1f} und {sure[1]:+.1f}). " + ("**Übernommen** als neuer Vorschlag." if taken else "**Nicht übernommen**, das alte Modell bleibt.")))
+say("\n| Nacht | vorher | neu | übernommen |\n|---|---|---|---|\n" + "\n".join(f"| {h['date']} | {h['before']:.1f} % | {h['after']:.1f} % | {'ja' if h['taken'] else 'nein'} |" for h in history[-14:]))
+print(f"RESULT done in {(time.time() - start) / 60:.0f} minutes")
