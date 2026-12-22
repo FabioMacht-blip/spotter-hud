@@ -34,9 +34,9 @@ struct WeaponEvidence {
 
     static func group(_ label: String) -> Group? {
         let l = label.lowercased()
-        if ["gun", "rifle", "pistol", "revolver"].contains(where: { l.contains($0) }) { return .firearm }
+        if ["firearm", "gun", "rifle", "pistol", "revolver"].contains(where: { l.contains($0) }) { return .firearm }
         if ["knife", "machete", "sword", "dagger", "scissors"].contains(where: { l.contains($0) }) { return .blade }
-        if ["axe", "baseball bat", "crowbar", "hammer"].contains(where: { l.contains($0) }) { return .tool }
+        if ["striking tool", "axe", "baseball bat", "crowbar", "hammer"].contains(where: { l.contains($0) }) { return .tool }
         return nil
     }
 
