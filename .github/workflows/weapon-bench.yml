@@ -1,8 +1,6 @@
 # Compares detectors and word lists for weapons in people's hands on Open Images V7 (never on pictures from users).
 name: Weapon benchmark
 on:
-  push:
-    paths: ["tools/weapons/crops.py", "tools/weapons/bench.py", ".github/workflows/weapon-bench.yml"]
   workflow_dispatch:
 jobs:
   crops:
@@ -24,6 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - {model: yolo11s.pt, words: coco}
           - {model: yolov8m-worldv2.pt, words: now}
           - {model: yolov8m-worldv2.pt, words: gun}
           - {model: yolov8m-worldv2.pt, words: short}
