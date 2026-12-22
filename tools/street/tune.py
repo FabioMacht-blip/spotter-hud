@@ -63,8 +63,8 @@ def run(cfg):
     return sum(f1) / 2
 
 
-grid = {"keepShown": [2, 3, 4, 6], "slowdown": [.8, .95], "agility": [1, 2, 4, 8], "posNoise": [.02, .03, .06], "sizeNoise": [.03, .1],
-        "minHits": [3, 5, 6], "showScale": [.9, 1.1, 1.2], "recent": [.3, .35, .4, .45]}
+grid = {"keepStill": [2, 4, 8, 12], "sizeCoast": [.5, .8], "keepShown": [1, 3], "slowdown": [.6, .9], "agility": [.4, 2], "posNoise": [.04, .08],
+        "sizeNoise": [.04, .1], "showScale": [.95, 1.05]}
 best, top = {}, run({})
 for turn in range(2):                           # one setting after the other, twice
     for k, vals in grid.items():

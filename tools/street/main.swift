@@ -9,7 +9,7 @@ let env = ProcessInfo.processInfo.environment
 func set(_ key: String, _ path: WritableKeyPath<ObjectTracker.Tuning, Double>) {
     if let v = env[key].flatMap(Double.init) { ObjectTracker.tuning[keyPath: path] = v }
 }
-set("keepShown", \.keepShown); set("slowdown", \.slowdown); set("agility", \.agility); set("posNoise", \.posNoise)
+set("keepShown", \.keepShown); set("keepStill", \.keepStill); set("sizeCoast", \.sizeCoast); set("slowdown", \.slowdown); set("agility", \.agility); set("posNoise", \.posNoise)
 set("sizeNoise", \.sizeNoise); set("minHits", \.minHits); set("showScale", \.showScale); set("recent", \.recent)
 let tracker = ObjectTracker()
 var motion = CameraMotion()

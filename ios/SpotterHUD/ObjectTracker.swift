@@ -75,10 +75,12 @@ struct DebugBox: Identifiable, Equatable {
 final class ObjectTracker {
     /// Settings measured with the street test (tools/street/tune.py).
     struct Tuning {
-        var keepShown = 8.0       // searched frames without a find before a shown box disappears
-        var slowdown = 0.9        // how fast an unseen box stops moving
-        var agility = 0.4         // how quickly the box follows a change of speed
-        var posNoise = 0.04       // how much the detector's position jitters (share of the box size)
+        var keepShown = 2.0       // searched frames without a find before a shown box disappears
+        var keepStill = 6.0       // the same for well-known objects that stand still
+        var sizeCoast = 0.0       // how much an unseen box goes on growing or shrinking
+        var slowdown = 0.8        // how fast an unseen box stops moving
+        var agility = 1.0         // how quickly the box follows a change of speed
+        var posNoise = 0.06       // how much the detector's position jitters (share of the box size)
         var sizeNoise = 0.06
         var minHits = 4.0         // finds before a box is shown
         var showScale = 1.0       // on the confidence needed to be shown
@@ -400,7 +402,7 @@ final class ObjectTracker {
         // Unmatched tracks coast along their (slowing) velocity; shown tracks survive short occlusions.
         for (ti, t) in tracks.enumerated() where !usedT.contains(ti) && covered(t) {
             t.misses += 1
-            t.kx.v *= ObjectTracker.tuning.slowdown; t.ky.v *= ObjectTracker.tuning.slowdown; t.kw.v *= 0.8; t.kh.v *= 0.8
+            t.kx.v *= ObjectTracker.tuning.slowdown; t.ky.v *= ObjectTracker.tuning.slowdown; t.kw.v *= ObjectTracker.tuning.sizeCoast; t.kh.v *= ObjectTracker.tuning.sizeCoast
             t.syncRect()
         }
         let expired = tracks.filter { t in
@@ -561,7 +563,8 @@ final class ObjectTracker {
     private func isVisible(_ t: Track) -> Bool {
         // Once shown, a track stays visible through short gaps (up to ~8 frames).
         let k = ObjectTracker.tuning
-        let keep = Int(k.keepShown)
+        let still = t.hits >= 15 && hypot(t.kx.v, t.ky.v) < 0.03
+        let keep = Int(still ? max(k.keepStill, k.keepShown) : k.keepShown)
         guard !t.rejected, !t.duplicate, !t.odd, t.hits >= Int(k.minHits) + (night ? 2 : 0),
               t.misses <= (t.published ? (panning > 0.015 ? min(4, keep) : keep) : min(3, keep)),
               Double(t.conf) >= k.recent,
