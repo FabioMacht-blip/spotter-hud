@@ -1,0 +1,29 @@
+# Measures Apple's face, body and hand detectors on Open Images V7, to choose the rules against false faces and hands.
+name: Vision benchmark
+on:
+  push:
+    paths: ["tools/vision/**", ".github/workflows/vision-bench.yml"]
+  workflow_dispatch:
+jobs:
+  pictures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: pip install -q "numpy<2.3" fiftyone pillow
+      - run: python tools/vision/pictures.py pics 80
+      - uses: actions/upload-artifact@v4
+        with: {name: vision-pictures, path: pics, retention-days: 7}
+  vision:
+    needs: pictures
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: vision-pictures, path: pics}
+      - run: swiftc -O tools/vision/main.swift -o vision && ./vision pics
+      - uses: actions/upload-artifact@v4
+        with: {name: vision-result, path: pics/vision.json, retention-days: 14}
