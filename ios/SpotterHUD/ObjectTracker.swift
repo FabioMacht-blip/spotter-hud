@@ -113,6 +113,9 @@ final class ObjectTracker {
         var duplicate = false
         /// Box around several separate people (no person itself, so no head of its own).
         var group = false
+        /// How often shape and place did not fit the label lately (0…1); from 0.5 on the box is not shown.
+        var oddness: Double = 0
+        var odd: Bool { oddness > 0.5 }
         var lidarDist: Double?
         var lidarTime: Double = 0
 
@@ -221,6 +224,8 @@ final class ObjectTracker {
     private var lost: [(track: Track, time: Double)] = []
     /// Dark scene: the detector is less sure, so thresholds are a little lower (and more frames needed).
     var night = false
+    /// Row of the horizon at a column of the picture (0…1), if the phone knows its tilt.
+    var horizon: ((Double) -> Double?)?
     private var counters: [ObjectKind: Int] = [:]
     private var focalPx: Double = 1000
     private var frameWidthPx: Double = 720
@@ -408,6 +413,7 @@ final class ObjectTracker {
         if !drop.isEmpty { tracks.removeAll { drop.contains($0.id) } }
 
         markDuplicates()
+        checkPlausibility(speed: egoSpeed)
 
         // New tracks (need a class-specific confidence; IDs are only assigned once shown).
         for (di, d) in dets.enumerated() where !usedD.contains(di) {
@@ -415,10 +421,24 @@ final class ObjectTracker {
                   d.conf >= ObjectTracker.startConf[d.label, default: 0.55] else { continue }
             let t = Track(id: ObjectTracker.nextId(), kind: kind, det: d, time: time)
             updateDistance(t, dt: dt, focalPx: focalPx, frameHeightPx: frameHeightPx)
+            t.oddness = isOdd(t, speed: egoSpeed) ? 1 : 0
             tracks.append(t)
         }
 
         return snapshots(time: time, egoSpeed: egoSpeed)
+    }
+
+    private func isOdd(_ t: Track, speed: Double?) -> Bool {
+        Plausibility.implausible(label: t.label, rect: t.rect, conf: Double(t.meanConf),
+                                 frame: CGSize(width: frameWidthPx, height: frameHeightPx), speed: speed,
+                                 horizon: horizon?(Double(t.rect.midX)))
+    }
+
+    /// Odd boxes are only hidden, not deleted: plates and heads inside them still get masked.
+    private func checkPlausibility(speed: Double?) {
+        for t in tracks where t.misses == 0 {
+            t.oddness = t.oddness * 0.8 + (isOdd(t, speed: speed) ? 0.2 : 0)
+        }
     }
 
     /// Several boxes on one person (head only, upper body, whole body) and boxes around a whole group:
@@ -434,7 +454,7 @@ final class ObjectTracker {
         for c in cars {
             let limit: CGFloat = c.duplicate ? 0.75 : 0.85
             c.duplicate = cars.contains { big in
-                big !== c && big.published && !big.duplicate && big.area >= c.area * 3 && inside(c.rect, big.rect) > limit
+                big !== c && big.published && !big.duplicate && !big.odd && big.area >= c.area * 3 && inside(c.rect, big.rect) > limit
             }
         }
 
@@ -513,6 +533,7 @@ final class ObjectTracker {
             let show = ObjectTracker.showConf[t.label, default: 0.6] * (night ? 0.9 : 1)
             let state: String
             if t.rejected || t.verified == false { state = "FAILED" }
+            else if t.odd { state = "SHAPE" }
             else if t.meanConf < show { state = "LOWCONF" }
             else if t.misses > 0 { state = "LOST" }
             else if t.hits < 4 { state = "WAIT" }
@@ -526,7 +547,7 @@ final class ObjectTracker {
 
     private func isVisible(_ t: Track) -> Bool {
         // Once shown, a track stays visible through short gaps (up to ~8 frames).
-        guard !t.rejected, !t.duplicate, t.hits >= 4, t.misses <= (t.published ? (panning > 0.015 ? 4 : 8) : 3),
+        guard !t.rejected, !t.duplicate, !t.odd, t.hits >= (night ? 6 : 4), t.misses <= (t.published ? (panning > 0.015 ? 4 : 8) : 3),
               t.meanConf >= ObjectTracker.showConf[t.label, default: 0.6] * (night ? 0.9 : 1) else { return false }
         if t.published { return t.verified != false || t.meanConf >= 0.88 }
         switch t.kind {

@@ -46,6 +46,8 @@ final class SkyTracker: ObservableObject {
     var egoSpeed: Double?
     var onArmed: ((Bool) -> Void)?
     var onMoved: (() -> Void)?
+    /// Direction of gravity in phone coordinates, about 10 times a second.
+    var onGravity: ((_ x: Double, _ y: Double, _ z: Double) -> Void)?
     private var rotEMA = 1.0
     private var accEMA = 1.0
     private var stillSince: Date?
@@ -116,6 +118,7 @@ final class SkyTracker: ObservableObject {
     private func tick() {
         guard let m = motion.deviceMotion else { return }
         updateGuard(m)
+        onGravity?(m.gravity.x, m.gravity.y, m.gravity.z)
         guard enabled, let obs = observer else {
             if !markers.isEmpty { markers = [] }
             aircraftPoints = []

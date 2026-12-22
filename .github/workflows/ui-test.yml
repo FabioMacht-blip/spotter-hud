@@ -13,10 +13,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check pan measurement and privacy masks
+      - name: Check pan measurement, privacy masks, night picture and shape rules
         working-directory: ios
         run: |
-          swiftc -O SpotterHUD/CameraMotion.swift SpotterHUD/PrivacyMask.swift Checks/main.swift -o /tmp/check
+          swiftc -O SpotterHUD/CameraMotion.swift SpotterHUD/PrivacyMask.swift SpotterHUD/NightVision.swift SpotterHUD/Plausibility.swift Checks/main.swift -o /tmp/check
           /tmp/check
 
       - name: Generate Xcode project (without the models)

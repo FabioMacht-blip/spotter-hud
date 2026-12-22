@@ -97,6 +97,13 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private var night = false
     private var darkRun = 0
     private var brightRun = 0
+    /// Average brightness of the raw picture (smoothed) and the brightening made for it.
+    private var meanEMA = 0.2
+    private var cubeGain = 0.0
+    private var cubeData = Data()
+    private var exposure = ExposureControl()
+    private var limitedExposure = false
+    private var lastExposureTS: Double = 0
     private var boostPool: CVPixelBufferPool?
     private var boostPoolSize = CGSize.zero
     private weak var captureDevice: AVCaptureDevice?
@@ -433,8 +440,9 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             .prefix(3))
         let odd = frameIndex % 2 == 1
         let zoomTurn = (frameIndex / 2) % 2 == 1
-        let doHand = odd && !people.isEmpty && (zoomTurn || lean || tileRequest == nil)
-        let doTile = odd && !doHand && tileRequest != nil && !lean
+        let doHand = odd && !people.isEmpty && (zoomTurn || tileRequest == nil)
+        // Also when saving energy: it takes the place of a full-frame run, so it costs nothing extra.
+        let doTile = odd && !doHand && tileRequest != nil
         let doFull = !odd || (!doHand && !doTile)
 
         // Apple's checks only when there is something for them to do.
@@ -459,6 +467,13 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         // Camera pan since the last frame: boxes, joints and masks move along before anything else happens.
         let pan = cameraMotion.update(smallGray(raw, size: size))
         tracker.moveScene(dx: pan.dx, dy: pan.dy)
+        if let g = flags.gravity {
+            let f = focalPx
+            tracker.horizon = { Plausibility.horizon(gx: g.x, gy: g.y, gz: g.z, x: $0, focalPx: f,
+                                                     width: Double(width), height: Double(height)) }
+        } else {
+            tracker.horizon = nil
+        }
         if pan.dx != 0 || pan.dy != 0 {
             maskHistory = maskHistory.map { $0.map { PrivacyMask(rect: $0.rect.offsetBy(dx: pan.dx, dy: pan.dy), round: $0.round) } }
             personDets = personDets.mapValues { old in
@@ -542,8 +557,8 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         if frameIndex % 2 == 0 {
             // Measured on the raw image, so the brightening does not switch night mode off again.
             let l = updateBlueLight(raw, size: size)
-            luma = l
-            updateNight(l.mean)
+            luma = (l.mean, l.edge)
+            updateNight(l.mean, glare: l.glare, time: ts)
         }
         if lidarActive { measureLidar(time: ts) }
         if changed || doPose || lidarActive || frameIndex % 10 == 0 {
@@ -654,7 +669,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             "airplane": ["aircraft", "airplane", "airliner", "jet", "aviation", "airport", "sky", "plane",
                          "helicopter", "glider", "blue_sky", "cloudy", "cloud", "contrail"],
             "kite": ["kite", "sky", "cloud", "paraglider", "parachute", "drone"],
-            "traffic light": ["traffic", "signal", "light", "street", "road", "intersection"],
+            "traffic light": ["traffic", "signal", "semaphore"],  // street or lamp alone fits every night scene
             "stop sign": ["sign", "signage", "traffic", "street", "road"],
             "fire hydrant": ["hydrant", "street", "sidewalk"],
             "parking meter": ["meter", "parking", "street"],
@@ -733,17 +748,30 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     // MARK: night mode and appearance
 
     /// Night mode with hysteresis (about 0.5 s dark to switch on, 0.5 s bright to switch off).
-    private func updateNight(_ mean: Double) {
+    private func updateNight(_ mean: Double, glare: Double, time: Double) {
+        meanEMA = meanEMA * 0.9 + mean * 0.1
         if mean < 0.15 { darkRun += 1; brightRun = 0 } else if mean > 0.23 { brightRun += 1; darkRun = 0 }
-        let was = night
         if !night && darkRun > 8 { night = true }
         if night && brightRun > 8 { night = false }
         tracker.night = night && flags.autoNight
-        if was != night, let d = captureDevice, (try? d.lockForConfiguration()) != nil {
-            let bias = night && flags.autoNight ? min(d.maxExposureTargetBias, 1.0) : 0
-            d.setExposureTargetBias(bias, completionHandler: nil)
-            d.unlockForConfiguration()
+        guard time - lastExposureTS > 0.5, let d = captureDevice else { return }
+        lastExposureTS = time
+        let dark = night && flags.autoNight
+        let bias = min(d.maxExposureTargetBias, max(d.minExposureTargetBias, Float(exposure.update(night: dark, glare: glare))))
+        // .invalid = the camera's own limit
+        var longest = CMTime.invalid
+        if let s = ExposureControl.longest(night: dark, speed: flags.egoSpeed) {
+            let t = CMTime(seconds: s, preferredTimescale: 1_000_000)
+            longest = CMTimeMinimum(CMTimeMaximum(t, d.activeFormat.minExposureDuration), d.activeFormat.maxExposureDuration)
         }
+        let newLimit = longest.isValid ? CMTimeCompare(d.activeMaxExposureDuration, longest) != 0 : limitedExposure
+        guard abs(d.exposureTargetBias - bias) > 0.05 || newLimit, (try? d.lockForConfiguration()) != nil else { return }
+        d.setExposureTargetBias(bias, completionHandler: nil)
+        if newLimit {
+            d.activeMaxExposureDuration = longest
+            limitedExposure = longest.isValid
+        }
+        d.unlockForConfiguration()
     }
 
     /// Brightened and denoised copy of the frame in a reusable pixel buffer.
@@ -760,14 +788,18 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             boostPool = pool
             boostPoolSize = size
         }
+        let gain = NightCurve.gain(mean: meanEMA)
+        if gain != cubeGain {
+            cubeGain = gain
+            cubeData = NightCurve.cube(gain: gain)
+        }
         guard let pool = boostPool else { return nil }
         var out: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out)
         guard let buf = out else { return nil }
         let bright = image
             .applyingFilter("CINoiseReduction", parameters: ["inputNoiseLevel": 0.03, "inputSharpness": 0.5])
-            .applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: 1.3])
-            .applyingFilter("CIGammaAdjust", parameters: ["inputPower": 0.75])
+            .applyingFilter("CIColorCube", parameters: ["inputCubeDimension": 32, "inputCubeData": cubeData])
             .cropped(to: image.extent)
         ciContext.render(bright, to: buf)
         return buf
@@ -891,7 +923,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     /// Counts saturated bright blue pixels in a small copy of the frame. Flashing blue lights make
     /// that share jump up and down several times a second; blue sky or a blue car stays steady.
     @discardableResult
-    private func updateBlueLight(_ image: CIImage, size: CGSize) -> (mean: Double, edge: Double) {
+    private func updateBlueLight(_ image: CIImage, size: CGSize) -> (mean: Double, edge: Double, glare: Double) {
         let w = 48, h = 86
         let scaled = image.transformed(by: CGAffineTransform(scaleX: CGFloat(w) / size.width,
                                                                y: CGFloat(h) / size.height))
@@ -915,7 +947,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             }
         }
         edge /= Double((w - 1) * (h - 1))
-        let stats = (mean: mean, edge: edge)
+        let stats = (mean: mean, edge: edge, glare: Double(lum.filter { $0 > 0.97 }.count) / Double(lum.count))
         blueSeries.append(Double(blue) / Double(w * h))
         if blueSeries.count > 30 { blueSeries.removeFirst() }   // ~2 s at 15 samples/s
         guard blueSeries.count >= 20, let hi = blueSeries.max(), let lo = blueSeries.min(), hi > 0.004,

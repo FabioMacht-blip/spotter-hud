@@ -181,6 +181,7 @@ final class AppState: ObservableObject {
                 self?.sky.egoSpeed = t.speed
             }
         }
+        sky.onGravity = { [weak self] x, y, z in self?.flags.gravity = (x, y, z) }
         audio.onSounds = { [weak self] s in self?.sounds = s }
         audio.onStatus = { [weak self] s in self?.audioStatus = s }
         audio.onSiren = { [weak self] in

@@ -1,5 +1,5 @@
 // Checks of the pan measurement and the privacy masks, run on the build Mac:
-// swiftc -O SpotterHUD/CameraMotion.swift SpotterHUD/PrivacyMask.swift Checks/main.swift -o check && ./check
+// swiftc -O SpotterHUD/CameraMotion.swift SpotterHUD/PrivacyMask.swift SpotterHUD/NightVision.swift SpotterHUD/Plausibility.swift Checks/main.swift -o check && ./check
 import CoreImage
 import Foundation
 
@@ -98,4 +98,55 @@ expect("face at the picture edge hidden", detail(out, 0.02, 0.56) < 0.08)
 let topWhite = CIImage(color: CIColor(red: 1, green: 1, blue: 1)).cropped(to: CGRect(x: 0, y: 640, width: 720, height: 640))
     .composited(over: CIImage(color: CIColor(red: 0, green: 0, blue: 0)).cropped(to: CGRect(origin: .zero, size: size)))
 expect("bitmap starts with the top row", bitmap(topWhite)[0] > 200)
+
+// ---- night picture
+let grayRamp = CIFilter(name: "CILinearGradient", parameters: [
+    "inputPoint0": CIVector(x: 0, y: 0), "inputPoint1": CIVector(x: 720, y: 0),
+    "inputColor0": CIColor(red: 0, green: 0, blue: 0), "inputColor1": CIColor(red: 1, green: 1, blue: 1)])!.outputImage!
+    .cropped(to: CGRect(origin: .zero, size: size))
+let plain = CIContext(options: [.workingColorSpace: NSNull()])
+func row(_ img: CIImage) -> [UInt8] {
+    var px = [UInt8](repeating: 0, count: 720 * 4)
+    plain.render(img, toBitmap: &px, rowBytes: 720 * 4, bounds: CGRect(x: 0, y: 0, width: 720, height: 1), format: .RGBA8,
+                 colorSpace: CGColorSpaceCreateDeviceRGB())
+    return stride(from: 0, to: px.count, by: 4).map { px[$0] }
+}
+let before = row(grayRamp)
+let gain = NightCurve.gain(mean: 0.1)
+let after = row(grayRamp.applyingFilter("CIColorCube", parameters: ["inputCubeDimension": 32, "inputCubeData": NightCurve.cube(gain: gain)]))
+print("     night: gain \(gain), input \(before[72]) → \(after[72]), \(before[360]) → \(after[360]), \(before[640]) → \(after[640])")
+expect("night: shadows at least twice as bright", Int(after[72]) >= 2 * Int(before[72]))
+expect("night: bright parts do not turn white", after[640] < 253 && after[360] < 230)
+expect("night: order of brightness is kept", zip(after, after.dropFirst()).allSatisfy { $0 <= $1 })
+expect("night: a bright picture stays as it is", NightCurve.gain(mean: 0.5) == 1)
+var ex = ExposureControl()
+for _ in 0..<20 { _ = ex.update(night: true, glare: 0.2) }
+expect("exposure: goes down when lamps glare", ex.bias == -2)
+for _ in 0..<40 { _ = ex.update(night: true, glare: 0) }
+expect("exposure: comes back, but not too far", abs(ex.bias - 0.7) < 0.01)
+expect("exposure: neutral by day", ex.update(night: false, glare: 0.2) == 0)
+expect("exposure: short while driving at night", ExposureControl.longest(night: true, speed: 10)! < 0.02)
+
+// ---- shape rules: the boxes from the night drive must go, ordinary ones must stay
+let phone = CGSize(width: 720, height: 1280)
+func odd(_ l: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double, conf: Double = 0.5, speed: Double? = nil, horizon: Double? = nil) -> Bool {
+    Plausibility.implausible(label: l, rect: CGRect(x: x, y: y, width: w, height: h), conf: conf, frame: phone, speed: speed, horizon: horizon)
+}
+expect("dashboard as car is dropped", odd("car", 0, 0.15, 1, 0.55, speed: 0.8))
+expect("dashboard as airplane is dropped", odd("airplane", 0, 0.48, 1, 0.23))
+expect("yellow sign as traffic light is dropped", odd("traffic light", 0.61, 0.39, 0.17, 0.087))
+expect("own bonnet while driving is dropped", odd("car", 0.1, 0.7, 0.8, 0.29, speed: 12))
+expect("airplane on the ground is dropped", odd("airplane", 0.3, 0.6, 0.2, 0.05, horizon: 0.45))
+expect("airplane in the sky stays", !odd("airplane", 0.3, 0.1, 0.2, 0.05, horizon: 0.45))
+expect("traffic light stays", !odd("traffic light", 0.6, 0.3, 0.05, 0.07))
+expect("car stays", !odd("car", 0.4, 0.5, 0.3, 0.12, speed: 12))
+expect("near car cut by one side stays", !odd("car", 0, 0.4, 0.7, 0.35))
+expect("close person stays", !odd("person", 0, 0, 1, 1))
+func hz(_ x: Double, _ y: Double, _ z: Double, _ col: Double = 0.5) -> Double? {
+    Plausibility.horizon(gx: x, gy: y, gz: z, x: col, focalPx: 1000, width: 720, height: 1280)
+}
+expect("horizon: upright phone → middle", abs(hz(0, -1, 0)! - 0.5) < 0.001)
+expect("horizon: camera looks down → higher in the picture", hz(0, -0.95, -0.3)! < 0.3)
+expect("horizon: camera looks up → lower in the picture", hz(0, -0.95, 0.3)! > 0.7)
+expect("horizon: unknown when the phone lies flat", hz(0, -0.1, -0.99) == nil)
 exit(failed ? 1 : 0)

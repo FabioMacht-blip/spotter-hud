@@ -369,6 +369,7 @@ enum PowerLevel: Int {
 final class SharedFlags {
     private let lock = NSLock()
     private var _ego: Double?
+    private var _gravity: (x: Double, y: Double, z: Double)?
     private var _hostScan = false
     private var _sendCrops = true
     private var _sirenUntil: Double = 0
@@ -385,6 +386,11 @@ final class SharedFlags {
     var egoSpeed: Double? {
         get { lock.lock(); defer { lock.unlock() }; return _ego }
         set { lock.lock(); _ego = newValue; lock.unlock() }
+    }
+    /// Direction of gravity in phone coordinates (for the horizon in the picture).
+    var gravity: (x: Double, y: Double, z: Double)? {
+        get { lock.lock(); defer { lock.unlock() }; return _gravity }
+        set { lock.lock(); _gravity = newValue; lock.unlock() }
     }
     var hostScan: Bool {
         get { lock.lock(); defer { lock.unlock() }; return _hostScan }
