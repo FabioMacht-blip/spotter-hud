@@ -90,11 +90,13 @@ final class ObjectTracker {
         var confPower = 1.0       // how sure the object finder really is: its confidence to this power (1 = as it says)
     }
     static let accurate = Tuning()
-    /// For the fast finder (YOLO26s).
+    /// For the fast finder (YOLO26s). Searched again when the app began to look at the whole picture more often (run 51169549581): 223.3
+    /// instead of 219.6 points, HOTA on the scenes only checked 47.9 instead of 46.5, vehicles there the same, people one point fewer.
+    /// The same search for YOLO26l gained 1.4 points, but none of it on the checked scenes, so `accurate` stays as it was.
     static let fast: Tuning = {
         var t = Tuning()
-        t.minHits = 4; t.personStart = 0.3; t.keepLost = 3; t.scaled = 1; t.firstConf = 0.4; t.confNoise = 1.5
-        t.colours = 0.1; t.slowdown = 0.8; t.sizeCoast = 0.5
+        t.personStart = 0.26; t.keepLost = 2; t.scaled = 1; t.firstConf = 0; t.confNoise = 1.5; t.agility = 0.8
+        t.colours = 0.5; t.sizeCoast = 0.5; t.steadyShow = 0.24; t.confPower = 1.05
         return t
     }()
     static var tuning = accurate
