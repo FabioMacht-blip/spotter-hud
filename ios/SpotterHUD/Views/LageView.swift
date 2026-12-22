@@ -123,6 +123,7 @@ struct PlanCanvas: View {
                 ray.addLine(to: CGPoint(x: c.x + sin(w) * reach, y: c.y - cos(w) * reach))
                 ctx.stroke(ray, with: .color(HUD.tint(b.kind)), lineWidth: 2)
             }
+            var marks: [(e: LageEntity, box: CGRect)] = []
             for e in picture.sorted.reversed() {
                 let p = at(e.north, e.east)
                 guard p.x > -20, p.x < size.width + 20, p.y > -20, p.y < size.height + 20 else { continue }
@@ -157,16 +158,33 @@ struct PlanCanvas: View {
                 if lockedId == e.id {
                     ctx.stroke(Path(CGRect(x: p.x - 12, y: p.y - 12, width: 24, height: 24)), with: .color(HUD.white), lineWidth: 1.2)
                 }
-                if big {
-                    ctx.draw(Text(e.code).font(HUD.mono(8, .semibold)).foregroundColor(e.inView ? HUD.white : HUD.dim),
-                             at: CGPoint(x: p.x + 14, y: p.y), anchor: .leading)
-                }
+                marks.append((e, CGRect(x: p.x - 8, y: p.y - 8, width: 16, height: 16)))
             }
+            if big { drawCodes(marks, ctx) }
             // The phone itself
             let own = Path(ellipseIn: CGRect(x: c.x - 5, y: c.y - 5, width: 10, height: 10))
             ctx.fill(own, with: .color(.black.opacity(0.6)))
             ctx.stroke(own, with: .color(HUD.own), lineWidth: 1.6)
             ctx.fill(Path(ellipseIn: CGRect(x: c.x - 1.5, y: c.y - 1.5, width: 3, height: 3)), with: .color(HUD.own))
+        }
+    }
+}
+
+private extension PlanCanvas {
+    /// The codes beside the symbols, nearest first; one that would cover something is left out (the list below has it).
+    func drawCodes(_ marks: [(e: LageEntity, box: CGRect)], _ ctx: GraphicsContext) {
+        var taken = marks.map { $0.box }
+        for (i, m) in marks.enumerated().reversed() {
+            let w = CGFloat(m.e.code.count) * 5 + 2, b = m.box
+            let spots = [CGPoint(x: b.maxX + 3, y: b.midY - 5), CGPoint(x: b.minX - 3 - w, y: b.midY - 5),
+                         CGPoint(x: b.maxX, y: b.minY - 9), CGPoint(x: b.maxX, y: b.maxY - 1)]
+            let free = spots.map { CGRect(origin: $0, size: CGSize(width: w, height: 10)) }.first { spot in
+                !taken.enumerated().contains { $0.offset != i && $0.element.intersects(spot) }
+            }
+            guard let spot = free else { continue }
+            taken.append(spot)
+            ctx.draw(Text(m.e.code).font(HUD.mono(8, .semibold)).foregroundColor(m.e.inView ? HUD.white : HUD.dim),
+                     at: CGPoint(x: spot.minX, y: spot.midY), anchor: .leading)
         }
     }
 }

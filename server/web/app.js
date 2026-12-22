@@ -201,8 +201,9 @@ function frame(buf) {
   if (first) drawWall();
 }
 const current = uid => { const d = S.tracks[uid]; return d && Date.now() - d.t < 1600 ? d.items : []; };
+const meet = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
 function drawBoxes(uid) {
-  const t = tiles[uid], seen = new Set();
+  const t = tiles[uid], seen = new Set(), {clientWidth: W, clientHeight: H} = t ? t.boxes.parentElement : {}, named = [];
   if (!t) return;
   for (const it of current(uid)) {
     seen.add(String(it.id));
@@ -210,8 +211,14 @@ function drawBoxes(uid) {
     const [x, y, w, hh] = it.box;
     b.className = `box ${it.kind}${y < .07 ? " low" : ""}${it.sure ? "" : " unsure"}`;
     Object.assign(b.style, {left: x * 100 + "%", top: y * 100 + "%", width: w * 100 + "%", height: hh * 100 + "%"});
-    b.firstChild.textContent = label(it.label) + (it.dist != null ? ` ${num(it.dist)} m` : "");
+    const text = label(it.label) + (it.dist != null ? ` ${num(it.dist)} m` : "");
+    b.firstChild.textContent = text;
+    named.push({tag: b.firstChild, at: [x * W, y * H - (y < .07 ? -4 : 22), text.length * 7 + 14, 20],
+      // Near and certain first; who has a label keeps it, so labels do not change hands all the time.
+      rank: (it.dist ?? 99) * (it.sure ? 1 : 2) * (b.firstChild.hidden ? 1.4 : 1)});
   }
+  const taken = [];         // a label that would lie on another one is left out: the plan and the list have it, too
+  for (const n of named.sort((a, b) => a.rank - b.rank)) if (!(n.tag.hidden = taken.some(a => meet(a, n.at)))) taken.push(n.at);
   for (const id of Object.keys(t.map)) if (!seen.has(id)) { t.map[id].remove(); delete t.map[id]; }
 }
 setInterval(() => { for (const id of Object.keys(tiles)) drawBoxes(id); drawInView(); drawPlan(); }, 1000);
@@ -248,13 +255,24 @@ function drawPlan() {
     const [x, y] = at(deg, R + 9);
     svg.append(s("text", {x, y: y + 3, "text-anchor": "middle"}, name));
   }
+  const marks = [];
   for (const it of list.sort((a, b) => a.t - b.t)) {
     const [x, y] = at(it.az, it.dist / range * R), gone = Date.now() - it.t > 1600;
     const cls = `e ${it.kind}${gone ? " gone" : it.sure ? "" : " unsure"}`, along = (it.sd || 0) / range * R;
     if (!gone && along > 3) svg.append(s("ellipse", {class: cls + " sd", cx: x, cy: y, rx: 3, ry: along, transform: `rotate(${it.az - heading} ${x} ${y})`}));
     const g = symbol(it.kind, x, y, 6, cls);
     g.append(s("title", {}, `${label(it.label)} ${it.code}: ${num(it.dist)} m, Richtung ${num(it.az)}°${gone ? ", zuletzt gesehen" : ""}`));
-    svg.append(g, s("text", {class: "code", x: x + 9, y: y + 3}, it.code.replace(/^\w+ 0*/, m => m[0])));
+    svg.append(g);
+    marks.push({x, y, dist: it.dist, code: it.code.replace(/^\w+ 0*/, m => m[0])});
+  }
+  const taken = marks.map(m => [m.x - 6, m.y - 6, 12, 12]);         // codes beside the symbols, never on top of something
+  for (const m of marks.sort((a, b) => a.dist - b.dist)) {
+    const w = m.code.length * 6 + 2, own = taken.findIndex(t => t[0] === m.x - 6 && t[1] === m.y - 6);
+    const spot = [[m.x + 8, m.y - 5], [m.x - 8 - w, m.y - 5], [m.x + 5, m.y - 15], [m.x + 5, m.y + 5]].map(([x, y]) => [x, y, w, 10])
+      .find(b => !taken.some((t, i) => i !== own && meet(t, b)));
+    if (!spot) continue;
+    taken.push(spot);
+    svg.append(s("text", {class: "code", x: spot[0] + 1, y: spot[1] + 8}, m.code));
   }
   svg.append(s("circle", {class: "own", cx: C, cy: D, r: 4.5}));
   const key = (kind, name) => { const i = s("svg", {viewBox: "0 0 16 16"}); i.append(symbol(kind, 8, 8, 6, "e " + kind)); return h("span", {}, i, name); };
