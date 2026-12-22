@@ -16,7 +16,8 @@ set("personStart", \.personStart); set("steadyShow", \.steadyShow); set("steadyH
 set("scaled", \.scaled); set("firstConf", \.firstConf); set("colours", \.colours)
 set("confNoise", \.confNoise); set("keepLost", \.keepLost); set("sameLook", \.sameLook); set("confPower", \.confPower)
 // In which order the phone looks at the whole picture (f), an enlarged part (l, c, r) or at something else (-), if all were recorded.
-let beat = Array(env["beat"] ?? "fcf-")
+// This is the order of the app (CameraPipeline.tiles) while people are in the picture.
+let beat = Array(env["beat"] ?? "fcf-fff-flf-fff-fcf-fff-frf-fff-")
 let parts: [Character: CGRect] = ["f": CGRect(x: 0, y: 0, width: 1, height: 1), "l": CGRect(x: 0, y: 0.22, width: 0.6, height: 0.6),
                                   "c": CGRect(x: 0.2, y: 0.22, width: 0.6, height: 0.6), "r": CGRect(x: 0.4, y: 0.22, width: 0.6, height: 0.6), "-": .zero]
 var before = 0.0

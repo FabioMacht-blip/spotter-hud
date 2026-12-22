@@ -215,6 +215,8 @@ if mode == "beats":
     # every frame is much better than both, except for far people in the street videos only checked. So round 2 asks how often the
     # zoom is worth its frame. Decided before the results: of the orders with a "-" the one with the most points, both finders
     # together, if neither MOT17 nor the street gets more than a point worse where it is only checked.
+    # Result (run 51168837494): "fff-" has the most points (450.9, before 441.1), but loses 6 of 100 people of the checked street
+    # videos with YOLO26l; the first one that keeps the rule is fcf-fff-flf-fff-fcf-fff-frf-fff- (444.0), so the app looks this way.
     tests = ["fcf-", "fff-", "fcf-fff-", "fcf-fff-fff-fff-", "flf-fff-frf-fff-", "fcf-fff-flf-fff-fcf-fff-frf-fff-", "flf-fff-fcf-fff-frf-fff-",
              "fcfc", "fffc", "fffffffc", "ffflfffr", "ffflfffcfffr", "ffff"]
     for b, res in zip(tests, runs([{"beat": b} for b in tests])):
@@ -266,7 +268,7 @@ else:
     line(f"middle: {points(res[0]):.2f} points", res[0])
     for x, v in zip(found, res[1:]):
         line(f"search {x['goal']:.2f}: {points(v):.2f} points", v)
-    line(f"app now: {points(now := runs([NOW])[0]):.2f} points", now)
+    line(f"app now: {points(now := runs([{}])[0]):.2f} points", now)
     print("MIDDLE", json.dumps(middle))
     for x in found:
         print(json.dumps(x))

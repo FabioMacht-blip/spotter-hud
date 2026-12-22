@@ -40,9 +40,13 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private var fast: (full: VNCoreMLRequest, tile: VNCoreMLRequest)?
     private var detectRequest: VNCoreMLRequest?
     private var tileRequest: VNCoreMLRequest?
-    /// Centre tile (normalized, top-left origin, 9:16 like the frame): far objects near the horizon
+    /// Zoom tile (normalized, top-left origin, 9:16 like the frame): far objects near the horizon
     /// are seen about 1.7 times larger here.
     static let tile = CGRect(x: 0.2, y: 0.22, width: 0.6, height: 0.6)
+    /// In every eighth frame the tile looks at the centre, the left, the centre, the right. Until December 2026 it stayed in the centre
+    /// and took every fourth frame. Of 13 orders tried on the same videos (tools/mot/score.py, mode "beats") this one found more people
+    /// with fewer wrong boxes and was the best that lost nobody far away in the videos only checked; it costs no extra computing.
+    static let tiles = [tile, CGRect(x: 0, y: 0.22, width: 0.6, height: 0.6), tile, CGRect(x: 0.4, y: 0.22, width: 0.6, height: 0.6)]
     private var detMsEMA: Double = 0
     /// Whole frame processing time (ms) – drives the automatic load control.
     private var frameMsEMA: Double = 0
@@ -493,8 +497,8 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         let wantFast = !flags.detectMax || autoFast || power.saving
         if wantFast != usingFast && (wantFast ? fast : accurate) != nil { selectModel() }
 
-        // 1. Exactly one big model run per frame, in turn: full frame on every second frame; in between
-        // the zoom tile or the zoom on a person. The Kalman filter carries the boxes in between.
+        // 1. Exactly one big model run per frame, in turn: the zoom on a person in every fourth frame, the zoom tile in every
+        // eighth, otherwise the full frame. The Kalman filter carries the boxes in between.
         let people = Array(tracker.tracks
             .filter { $0.kind == .person && $0.published && !$0.rejected && !$0.noPerson && !$0.duplicate && $0.misses <= 2 }
             .sorted { $0.area > $1.area }
@@ -509,7 +513,9 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         let doSceneLook = zoomSlot && sceneReq != nil && slotCount % (people.isEmpty ? (hint ? 1 : 2) : (hint ? 2 : 4)) == 0
         let doHand = zoomSlot && !doSceneLook && !people.isEmpty
         // Also when saving energy: it takes the place of a full-frame run, so it costs nothing extra.
-        let doTile = odd && !doHand && !doSceneLook && tileRequest != nil
+        let doTile = frameIndex % 8 == 1 && !doHand && !doSceneLook && tileRequest != nil
+        let tile = Self.tiles[(frameIndex / 8) % 4]
+        if doTile { tileRequest?.regionOfInterest = CGRect(x: tile.minX, y: 1 - tile.maxY, width: tile.width, height: tile.height) }
         let doFull = !odd || (!doHand && !doTile && !doSceneLook)
 
         // Apple's checks only when there is something for them to do.
@@ -568,12 +574,11 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
 
         let fullDets: [Detection] = Self.detections(fullReq?.results, calibrated: true)
         let tileDets: [Detection] = doTile ? Self.detections(tileReq?.results, calibrated: true).compactMap { d in
-            // Tile result → full-frame coordinates; boxes cut by the tile edge are left to the full frame.
-            let t = Self.tile
-            let r = CGRect(x: t.minX + d.rect.minX * t.width, y: t.minY + d.rect.minY * t.height,
-                           width: d.rect.width * t.width, height: d.rect.height * t.height)
+            // Tile result → full-frame coordinates; boxes cut by the tile edge are left to the full frame, unless the frame ends there, too.
+            let r = CGRect(x: tile.minX + d.rect.minX * tile.width, y: tile.minY + d.rect.minY * tile.height,
+                           width: d.rect.width * tile.width, height: d.rect.height * tile.height)
             let e: CGFloat = 0.008
-            if d.rect.minX < e || d.rect.minY < e || d.rect.maxX > 1 - e || d.rect.maxY > 1 - e { return nil }
+            if (d.rect.minX < e && tile.minX > 0) || d.rect.minY < e || (d.rect.maxX > 1 - e && tile.maxX < 0.999) || d.rect.maxY > 1 - e { return nil }
             return Detection(rect: r, label: d.label, conf: d.conf)
         } : []
         let all = ObjectTracker.merge(fullDets + tileDets).map { d -> Detection in
@@ -619,7 +624,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
 
         // 2. Tracking (accessories are attached to people afterwards)
         // Tracks outside the area that was searched this frame are only predicted, not counted as missed.
-        let coverage = doFull ? CGRect(x: 0, y: 0, width: 1, height: 1) : (doTile ? Self.tile : .zero)
+        let coverage = doFull ? CGRect(x: 0, y: 0, width: 1, height: 1) : (doTile ? tile : .zero)
         var snaps = tracker.update(all, time: ts, dt: dt, focalPx: focalPx,
                                    frameHeightPx: Double(height), frameWidthPx: Double(width),
                                    egoSpeed: flags.egoSpeed, coverage: coverage)

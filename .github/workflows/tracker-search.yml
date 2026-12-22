@@ -8,6 +8,10 @@
 # Round 2, decided before its results were known: YOLO26s (a quarter of YOLO26l's computing) becomes the fast finder in any case,
 # as it beat YOLO11s with the same settings (222.23 to 218.07). It becomes the only finder if it has at least 227.18 points here
 # (one less than YOLO26l) and is at most one point behind it on the scenes only checked: then the battery decides.
+# Result: YOLO26s 222.23 points, so YOLO26l stays the accurate finder.
+# Round 3, decided before its results were known: the app now looks in another order at the whole picture and at enlarged parts, which
+# the settings were not chosen for. The middle of the good settings is taken for a finder if it has at least one point more than "app now"
+# in the last job, and people and vehicles on the street videos only checked and HOTA on the MOT17 scenes only checked lose at most one point.
 name: Tracker search
 on:
   push:
@@ -16,14 +20,14 @@ on:
   workflow_dispatch:
 concurrency: {group: "tracker-search-${{ github.ref }}", cancel-in-progress: true}
 env:
-  SEEN_RUN: "51122986935"             # detections recorded by detector-bench.yml
+  SEEN_RUN: "51157124847"             # detections recorded by detector-bench.yml
 jobs:
   prepare:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions: {actions: read, contents: read}
     strategy:
-      matrix: {model: [yolo26s]}
+      matrix: {model: [yolo26l, yolo26s]}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -39,7 +43,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      matrix: {model: [yolo26s], n: [1, 2, 3, 4, 5, 6]}
+      matrix: {model: [yolo26l, yolo26s], n: [1, 2, 3, 4, 5, 6]}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -55,7 +59,7 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      matrix: {model: [yolo26s]}
+      matrix: {model: [yolo26l, yolo26s]}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -64,4 +68,4 @@ jobs:
         with: {pattern: "best-${{ matrix.model }}-*", path: found}
       - run: |
           tar xzf bench.tgz && python3 -m venv v && v/bin/pip install -q numpy scipy
-          v/bin/python tools/mot/score.py ./tracker data final found | tee "$GITHUB_STEP_SUMMARY"
+          model=${{ matrix.model == 'yolo26s' && 'fast' || 'accurate' }} v/bin/python tools/mot/score.py ./tracker data final found | tee "$GITHUB_STEP_SUMMARY"
