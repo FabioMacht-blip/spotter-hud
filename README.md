@@ -44,7 +44,7 @@ GPS, Tempo, Kompass, Akku, Temperatur          ├─ Wetter, Ort, Sonne, Tempol
 - Die Verfolger-Erkennung merkt sich Marke, Modell und Farbe nur im Arbeitsspeicher der laufenden Sitzung. Fahrzeuge werden nicht über Tage hinweg verfolgt.
 - Für den Himmel sendet der Server deine auf ca. 1 km gerundete Position an adsb.lol bzw. airplanes.live. Satellitenbahnen kommen von CelesTrak und werden lokal berechnet.
 - Sicherheits-Alarme entstehen auf dem Handy. An den PC geht davon eine kurze Textzeile mit Art, Uhrzeit und Position des Handys (z. B. „THREAT // POSSIBLE KNIFE“), die in der Alarmliste gespeichert wird. Bilder oder Beschreibungen von Personen werden nicht gespeichert und nicht an Claude gesendet. Ein „POSSIBLE WEAPON“ ist ein Hinweis zum Hinschauen, keine Feststellung.
-- **Livebild zum PC:** standardmäßig aus. Eingeschaltet sendet das Handy nur, solange in der Leitstelle die Live-Ansicht offen ist, und nur das bereits verpixelte Bild. Der Server hält es nur im Arbeitsspeicher und speichert es nie. Auf dem Handy steht dann „LIVE AN PC“. Die Verpixelung kann einzelne Köpfe oder Kennzeichen verfehlen.
+- **Livebild zum PC:** standardmäßig aus. Eingeschaltet sendet das Handy nur, solange in der Leitstelle die Live-Ansicht offen ist oder dort der Fehler-Wächter läuft, und nur das bereits verpixelte Bild. Der Server hält es nur im Arbeitsspeicher und speichert es nicht. Einzige Ausnahme: Du schaltest unter **Fehler** ausdrücklich **Fehlerbilder behalten** ein. Dann bleiben einzelne Bilder, auf denen etwas schiefging, höchstens 7 Tage auf dem PC; Köpfe und Kennzeichen werden darin noch einmal verpixelt. Auf dem Handy steht dann „LIVE AN PC“. Die Verpixelung kann einzelne Köpfe oder Kennzeichen verfehlen.
 - Die Suche in der Leitstelle gilt für Fahrzeuge und Objekte an einem Tag. Personen werden nur gezählt, Kennzeichen gibt es nicht.
 - Anmeldungen, Live-Zugriffe, bearbeitete Alarme, Exporte und Löschungen stehen in einem Protokoll. Nachträgliche Änderungen einzelner Einträge fallen auf.
 - Automatisches Löschen ist einstellbar (24 Stunden bis 30 Tage), steht am Anfang aber auf „Nie“. Für Videoaufnahmen nennt die [Orientierungshilfe der DSK](https://datenschutzkonferenz-online.de/media/oh/20200903_oh_vü_dsk.pdf) 72 Stunden als Richtwert.
@@ -128,9 +128,23 @@ Im Browser `http://localhost:8765` öffnen und mit dem Token anmelden (`start_pc
 
 - **Live:** Kamerabild mit Boxen und Zonen, Gerätedaten, Liste der Objekte, letzte Alarme und Tagesverlauf. Für das Bild am iPhone in den Einstellungen **Livebild an Leitstelle** einschalten, sonst siehst du nur Boxen und Daten.
 - **Alarme:** neu, in Bearbeitung, zurückgestellt, geschlossen (echter Alarm, Fehlalarm, Test), mit Notiz und Export als CSV-Tabelle. Gleiche Meldungen kurz hintereinander werden zusammengefasst.
+- **Fehler:** der Fehler-Wächter (siehe unten) und was er heute notiert hat, zum Bestätigen mit „Stimmt“ oder „Stimmt nicht“.
 - **Suche:** Fahrzeuge und Objekte eines Tages nach Klasse, Farbe, Uhrzeit, Marke und Modell.
 - **Auswertung:** Zahlen pro Stunde, Fahrzeugklassen, Alarmarten, Anteil der Fehlalarme.
 - **System:** Geräte, Speicher, automatisches Löschen, Protokoll.
+
+### Fehler-Wächter
+
+Zwei viel größere Modelle auf dem PC (YOLO26x und RT-DETR-x) sehen das Livebild mit an und vergleichen es mit dem, was das iPhone anzeigt. Fällt ihnen über mehrere Bilder dasselbe auf, notieren sie es: Person oder Fahrzeug übersehen, Rahmen im Leeren, verwechselt, doppelt, Rahmen sitzt falsch, Waffe gemeldet, wo nur ein Handy zu sehen ist, Kennzeichen noch lesbar.
+
+- **Einschalten:** in der Leitstelle unter **Fehler**. Am iPhone muss **Livebild an Leitstelle** an sein. Er braucht die Python-Umgebung des Nachttrainings (`training/venv`) und die Modelle in `training/watch/models`.
+- **Protokoll:** `server/data/fehlerbericht.md` fasst die letzten sieben Tage zusammen (Art, Größe, Licht, Dauer) und ist als Vorlage für die nächste Verbesserung gedacht.
+- **Er kann irren.** Er ist eine zweite Meinung, kein Maßstab. Das Nachttraining lernt deshalb weiter nur aus Angaben von Menschen, nie direkt aus seinen Funden. „Stimmt nicht“ macht ihn strenger.
+- **Gemessen** an 14 öffentlichen Videoausschnitten mit dichtem Fußgängerverkehr (MOT17, von Menschen beschriftet, `tools/watch/video.py`): Von 39 Meldungen „Person übersehen“ waren 32 richtig, auf den sechs Ausschnitten, die nicht zum Einstellen dienten, 6 von 6. Von den länger dauernden Aussetzern bemerkt er dort aber nur etwa jeden vierzehnten; die übrigen sind meist kleine, halb verdeckte Menschen, bei denen auch die großen Modelle unsicher sind. Keine Meldung heißt also nicht, dass alles stimmt.
+
+### Anzeige der Agenten
+
+`agenten.cmd` doppelklicken: Ein Fenster zeigt, welcher Spezialist gerade lernt, wie weit er ist, was der Prüfer gemessen hat und was der Wächter gefunden hat. Es liest nur mit; Schließen beendet nichts.
 
 ## 5. App benutzen
 

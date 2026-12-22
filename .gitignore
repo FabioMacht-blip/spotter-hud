@@ -16,3 +16,4 @@ house/out/
 house/my_*.json
 house/private/
 .claude/
+/training/

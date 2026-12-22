@@ -11,6 +11,7 @@ Nobody is recognised here, and a kept picture gets every head and plate masked o
 import base64
 import io
 import json
+import math
 import os
 import struct
 import sys
@@ -21,11 +22,19 @@ VEHICLES = {"car": "car", "truck": "car", "bus": "car", "train": "car", "motorcy
 # Harmless things that the phone has taken for weapons before (names of the big model).
 HARMLESS = {"cell phone", "remote", "bottle", "cup", "book", "umbrella", "hair drier", "toothbrush", "mouse", "keyboard", "laptop",
             "handbag", "backpack", "banana", "wine glass", "tennis racket", "skateboard", "tie", "spoon", "fork", "teddy bear"}
-SURE = .60            # the big models are this sure that something is there: the phone should have seen it
-NOTHING = .10         # ... and not even this sure: there is nothing
 HIGH, SIDE = 40, 14   # smaller things (points in the live picture) are not held against the phone
-HITS, STAY = 3, 1.5   # pictures in a row, and seconds, before something counts as a mistake
 QUIET = 12.0          # seconds until the same mistake in the same place is noted again
+# How likely a suspicion is right, given how sure the two big models are: offset, first model, second model (log odds). MISSED is fitted on
+# the practice scenes of tools/watch/video.py, FALSE with tools/watch/measure.py, both against what people have marked.
+MISSED, FALSE = (1.12, .65, .76), (-1.67, .24, -.87)
+BEFORE = {"missed": -1.0, "false": -1.6}      # and before looking at all: most suspicions are none
+# Looks a moment apart are no independent witnesses, so each one counts only in part. Noted from this log odds on, after so many looks.
+PART, ENOUGH, LOOKS = .5, 2.8, 3
+# The look back: if the phone itself shows somebody in this place right after, there was somebody even where the big models were unsure
+# (from FAINT on). That it showed somebody there before has not helped in the measurement.
+FAINT, EARLIER, LATER = .15, 0., 1.5
+# "There is nothing" is said later and only when no big model ever saw anything at this frame of the phone, not even faintly.
+NOTHING, LOOKS_FALSE = .3, 3
 
 
 def sort_of(label, kind=None):
@@ -46,91 +55,122 @@ def inside(a, b):
     return max(0., w) * max(0., h) / max(1e-9, a[2] * a[3])
 
 
-def compare(items, judges, W, H, exact=True, strict=None):
-    """What the phone showed against what each big model sees in the same picture. Returns suspicions, one picture only.
+def touch(a, b, near=.3):
+    return overlap(a, b) >= near or inside(a, b) > .7 or inside(b, a) > .7
+
+
+def odds(c):
+    return math.log(max(c, .03) / (1 - min(c, .97)))
+
+
+def opinion(weights, seen):
+    """Log odds that the suspicion is right, from what each big model says."""
+    a, b = (seen[0], seen[1]) if len(seen) > 1 else (seen[0], seen[0])
+    return weights[0] + weights[1] * odds(a) + weights[2] * odds(b)
+
+
+def compare(items, judges, W, H, exact=True):
+    """What the phone showed against what each big model sees in the same picture. Returns suspicions, one picture only: Memory decides.
     items: [{kind, label, conf, sure, box}], judges: one list [(label, conf, box)] per big model, boxes 0…1 from the top left."""
-    strict = strict or {}
-    need = lambda k: min(.92, SURE + strict.get(k, 0))
     phone = [(sort_of(i["label"], i["kind"]), i) for i in items]
     phone = [(s, i) for s, i in phone if s]
     near = .3 if exact else .1                      # an older app sends its boxes a moment before or after the picture
-    touch = lambda a, b: overlap(a, b) >= near or inside(a, b) > .7 or inside(b, a) > .7
-    first, others, out = judges[0], judges[1:], []
-    for label, conf, box in first:
-        sort = sort_of(label)
-        if not sort or box[3] * H < HIGH or box[2] * W < SIDE:
-            continue
-        # Every big model must see it. The lowest opinion counts.
-        agree = min([conf] + [max([c for l, c, b in o if sort_of(l) == sort and overlap(b, box) >= .5], default=0.) for o in others])
-        # A thing cut off by the edge of the picture is not held against the phone.
-        cut = min(box[0], box[1], 1 - box[0] - box[2], 1 - box[1] - box[3]) < .004 and (box[2] * W < 60 or box[3] * H < 90)
-        same = [i for s, i in phone if s == sort and touch(i["box"], box)]
-        if not same and not cut:
-            other = [i for s, i in phone if s != sort and overlap(i["box"], box) >= .5 and i.get("sure")]
-            kind = "mixup" if other else "missed"
-            if agree >= need(kind):
-                # Many people close together: the phone may show one of them, which is no mistake worth a note.
-                out.append({"kind": kind, "label": label, "was": other[0]["label"] if other else "", "conf": agree, "box": box})
-        elif exact and same and agree >= need("shifted"):
-            best = max(same, key=lambda i: overlap(i["box"], box))
-            if overlap(best["box"], box) < .4 and not any(overlap(best["box"], b) >= .6 for l, c, b in first if c >= .3):
-                out.append({"kind": "shifted", "label": label, "was": "", "conf": agree, "box": box})
+    best = lambda o, sort, box, least: max((c for l, c, b in o if sort_of(l) == sort and overlap(b, box) >= least), default=0.)
+    out, taken = [], []
+    for o in judges:
+        for label, conf, box in sorted(o, key=lambda x: -x[1]):
+            sort = sort_of(label)
+            if not sort or conf < FAINT or box[3] * H < HIGH or box[2] * W < SIDE or any(s == sort and overlap(b, box) >= .5 for s, b in taken):
+                continue
+            taken.append((sort, box))
+            # A thing cut off by the edge of the picture is not held against the phone.
+            cut = min(box[0], box[1], 1 - box[0] - box[2], 1 - box[1] - box[3]) < .004 and (box[2] * W < 60 or box[3] * H < 90)
+            seen = [best(j, sort, box, .5) for j in judges]
+            same = [i for s, i in phone if s == sort and touch(i["box"], box, near)]
+            if not same and not cut:
+                other = [i for s, i in phone if s != sort and overlap(i["box"], box) >= .5 and i.get("sure")]
+                out.append({"kind": "mixup" if other else "missed", "label": label, "was": other[0]["label"] if other else "", "odds": opinion(MISSED, seen), "box": box})
+            elif exact and same and min(seen) >= .6:
+                near_by = max(same, key=lambda i: overlap(i["box"], box))
+                if overlap(near_by["box"], box) < .4 and not any(overlap(near_by["box"], b) >= .6 for l, c, b in o if c >= .3):
+                    out.append({"kind": "shifted", "label": label, "was": "", "odds": .5, "box": box})
     for s, i in phone:
         if not i.get("sure") or i["box"][3] * H < HIGH or i["box"][2] * W < SIDE:
             continue
-        seen = max((c for o in judges for l, c, b in o if sort_of(l) and touch(b, i["box"])), default=0.)
-        if seen < NOTHING - strict.get("false", 0) / 5:
-            what = max(((c, l) for l, c, b in first if not sort_of(l) and overlap(b, i["box"]) >= .4 and c >= .4), default=(0, ""))[1]
-            out.append({"kind": "false", "label": i["label"], "was": what, "conf": 1 - seen, "box": i["box"]})
+        seen = [max((c for l, c, b in j if sort_of(l) and touch(b, i["box"], near)), default=0.) for j in judges]
+        if max(seen) < NOTHING:
+            what = max(((c, l) for l, c, b in judges[0] if not sort_of(l) and overlap(b, i["box"]) >= .4 and c >= .4), default=(0, ""))[1]
+            out.append({"kind": "false", "label": i["label"], "was": what, "odds": opinion(FALSE, seen) - .93 * odds(i.get("conf") or .5) + (.7 if what else 0), "box": i["box"], "id": i.get("id")})
     for k, (s, i) in enumerate(phone):
         for s2, j in phone[k + 1:]:
             if s == s2 and overlap(i["box"], j["box"]) >= .6:
-                real = sum(c >= .3 and overlap(b, i["box"]) >= .5 for l, c, b in first if sort_of(l) == s)
-                if real <= 1:
-                    out.append({"kind": "double", "label": i["label"], "was": "", "conf": .8, "box": i["box"]})
+                if sum(c >= .3 and overlap(b, i["box"]) >= .5 for l, c, b in judges[0] if sort_of(l) == s) <= 1:
+                    out.append({"kind": "double", "label": i["label"], "was": "", "odds": .5, "box": i["box"]})
     return out
 
 
-def arms(alarms, judges, strict=None):
+def backed(items, judges):
+    """The phone's frames at which a big model sees the same sort of thing: these are real, whatever later pictures say."""
+    return {i.get("id") for i in items if i.get("id") is not None and any(
+        c >= NOTHING and sort_of(l) == sort_of(i["label"], i["kind"]) and overlap(b, i["box"]) >= .4 for j in judges for l, c, b in j)}
+
+
+def arms(alarms, judges):
     """The phone says "possible weapon": what does the big model see there?"""
     out = []
     for a in alarms:
         x, y, w, h = a["box"]
         around = (x - w * .3, y - h * .3, w * 1.6, h * 1.6)
-        seen = [(c, l) for l, c, b in judges[0] if l in HARMLESS and c >= .45 + (strict or {}).get("weapon", 0)
+        seen = [(c, l) for l, c, b in judges[0] if l in HARMLESS and c >= .45
                 and overlap(b, a["box"]) >= .25 or l in HARMLESS and c >= .6 and inside(b, around) > .8 and inside(a["box"], b) > .5]
         if seen and not any(l == "knife" and c >= .3 and overlap(b, a["box"]) >= .2 for l, c, b in judges[0]):
-            out.append({"kind": "weapon", "label": a["label"], "was": max(seen)[1], "conf": max(seen)[0], "box": a["box"]})
+            out.append({"kind": "weapon", "label": a["label"], "was": max(seen)[1], "odds": odds(max(seen)[0]), "box": a["box"]})
     return out
 
 
 class Memory:
-    """A suspicion becomes a mistake when it stays: one bad picture is no mistake, and the big models blink, too."""
+    """A suspicion becomes a mistake when enough speaks for it over time (Wald's sequential test, as in the app): one bad picture is no
+    mistake, and the big models blink, too."""
 
-    def __init__(self):
-        self.open = []
+    def __init__(self, part=PART, enough=ENOUGH, looks=LOOKS, earlier=EARLIER, later=LATER, looks_false=LOOKS_FALSE):
+        self.real, self.looks_false = {}, looks_false
+        self.open, self.shown, self.part, self.enough, self.looks, self.earlier, self.later = [], [], part, enough, looks, earlier, later
 
-    def look(self, suspicions, t):
-        new = []
+    def look(self, suspicions, t, strict=None, items=(), real=()):
+        """items: what the phone shows right now, for the look back; real: the ids of those that a big model sees, too."""
+        self.real = {i: at for i, at in self.real.items() if t - at < 30} | {i: t for i in real}
+        suspicions = [s for s in suspicions if s["kind"] != "false" or s.get("id") not in self.real]
+        new, phone = [], [(sort_of(i["label"], i["kind"]), i["box"]) for i in items]
+        showed = lambda rows, sort, box: any(s == sort and overlap(b, box) >= .3 for s, b in rows)
         for s in suspicions:
-            old = next((o for o in self.open if o["kind"] == s["kind"] and o["label"] == s["label"] and overlap(o["box"], s["box"]) >= .25), None)
+            sort = sort_of(s["label"])
+            old = max((o for o in self.open if o["kind"] == s["kind"] and sort_of(o["label"]) == sort and o.get("t") != t and overlap(o["box"], s["box"]) >= .3),
+                      key=lambda o: overlap(o["box"], s["box"]), default=None)      # in a crowd: the best match, one for each
+            start = BEFORE.get(s["kind"], 0.)
             if old is None:
-                old = {"kind": s["kind"], "label": s["label"], "since": t, "hits": 0, "misses": 0, "noted": False, "confs": []}
+                before = s["kind"] == "missed" and any(showed(rows, sort, s["box"]) for _, rows in self.shown)
+                old = {"kind": s["kind"], "label": s["label"], "since": t, "looks": 0, "noted": False, "sum": start + (self.earlier if before else 0)}
                 self.open.append(old)
-            elif old.get("t") == t:
-                continue
             old.update(box=s["box"], t=t, was=s["was"] or old.get("was", ""))
-            old["hits"], old["misses"] = old["hits"] + 1, 0
-            old["confs"].append(s["conf"])
-            if not old["noted"] and old["hits"] >= HITS and t - old["since"] >= STAY:
-                old["noted"] = True
-                new.append({k: old[k] for k in ("kind", "label", "was", "box")} | {"conf": round(sum(old["confs"]) / len(old["confs"]), 2),
-                                                                                   "seconds": round(t - old["since"], 1)})
+            old["looks"] += 1
+            old["sum"] = min(4., max(-2., old["sum"] + self.part * (s["odds"] - start)))
+            self.note(old, strict, new)
         for o in self.open:
             if o["t"] != t:
-                o["misses"] += 1
-        self.open = [o for o in self.open if (t - o["t"] < QUIET if o["noted"] else o["misses"] < 2 and t - o["t"] < 4)]
+                if o["kind"] == "missed" and not o.get("back") and showed(phone, sort_of(o["label"]), o["box"]):
+                    o["back"] = True                # there they are again
+                    o["sum"] = min(4., o["sum"] + self.later)
+                    self.note(o, strict, new, late=True)
+                o["sum"] -= .5                      # the phone has it right again, or the big models no longer see it either
+        self.open = [o for o in self.open if (t - o["t"] < QUIET if o["noted"] else t - o["t"] < 1.7)]
+        self.shown = [(at, rows) for at, rows in self.shown if t - at < 2.5] + [(t, phone)]
         return new
+
+    def note(self, o, strict, new, late=False):
+        # Said with half the log odds: about four of five are right in the measurement, not 95 of 100.
+        if not o["noted"] and o["looks"] >= (self.looks_false if o["kind"] == "false" else self.looks) and o["sum"] >= self.enough + 4 * (strict or {}).get(o["kind"], 0):
+            o["noted"] = True
+            new.append({k: o[k] for k in ("kind", "label", "was", "box")} | {"conf": round(1 / (1 + math.exp(-o["sum"] / 2)), 2), "seconds": round(o["t"] - o["since"], 1), "late": late})
 
 
 BANDS = ((1, 2), (3, 4), (5, 6), (7, 9), (10, 13), (14, 18), (19, 26), (27, 40))
@@ -165,14 +205,16 @@ class Eyes:
             torch.batch_norm = lambda *a, _old=torch.batch_norm: torch.native_batch_norm(*a[:-1])[0] if a[0].is_cuda else _old(*a)
         from ultralytics import RTDETR, YOLO
         self.device = 0 if torch.cuda.is_available() else "cpu"
-        self.big = [(YOLO(str(folder / "yolo26x.pt")), 1024)]
+        # Looking at 1536 points, more than the picture has, is what makes the difference: in the hardest test video this model then
+        # sees 215 instead of 18 of the 338 people that the phone missed (tools/watch/video.py).
+        self.big = [(YOLO(str(folder / "yolo26x.pt")), 1536)]
         if (folder / "rtdetr-x.pt").exists():
             self.big.append((RTDETR(str(folder / "rtdetr-x.pt")), 640))
         own = Path(__file__).resolve().parent.parent / "tools/models/plates.pt"
         self.plates = YOLO(str(own)) if own.exists() else None
 
     def _run(self, net, pic, size, conf):
-        r = net.predict(pic, imgsz=size, conf=conf, iou=.5, device=self.device, verbose=False, max_det=100)[0]
+        r = net.predict(pic, imgsz=size, conf=conf, iou=.5, device=self.device, verbose=False, max_det=100, quantize=16 if self.device != "cpu" else 32)[0]
         return [(r.names[int(c)], q, (x - w / 2, y - h / 2, w, h)) for (x, y, w, h), q, c in
                 zip(r.boxes.xywhn.tolist(), r.boxes.conf.tolist(), r.boxes.cls.tolist())]
 
@@ -196,7 +238,7 @@ class Eyes:
                     continue
                 part = crop[int(max(0, b) * ch):int((b + ph) * ch) + 1, int(max(0, a) * cw):int((a + pw) * cw) + 1]
                 if part.size and readable(cv2.cvtColor(part, cv2.COLOR_BGR2GRAY)) > 0:
-                    out.append({"kind": "plate", "label": "plate", "was": "", "conf": q,
+                    out.append({"kind": "plate", "label": "plate", "was": "", "odds": odds(q),
                                 "box": ((x0 + a * cw) / W, (y0 + b * ch) / H, pw * cw / W, ph * ch / H)})
         return out
 
@@ -233,7 +275,7 @@ def main():
     say = lambda d: (answers.write(json.dumps(d) + "\n"), answers.flush())
     import cv2
     import numpy as np
-    eyes, memory = Eyes(Path(sys.argv[1])), {}
+    eyes, memory, last = Eyes(Path(sys.argv[1])), {}, {}
     say({"ready": True, "card": str(eyes.device) != "cpu", "models": len(eyes.big)})
     source = sys.stdin.buffer
     while True:
@@ -251,8 +293,8 @@ def main():
         judges, strict = eyes.look(pic), job.get("strict") or {}
         cars = [j for j in judges[0] if VEHICLES.get(j[0]) == "car" and j[1] >= .4]
         plates = eyes.open_plates(pic, cars) if eyes.plates and cars else []
-        doubts = compare(job["items"], judges, W, H, job["exact"], strict) + arms(job.get("arms") or [], judges, strict) + plates
-        found = memory.setdefault(job["uid"], Memory()).look(doubts, job["t"])
+        doubts = compare(job["items"], judges, W, H, job["exact"]) + arms(job.get("arms") or [], judges) + plates
+        found = memory.setdefault(job["uid"], Memory()).look(doubts, job["t"], strict, job["items"], backed(job["items"], judges))
         if found:
             gray = cv2.cvtColor(pic, cv2.COLOR_BGR2GRAY)
             seen = {"light": round(float(gray.mean()) / 255, 2), "sharp": round(float(cv2.Laplacian(cv2.resize(gray, (320, 320 * H // W)), cv2.CV_32F).var()), 0),
@@ -260,7 +302,12 @@ def main():
             for f in found:
                 f.update(seen, px=[round(f["box"][2] * W), round(f["box"][3] * H)], box=[round(v, 4) for v in f["box"]])
             if job.get("picture"):
-                found[0]["jpeg"] = safe_picture(pic, judges, found, plates)
+                now = [f for f in found if not f["late"]]
+                if now:
+                    now[0]["jpeg"] = safe_picture(pic, judges, now, plates)
+                elif job["uid"] in last:            # noticed when looking back: the picture before this one shows it
+                    found[0]["jpeg"] = safe_picture(*last[job["uid"]][:2], found, last[job["uid"]][2])
+        last[job["uid"]] = (pic, judges, plates)    # in memory only
         say({"uid": job["uid"], "found": found, "ms": round((time.time() - start) * 1000), "doubts": len(doubts)})
 
 
