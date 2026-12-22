@@ -115,8 +115,8 @@ Ohne Handy testen:
 Die `.ipa` wird kostenlos auf einem Mac-Server von GitHub gebaut:
 
 1. Dieses Projekt in ein GitHub-Repository hochladen.
-2. Unter **Actions → iOS build (unsigned IPA)** startet der Build bei jedem Push automatisch, oder du startest ihn mit **Run workflow**. Er lädt dabei das YOLO11s-Modell und wandelt es für Core ML um.
-3. Nach ca. 10–15 Minuten unter dem Lauf das Artefakt **SpotterHUD-ipa** herunterladen und entpacken.
+2. Unter **Actions → iOS build (unsigned IPA)** startet der Build bei jedem Push automatisch, oder du startest ihn mit **Run workflow**. Er lädt dabei die Modelle und wandelt sie für Core ML um.
+3. Danach unter dem Lauf eines der Artefakte **SpotterHUD-ipa-…** herunterladen und entpacken. Gebaut wird auf drei Arten von Macs, weil oft nicht jede frei ist; alle Dateien sind gleichwertig.
 4. `SpotterHUD.ipa` mit **Sideloadly** und deiner Apple-ID aufs iPhone spielen. Mit einer kostenlosen Apple-ID läuft die App 7 Tage und muss dann neu signiert werden.
 5. Auf dem iPhone den Entwicklermodus aktivieren und dem Entwickler vertrauen (Einstellungen → Allgemein → VPN & Geräteverwaltung).
 
@@ -155,7 +155,8 @@ server/     server.py (WebSocket-Server), console.py und web/ (Leitstelle), moni
             db.py (SQLite), config.py
 ios/        SpotterHUD/ (Swift-Quellcode), project.yml (XcodeGen)
 .github/    workflows/ios.yml (baut die .ipa)
-tools/      fake_phone.py (simuliert die App)
+tools/      fake_phone.py (simuliert die App), Trainings- und Messprogramme für Modelle, Tracker und Entfernungen
+house/      Hausmodell (Simulation)
 ```
 
 ## Bausteine und Lizenzen
@@ -183,7 +184,7 @@ Ein Treffer wird erst angezeigt, wenn er mehrere Bilder lang stabil ist und best
 - Seltene Klassen wie Zug brauchen eine deutlich höhere Sicherheit.
 - Sagt Claude später „kein Fahrzeug“, verschwindet die Box.
 - Sicherheits-Alarme brauchen den Wachmodus (Handy steht still) und müssen mehrere Sekunden bestehen. Mit „Strenge Alarm-Prüfung“ (Standard: an) dauert jede Bestätigung etwa 1,5-mal so lange.
-- Waffen: Jede bestätigte Person wird zusätzlich vergrößert untersucht (eigenes Modell mit mehreren Namen je Waffe plus YOLO11s). Eine Waffe muss über 1,5 s in mindestens 60 % der Prüfungen nahe einer Hand erkannt werden. Wird an derselben Stelle mindestens genauso oft etwas Harmloses gesehen (Handy, Geldbörse, Fernbedienung …), gewinnt das Harmlose. Dann bekommt die Person ein rotes Gefahrenfeld mit „THREAT // POSSIBLE …“, und das Handy vibriert. Das ist immer ein Hinweis zum Hinschauen, keine Feststellung.
+- Waffen: Jede bestätigte Person wird zusätzlich vergrößert untersucht, mit einem eigenen Modell mit mehreren Namen je Waffe. Jeder Blick zählt als Hinweis dafür oder dagegen, je nachdem, wie oft so ein Ergebnis mit und ohne Waffe vorkommt (sequenzieller Test nach Wald, gemessen auf freien Bildern mit `tools/weapons`). Erst wenn mehrere Blicke zusammen reichen, bekommt die Person ein rotes Gefahrenfeld mit „THREAT // POSSIBLE …“, und das Handy vibriert. Das ist immer ein Hinweis zum Hinschauen, keine Feststellung.
 - Ein Sturz zählt nur, wenn die Person vorher aufrecht war, innerhalb von 1,5 s kippt und mindestens 2 s liegen bleibt.
 - „NO TRANSPONDER“ erscheint erst, wenn ein erkanntes Flugzeug über 5 s keinem ADS-B-Flugzeug in der Nähe zugeordnet werden kann. Kleine Flugzeuge, Segelflieger und Drohnen senden oft kein ADS-B; das ist also kein Beweis für etwas Ungewöhnliches.
 
@@ -192,6 +193,21 @@ Ein Treffer wird erst angezeigt, wenn er mehrere Bilder lang stabil ist und best
 Mit `tools/train_weapons.ipynb` lässt sich in Google Colab kostenlos ein eigenes Waffenmodell trainieren (YOLO11s auf Open Images V7: Pistolen, Gewehre, Messer … plus harmlose Verwechslungs-Kandidaten wie Handys). Das Notebook öffnen über
 `https://colab.research.google.com/github/FabioMacht-blip/spotter-hud/blob/main/tools/train_weapons.ipynb`.
 Die fertige `weapons.pt` als Release mit dem Tag `weapon-model` hochladen und den Build neu starten; dann steht unten rechts `+WPN`. Daten: Open Images V7, Annotationen CC BY 4.0.
+
+## Gemessen statt geschätzt
+
+Einstellungen werden auf zwei verschiedenen Sammlungen gewählt und auf Szenen geprüft, die dabei nie benutzt wurden (`tools/mot/score.py`, läuft bei jeder Änderung am Tracker auf GitHub). Stand Dezember 2026, vorher → jetzt:
+
+| Nur zum Prüfen, nie zum Einstellen benutzt | vorher | jetzt |
+|---|---|---|
+| MOT17: Gesamtnote HOTA (Finden und Wiedererkennen) | 42,8 | 44,2 |
+| MOT17: falsche Rahmen | 25,2 % | 22,4 % |
+| Straßenvideos: falsche Personen-Rahmen | 6,9 % | 5,7 % |
+| Straßenvideos: falsche Fahrzeug-Rahmen | 8,3 % | 6,1 % |
+| KITTI: Entfernung zu Personen in 15–30 m, mittlerer Fehler | 5,5 % | 4,6 % |
+| KITTI: Entfernung zu Lkw in 3–15 m, mittlerer Fehler | 11,9 % | 3,7 % |
+
+Ideen aus öffentlichen Arbeiten: [ByteTrack](https://arxiv.org/abs/2110.06864), [BoT-SORT](https://arxiv.org/abs/2206.14651), [Deep OC-SORT](https://arxiv.org/abs/2302.11813), [HOTA](https://arxiv.org/abs/2009.07736). Prüfdaten: [MOT17](https://motchallenge.net/data/MOT17/) und [KITTI](https://www.cvlibs.net/datasets/kitti/) (beide CC BY-NC-SA 3.0, nur zum Messen benutzt, nichts davon steckt in der App), Straßenvideos von Wikimedia Commons.
 
 ## Testmodus: wie zuverlässig sind die Alarme?
 
