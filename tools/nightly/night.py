@@ -19,6 +19,7 @@ import shutil
 import sys
 import time
 import urllib.request
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -48,7 +49,10 @@ FALSE = (.01, .03, .05) if subject == "weapons" else (.02, .05, .1)             
 FRESH = 60 if small else 3000 if subject == "objects" else 5000               # new pictures per night, half of them look-alikes
 KEEP = 60 if small else 6000                # pictures to learn from
 CHECK = 60 if small else 1000 if subject == "objects" else 1500
-DEVICE = os.environ.get("DEVICE", "cpu")    # "0" = the graphics card of a PC
+DEVICE = os.environ.get("DEVICE", "cpu")    # "0" = the graphics card of a PC; it learns about 20 times as fast, so it needs
+MORE = int(os.environ.get("MORE", 1))       # this many times as many pictures, or it would learn a few by heart
+STORE = os.environ.get("PICTURES")          # keeps the pictures for the next nights, as long as there is room on the disk
+if not small: FRESH, KEEP = FRESH * MORE, KEEP * MORE
 SURE, TINY = .25, 8                         # counts as found; smaller faces (points in the picture) are not worth arguing about
 
 
@@ -68,7 +72,11 @@ def prepare(ids, boxes, folder, negative):
     def one(key):
         for _ in range(3):
             try:
-                im = Image.open(io.BytesIO(urllib.request.urlopen(f"https://open-images-dataset.s3.amazonaws.com/{key}.jpg", timeout=20).read())).convert("RGB")
+                kept = Path(STORE or ".") / f"{key}.jpg"
+                raw = kept.read_bytes() if STORE and kept.exists() else urllib.request.urlopen(f"https://open-images-dataset.s3.amazonaws.com/{key}.jpg", timeout=20).read()
+                im = Image.open(io.BytesIO(raw)).convert("RGB")
+                if STORE and not kept.exists() and shutil.disk_usage(STORE).free > 50e9:
+                    kept.parent.mkdir(parents=True, exist_ok=True); kept.write_bytes(raw)
                 break
             except Exception:
                 im = None
@@ -216,7 +224,7 @@ learn = (bad[:KEEP // 2] + again)[:KEEP * 2 // 3]
 learn += random.Random(night).sample(good, min(len(good), max(KEEP // 10, len(learn))))
 random.Random(night).shuffle(learn)
 for k, r in enumerate(learn):
-    part = "val" if k % 20 == 0 else "train"
+    part = "val" if k == 0 or zlib.crc32(r["id"].encode()) % 20 == 0 else "train"        # all cuts of a picture on the same side
     for kind in ("images", "labels"):
         (work / "data" / kind / part).mkdir(parents=True, exist_ok=True)
     name = Path(r["file"]).stem
@@ -224,8 +232,9 @@ for k, r in enumerate(learn):
     (work / "data/labels" / part / f"{name}.txt").write_text("\n".join(f"{c} {x + w / 2:.5f} {y + h / 2:.5f} {w:.5f} {h:.5f}" for c, x, y, w, h in r["items"]))
 (work / "data/data.yaml").write_text(json.dumps({"path": str((work / "data").resolve()), "train": "images/train", "val": "images/val", "names": dict(enumerate(NAMES))}))
 net = YOLO(BASE if first else model)
-# Small steps: it already knows a lot, and the usual big first steps (warmup_bias_lr) would shake a finished model. Strong changes of size and brightness, because the app sees things far away and at night.
-net.train(data=str(work / "data/data.yaml"), **({"epochs": 1} if small else {"time": hours}), imgsz=SIZE, batch=32, device=DEVICE, workers=4, optimizer="SGD",
+# Small steps: it already knows a lot, and the usual big first steps (warmup_bias_lr) would shake a finished model.
+# Strong changes of size and brightness, because the app sees things far away and at night.
+net.train(data=str(work / "data/data.yaml"), **({"epochs": 1} if small else {"time": hours}), imgsz=SIZE, batch=16 if subject == "objects" else 32, device=DEVICE, workers=4, optimizer="SGD",
           lr0=.01 if first else .002, warmup_epochs=.5, warmup_bias_lr=.1 if first else 0, scale=.8, degrees=10, hsv_v=.6, mosaic=.6, close_mosaic=1, cache=False,
           project=str((work / "runs").resolve()), name="n", exist_ok=True, plots=False)
 new = Path(net.trainer.best)

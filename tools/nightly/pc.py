@@ -5,6 +5,7 @@
 project's own runs on GitHub (needs the program `gh`, signed in, and GH_REPO=owner/name outside of a checkout); only files made by
 its own branches, because a model file can contain a program. Night.py runs inside this small file so that Windows can load pictures in several processes at once.
 """
+import ctypes
 import json
 import os
 import runpy
@@ -50,7 +51,12 @@ def night(subject, folder, hours):
                 (state / f).replace(state / "model.pt")
         if not (state / "model.pt").exists() and subject in ("weapons", "faces"):
             return print(f"{subject}: its first training is not finished yet")
-    subprocess.run([sys.executable, __file__, "one", subject, str(state), str(hours)], cwd=folder, env={**os.environ, "DEVICE": "0", "PYTHONUTF8": "1"})
+    (folder / "pictures").mkdir(exist_ok=True)
+    with open(folder / f"{subject}.log", "w", encoding="utf-8") as log:
+        r = subprocess.run([sys.executable, __file__, "one", subject, str(state), str(hours)], cwd=folder, stdout=log, stderr=subprocess.STDOUT,
+                           env={**os.environ, "DEVICE": "0", "MORE": "3", "PICTURES": str(folder / "pictures"), "PYTHONUTF8": "1", "MIOPEN_LOG_LEVEL": "2"},
+                           creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))        # whoever uses the PC goes first
+    print(f"{subject}: {'done' if r.returncode == 0 else 'FAILED, see ' + log.name}", flush=True)
 
 
 if __name__ == "__main__":
@@ -63,6 +69,8 @@ if __name__ == "__main__":
         runpy.run_path(sys.argv[0], run_name="night")
     else:
         root, length = Path(sys.argv[1]).resolve(), float(sys.argv[2])
+        if os.name == "nt":          # no sleep while this program runs (the screen may turn off); changes no setting
+            ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x00000001)
         for s in sys.argv[3:] or FIRST:
             night(s, root, length)
         report = subprocess.run([sys.executable, HERE / "report.py", root], capture_output=True, text=True, encoding="utf-8", env={**os.environ, "PYTHONUTF8": "1"})
