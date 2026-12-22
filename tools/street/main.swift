@@ -1,6 +1,5 @@
 // Street test, step 2: feeds recorded detections through the app's own tracker (real source files).
 // Apple's extra checks need the phone; here they count as passed, so the app itself shows fewer boxes than this.
-import AppKit
 import Foundation
 
 let dir = URL(fileURLWithPath: CommandLine.arguments[1])
