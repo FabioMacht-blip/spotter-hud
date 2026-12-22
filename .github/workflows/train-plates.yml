@@ -2,9 +2,6 @@
 # Start it by hand; the result (plates.pt and plates.onnx) is an artifact. Data: Open Images V7, annotations CC BY 4.0.
 name: Train plate finder
 on:
-  push:
-    branches: ["feat/test-mode"]
-    paths: [".github/workflows/train-plates.yml"]
   workflow_dispatch:
     inputs:
       epochs:
