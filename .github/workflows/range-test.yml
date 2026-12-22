@@ -1,0 +1,16 @@
+# Distance estimates of the app against laser measurements (KITTI labels).
+name: Range test
+on:
+  push:
+    paths: ["tools/range/**", ".github/workflows/range-test.yml", "ios/SpotterHUD/RangeModel.swift"]
+  workflow_dispatch:
+jobs:
+  range:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir b && cp ios/SpotterHUD/RangeModel.swift tools/range/main.swift b/ && sed -i 's/^import CoreGraphics$//' b/*.swift
+          swiftc -O b/*.swift -o range
+          python3 -m venv v && v/bin/pip install -q numpy && v/bin/python tools/range/kitti.py ./range | tee "$GITHUB_STEP_SUMMARY"

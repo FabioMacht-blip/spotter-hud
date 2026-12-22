@@ -129,7 +129,6 @@ final class ObjectTracker {
         var kd: Kalman1D?
         var kdTime: Double = 0
         var appearance: Appearance?
-        var appearanceTime: Double = 0
         var born: Double
         var lastSeen: Double
         var motionEMA: Double = 0
@@ -178,6 +177,18 @@ final class ObjectTracker {
         /// Image motion relative to the median motion of all tracks (camera pan removed).
         var relVel = CGVector.zero
 
+        /// Uncertainty of the distance in metres (one standard deviation).
+        var distSD = 0.0
+        /// Where it stood during the last seconds, four points a second (moves along with the camera).
+        private(set) var trail: [CGPoint] = []
+        private var trailTime = -1.0
+
+        /// How well the track is supported, 0…15 like the track quality of military data links.
+        var quality: Int {
+            let q = 0.35 * min(1, Double(hits) / 20) + 0.35 * hitRatio + 0.3 * min(1, Double(meanConf) / 0.75)
+            return Int((min(verified == true ? 15 : 9, 15 * q) * pow(0.8, Double(min(misses, 9)))).rounded())
+        }
+
         /// Last places where it was really found (they move along with the camera), newest last.
         var seen: [(time: Double, rect: CGRect)] = []
         /// Filters right after the last find: after a gap the way in between is worked out again from here.
@@ -217,6 +228,7 @@ final class ObjectTracker {
             kx.x += dx; ky.x += dy
             atFind?.kx.x += dx; atFind?.ky.x += dy
             rect = rect.offsetBy(dx: dx, dy: dy)
+            for i in trail.indices { trail[i].x += dx; trail[i].y += dy }
             for i in seen.indices { seen[i].rect = seen[i].rect.offsetBy(dx: dx, dy: dy) }
             pose = pose.mapValues { CGPoint(x: $0.x + dx, y: $0.y + dy) }
             raisedWristX = raisedWristX.map { $0 + CGFloat(dx) }
@@ -238,6 +250,11 @@ final class ObjectTracker {
             }
             correct(d.rect, conf: d.conf)
             atFind = (kx, ky, kw, kh)
+            if time - trailTime >= 0.25 {
+                trailTime = time
+                trail.append(CGPoint(x: rect.midX, y: rect.maxY))
+                if trail.count > 16 { trail.removeFirst() }
+            }
             seen.append((time, d.rect))
             if seen.count > 8 { seen.removeFirst() }
             if let l = d.look {
@@ -329,11 +346,6 @@ final class ObjectTracker {
     static func isCocoLabel(_ l: String) -> Bool { cocoLabels.contains(l) }
 
     /// Typical real-world heights in metres, used for the distance estimate.
-    static let realHeight: [String: Double] = [
-        "car": 1.5, "truck": 3.0, "bus": 3.1, "motorcycle": 1.2, "bicycle": 1.1, "train": 3.8,
-        "person": 1.7, "traffic light": 0.9, "stop sign": 0.75, "fire hydrant": 0.7, "dog": 0.6,
-    ]
-
     static func kind(for label: String) -> ObjectKind? {
         if vehicleLabels.contains(label) { return .vehicle }
         if label == "person" { return .person }
@@ -342,6 +354,8 @@ final class ObjectTracker {
     }
 
     private(set) var tracks: [Track] = []
+    /// Distances from size and ground; the pipeline sets the direction of gravity.
+    var range = RangeModel()
     /// Shown tracks that were lost recently (for re-identification), with the time they were lost.
     private var lost: [(track: Track, time: Double)] = []
     /// Dark scene: the detector is less sure, so thresholds are a little lower (and more frames needed).
@@ -436,6 +450,8 @@ final class ObjectTracker {
         self.focalPx = focalPx
         self.frameWidthPx = frameWidthPx
         self.frameHeightPx = frameHeightPx
+        range.focalPx = focalPx
+        range.frame = CGSize(width: frameWidthPx, height: frameHeightPx)
         let dets = detections.filter { ObjectTracker.kind(for: $0.label) != nil && $0.conf >= 0.22 }
         let k = ObjectTracker.tuning
         let everywhere = coverage.width > 0.99 && coverage.height > 0.99
@@ -757,7 +773,9 @@ final class ObjectTracker {
                              rect: t.rect, conf: t.conf, distM: useLidar ? t.lidarDist : t.dist,
                              closingMS: t.closing,
                              motion: motion, age: time - t.born, person: person,
-                             lateralMS: lateral, predicted: predicted, crossing: crossing, lidar: useLidar)
+                             lateralMS: lateral, predicted: predicted, crossing: crossing, lidar: useLidar,
+                             distSD: useLidar ? 0.05 * (t.lidarDist ?? 1) : t.distSD, quality: t.quality, confirmed: !t.unsure && t.verified == true,
+                             trail: t.trail)
     }
 
     /// Simple activity guess from body joints and motion.
@@ -803,25 +821,23 @@ final class ObjectTracker {
     }
 
     private func updateDistance(_ t: Track, dt: Double, focalPx: Double, frameHeightPx: Double) {
-        guard let h = ObjectTracker.realHeight[t.label] else { return }
-        let hpx = Double(t.rect.height) * frameHeightPx
-        // The estimate assumes a whole standing person: a portrait or upper body would give a wrong distance.
-        if t.kind == .person, hpx < 1.6 * Double(t.rect.width) * frameWidthPx {
+        // The estimate by size assumes a whole standing person: a portrait or upper body would give a wrong distance.
+        let upright = t.kind != .person || t.rect.height * frameHeightPx >= 1.6 * t.rect.width * frameWidthPx
+        let whole = upright && t.rect.minY > 0.005 && t.rect.maxY < 0.995
+        guard let m = range.measure(id: t.id, label: t.label, rect: t.rect, whole: whole, time: t.lastSeen), m.d.isFinite, m.d < 500 else {
             if t.lastSeen - t.kdTime > 2 { t.kd = nil; t.dist = nil; t.closing = nil }
             return
         }
-        // Boxes cut off by the frame edge give wrong distances.
-        guard hpx > 6, t.rect.minY > 0.005, t.rect.maxY < 0.995 else { return }
-        let d = h * focalPx / hpx
-        guard d.isFinite, d < 500 else { return }
         // Kalman filter on distance: smoother distance and a much steadier approach speed.
         let now = t.lastSeen
         if var k = t.kd {
             k.predict(max(now - t.kdTime, 0.001))
-            k.update(d, r: pow(0.08 * d + 0.2, 2))
+            k.update(m.d, r: pow(m.sd + 0.1, 2))
             t.kd = k
+            t.distSD = t.distSD * 0.8 + m.sd * 0.2
         } else {
-            t.kd = Kalman1D(d, q: 9, posVar: pow(0.1 * d, 2), velVar: 25)
+            t.kd = Kalman1D(m.d, q: 9, posVar: m.sd * m.sd, velVar: 25)
+            t.distSD = m.sd
         }
         t.kdTime = now
         if let k = t.kd {

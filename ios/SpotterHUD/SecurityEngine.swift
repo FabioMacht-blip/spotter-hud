@@ -39,7 +39,15 @@ final class SecurityEngine {
     private var looseCounter = 0
     /// Something lying around could be a firearm: where to look again.
     var looseSuspect: CGRect? { loose.first { $0.evidence.pending }?.rect }
-    private var heldAlerted = Set<String>()
+    /// Alarm per person and kind of danger, with the last time it was still marked: gone for a while = a new alarm next time.
+    private var heldAlerted: [String: Double] = [:]
+    static let alarmAgain = 20.0
+
+    /// True when this is news: never raised, or the mark had been gone for `alarmAgain` seconds.
+    private func news(_ key: String, _ time: Double) -> Bool {
+        defer { heldAlerted[key] = time }
+        return heldAlerted[key].map { time - $0 > Self.alarmAgain } ?? true
+    }
     private var heldList: [Int: [HeldItem]] = [:]
     private var lastHeldT: Double = 0
     private var falls: [Int: Fall] = [:]
@@ -85,6 +93,15 @@ final class SecurityEngine {
 
         let visible = tracks.filter { $0.published && !$0.rejected && !$0.noPerson && !$0.duplicate && !$0.odd && $0.misses <= 5 }
         let people = visible.filter { $0.kind == .person }
+        // Whoever is hidden for a moment keeps everything; only objects that are really gone are forgotten.
+        let alive = Set(tracks.map { $0.id })
+        footPrev = footPrev.filter { alive.contains($0.key) }
+        inside = inside.filter { alive.contains($0.key) }
+        dwellStart = dwellStart.filter { alive.contains($0.key) }
+        weapons = weapons.filter { alive.contains($0.key) }
+        falls = falls.filter { alive.contains($0.key) }
+        held = held.filter { alive.contains($0.key) }
+        heldList = heldList.filter { alive.contains($0.key) }
 
         // 1. Tripwires and watch areas (phone must be still, otherwise the lines move with the image)
         if armed && !zones.isEmpty {
@@ -191,11 +208,6 @@ final class SecurityEngine {
             }
             falls[t.id] = f
         }
-        let alive = Set(tracks.map { $0.id })
-        falls = falls.filter { alive.contains($0.key) }
-        held = held.filter { alive.contains($0.key) }
-        heldList = heldList.filter { alive.contains($0.key) }
-
         // 6. Camera tamper (lens covered, image suddenly blurred)
         if let l = luma {
             updateTamper(l, time: time, k: k, out: &out)
@@ -205,6 +217,7 @@ final class SecurityEngine {
             return UnattendedItem(id: b.id, label: b.label.uppercased(), rect: b.rect, seconds: time - s)
         }
         // Not twice when the same firearm is already shown at a person.
+        heldAlerted = heldAlerted.filter { time - $0.value < 120 }
         out.loose = loose.compactMap { w in
             guard var item = w.evidence.items.first(where: { WeaponEvidence.group($0.label) == .firearm }) else { return nil }
             let c = CGPoint(x: w.rect.midX, y: w.rect.midY)
@@ -262,7 +275,6 @@ final class SecurityEngine {
 
     /// Weapons: one entry per independent look, see WeaponEvidence.
     private func weighLooks(_ looks: [HandLook], people: [ObjectTracker.Track], time: Double, strict: Bool) {
-        weapons = weapons.filter { id, _ in people.contains { $0.id == id } }
         for look in looks {
             guard let p = people.first(where: { $0.id == look.person }) else { continue }
             let body = p.rect.insetBy(dx: -p.rect.width * 0.2, dy: -p.rect.height * 0.05)
@@ -314,7 +326,7 @@ final class SecurityEngine {
             return (a?.score ?? 0) <= 0 || time - (a?.time ?? 0) > 6
         }
         for w in loose where w.evidence.accounts[.firearm]?.active == true {
-            if heldAlerted.insert("LOOSE:\(w.id)").inserted {
+            if news("LOOSE:\(w.id)", time) {
                 out.alerts.append(SecAlert(key: "WEAPON:SCENE:\(w.id)", text: "THREAT // POSSIBLE FIREARM // NO PERSON // CHECK VISUALLY", critical: true))
             }
         }
@@ -379,7 +391,7 @@ final class SecurityEngine {
                 list.append(item)
                 // One alarm per person and kind of danger, also when the name changes from "firearm" to "rifle".
                 let key = "WEAPON:\(p.id):\(WeaponEvidence.group(item.label)?.rawValue ?? item.label)"
-                if heldAlerted.insert(key).inserted {
+                if news(key, time) {
                     out.alerts.append(SecAlert(
                         key: key,
                         text: "THREAT // POSSIBLE \(item.label) // \(p.code) // CHECK VISUALLY",

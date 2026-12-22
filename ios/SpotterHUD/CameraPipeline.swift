@@ -148,6 +148,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     /// Face / plate masks from the last two detection rounds (normalized, top-left origin).
     private var maskHistory: [[PrivacyMask]] = []
     private var cameraMotion = CameraMotion()
+    private var small = SmallFrame()
     private var platesMasked = 0
     private var facesMasked = 0
     private var crowd = CrowdInfo()
@@ -177,15 +178,40 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                     self.loadModel()
                     self.configure()
                     self.configured = true
+                    self.watchSession()
                     self.applyPower()
                 }
+                self.wanted = true
                 if !self.session.isRunning { self.session.startRunning() }
             }
         }
     }
 
     func stop() {
-        queue.async { if self.session.isRunning { self.session.stopRunning() } }
+        queue.async {
+            self.wanted = false
+            if self.session.isRunning { self.session.stopRunning() }
+        }
+    }
+
+    /// The camera should be running (to start it again after an error of the camera service or an interruption).
+    private var wanted = false
+
+    private func watchSession() {
+        let c = NotificationCenter.default
+        c.addObserver(forName: .AVCaptureSessionRuntimeError, object: session, queue: nil) { [weak self] _ in
+            self?.onStatus?("KAMERA STARTET NEU")
+            self?.resume(after: 0.7)
+        }
+        c.addObserver(forName: .AVCaptureSessionInterruptionEnded, object: session, queue: nil) { [weak self] _ in self?.resume(after: 0.2) }
+    }
+
+    private func resume(after s: Double) {
+        queue.asyncAfter(deadline: .now() + s) {
+            guard self.wanted else { return }
+            if !self.session.isRunning { self.session.startRunning() }
+            if self.session.isRunning { self.onStatus?("") }
+        }
     }
 
     func setPower(_ p: PowerLevel) {
@@ -249,7 +275,17 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             .integral
             .intersection(CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
         guard !px.isEmpty, let crop = cg.cropping(to: px) else { return nil }
-        return UIImage(cgImage: crop)
+        return Self.detached(crop)
+    }
+
+    /// Small copy with its own memory. A crop alone keeps the whole camera picture (3.7 MB) alive.
+    private static func detached(_ cg: CGImage, longest: CGFloat = 480) -> UIImage {
+        let k = min(1, longest / CGFloat(max(cg.width, cg.height)))
+        let size = CGSize(width: max(1, (CGFloat(cg.width) * k).rounded()), height: max(1, (CGFloat(cg.height) * k).rounded()))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in UIImage(cgImage: cg).draw(in: CGRect(origin: .zero, size: size)) }
     }
 
     private static func requests(_ name: String) -> (full: VNCoreMLRequest, tile: VNCoreMLRequest)? {
@@ -484,9 +520,11 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         if doPose { requests.append(poseRequest) }
         let raw = CIImage(cvPixelBuffer: pb)
         // Camera pan since the last frame: boxes, joints and masks move along before anything else happens.
-        let pan = cameraMotion.update(smallGray(raw, size: size))
+        takeSmall(raw, size: size)
+        let pan = cameraMotion.update(small.gray())
         tracker.moveScene(dx: pan.dx, dy: pan.dy)
         security.moveScene(dx: pan.dx, dy: pan.dy)
+        tracker.range.gravity = flags.gravity
         if let g = flags.gravity {
             let f = focalPx
             tracker.horizon = { Plausibility.horizon(gx: g.x, gy: g.y, gz: g.z, x: $0, focalPx: f,
@@ -527,7 +565,12 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             if d.rect.minX < e || d.rect.minY < e || d.rect.maxX > 1 - e || d.rect.maxY > 1 - e { return nil }
             return Detection(rect: r, label: d.label, conf: d.conf)
         } : []
-        let all = ObjectTracker.merge(fullDets + tileDets)
+        let all = ObjectTracker.merge(fullDets + tileDets).map { d -> Detection in
+            guard ObjectTracker.kind(for: d.label) != nil else { return d }
+            var c = d
+            c.look = small.look(d.rect)
+            return c
+        }
 
         var looks: [HandLook] = []
         if doHand {
@@ -576,15 +619,15 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         if doMask { changed = findOwnHands(handler: handler, time: ts) || changed }
         changed = verifyObjects(handler: handler, size: size) || changed
         let original = night && flags.autoNight ? brightened(raw) : raw
-        updateAppearances(raw, size: size, time: ts)
-        if frameIndex % 10 == 0 { describePeople(image: original, size: size) }
+        if frameIndex % 10 == 0 { describePeople() }
         attachAccessories(all, time: ts)
         if doPose { assignPoses(time: ts) }
         if doMask { updateCrowd() }
         var luma: (mean: Double, edge: Double)?
         if frameIndex % 2 == 0 {
             // Measured on the raw image, so the brightening does not switch night mode off again.
-            let l = updateBlueLight(raw, size: size)
+            let l = small.light()
+            updateBlueLight(l.blue)
             luma = (l.mean, l.edge)
             updateNight(l.mean, glare: l.glare, time: ts)
         }
@@ -832,35 +875,6 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             .cropped(to: image.extent)
     }
 
-    /// Colour signature (4×4 average colours) for re-identification, a few tracks per frame.
-    private func updateAppearances(_ image: CIImage, size: CGSize, time: Double) {
-        let todo = tracker.tracks
-            .filter { t in
-                !t.rejected && t.misses == 0 && t.hits >= 2 &&
-                    (t.appearance == nil || (t.published && time - t.appearanceTime > 0.5))
-            }
-            .sorted { ($0.appearance == nil ? 0 : 1) < ($1.appearance == nil ? 0 : 1) }
-            .prefix(lean ? 1 : 2)
-        for t in todo {
-            let r = Self.ciRect(t.rect.insetBy(dx: t.rect.width * 0.1, dy: t.rect.height * 0.1), size: size)
-                .intersection(image.extent)
-            guard r.width >= 4, r.height >= 4 else { continue }
-            let small = image.cropped(to: r)
-                .transformed(by: CGAffineTransform(translationX: -r.minX, y: -r.minY))
-                .transformed(by: CGAffineTransform(scaleX: 4 / r.width, y: 4 / r.height))
-            var px = [UInt8](repeating: 0, count: 64)
-            ciContext.render(small, toBitmap: &px, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 4, height: 4),
-                             format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
-            var cells: [Float] = []
-            for i in stride(from: 0, to: 64, by: 4) {
-                cells += [Float(px[i]) / 255, Float(px[i + 1]) / 255, Float(px[i + 2]) / 255]
-            }
-            let a = Appearance(cells: cells)
-            if t.appearance == nil { t.appearance = a } else { t.appearance?.blend(a) }
-            t.appearanceTime = time
-        }
-    }
-
     /// Region around a person for the zoom pass: wider than the body (arms), in the model's aspect ratio.
     static func personROI(_ r: CGRect, aspect: Double, size: CGSize) -> CGRect {
         var box = r.insetBy(dx: -r.width * 0.35, dy: -r.height * 0.08)
@@ -873,7 +887,10 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             box = box.insetBy(dx: 0, dy: -(newH - box.height) / 2)
         }
         if box.height < 0.15 { box = box.insetBy(dx: -box.width * (0.15 / box.height - 1) / 2, dy: -(0.15 - box.height) / 2) }
-        return box.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        // Same shape as the model's picture, so it is moved or shrunk into the frame, never cut: a cut one would be squashed.
+        let k = min(1, 1 / box.width, 1 / box.height)
+        let w = box.width * k, h = box.height * k
+        return CGRect(x: min(1 - w, max(0, box.midX - w / 2)), y: min(1 - h, max(0, box.midY - h / 2)), width: w, height: h)
     }
 
     static func detections(_ results: [VNObservation]?) -> [Detection] {
@@ -947,47 +964,21 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
 
     // MARK: emergency blue light
 
-    /// Counts saturated bright blue pixels in a small copy of the frame. Flashing blue lights make
-    /// that share jump up and down several times a second; blue sky or a blue car stays steady.
-    @discardableResult
-    private func updateBlueLight(_ image: CIImage, size: CGSize) -> (mean: Double, edge: Double, glare: Double) {
-        let w = 48, h = 86
-        let scaled = image.transformed(by: CGAffineTransform(scaleX: CGFloat(w) / size.width,
-                                                               y: CGFloat(h) / size.height))
-        var px = [UInt8](repeating: 0, count: w * h * 4)
-        ciContext.render(scaled, toBitmap: &px, rowBytes: w * 4, bounds: CGRect(x: 0, y: 0, width: w, height: h),
-                         format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
-        var blue = 0
-        var lum = [Double](repeating: 0, count: w * h)
-        for i in stride(from: 0, to: px.count, by: 4) {
-            let r = Int(px[i]), g = Int(px[i + 1]), b = Int(px[i + 2])
-            if b > 170 && b > r * 3 / 2 + 20 && b > g + 25 { blue += 1 }
-            lum[i / 4] = (0.299 * Double(r) + 0.587 * Double(g) + 0.114 * Double(b)) / 255
-        }
-        // Brightness and edge energy for the tamper check.
-        let mean = lum.reduce(0, +) / Double(lum.count)
-        var edge = 0.0
-        for y in 0..<(h - 1) {
-            for x in 0..<(w - 1) {
-                let i = y * w + x
-                edge += abs(lum[i + 1] - lum[i]) + abs(lum[i + w] - lum[i])
-            }
-        }
-        edge /= Double((w - 1) * (h - 1))
-        let stats = (mean: mean, edge: edge, glare: Double(lum.filter { $0 > 0.97 }.count) / Double(lum.count))
-        blueSeries.append(Double(blue) / Double(w * h))
+    /// Share of saturated bright blue points. Flashing blue lights make it jump up and down several times a second;
+    /// blue sky or a blue car stays steady.
+    private func updateBlueLight(_ share: Double) {
+        blueSeries.append(share)
         if blueSeries.count > 30 { blueSeries.removeFirst() }   // ~2 s at 15 samples/s
         guard blueSeries.count >= 20, let hi = blueSeries.max(), let lo = blueSeries.min(), hi > 0.004,
               hi - lo > 0.003 else {
             blueFlash = false
-            return stats
+            return
         }
         let mid = (hi + lo) / 2
         var rises = 0
         for i in 1..<blueSeries.count where blueSeries[i - 1] < mid && blueSeries[i] >= mid { rises += 1 }
         // A real light goes almost dark between two flashes; blue on a screen or a sign only flickers.
         blueFlash = rises >= 3 && lo < hi * 0.35
-        return stats
     }
 
     // MARK: LiDAR
@@ -1117,17 +1108,21 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                        format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
     }
 
-    private func describePeople(image: CIImage, size: CGSize) {
+    private func describePeople() {
+        let gain = night && flags.autoNight ? NightCurve.gain(mean: meanEMA) : 1
+        func name(_ r: CGRect) -> String? {
+            small.color(r).map { Self.colorName(r: NightCurve.value($0.r, gain: gain), g: NightCurve.value($0.g, gain: gain), b: NightCurve.value($0.b, gain: gain)) }
+        }
         for t in tracker.tracks where t.kind == .person && t.published && !t.rejected && t.misses == 0 {
             let r = t.rect
             func region(_ y0: CGFloat, _ y1: CGFloat, _ x0: CGFloat, _ x1: CGFloat) -> CGRect {
                 CGRect(x: r.minX + r.width * x0, y: r.minY + r.height * y0,
                        width: r.width * (x1 - x0), height: r.height * (y1 - y0))
             }
-            t.upperColor = averageColorName(image, Self.ciRect(region(0.22, 0.5, 0.25, 0.75), size: size))
-            t.lowerColor = averageColorName(image, Self.ciRect(region(0.55, 0.85, 0.3, 0.7), size: size))
+            t.upperColor = name(region(0.22, 0.5, 0.25, 0.75))
+            t.lowerColor = name(region(0.55, 0.85, 0.3, 0.7))
             if r.maxY < 0.985 {
-                t.shoeColor = averageColorName(image, Self.ciRect(region(0.92, 1.0, 0.2, 0.8), size: size))
+                t.shoeColor = name(region(0.92, 1.0, 0.2, 0.8))
             }
         }
     }
@@ -1141,18 +1136,6 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                 t.carrying[d.label] = time
             }
         }
-    }
-
-    private func averageColorName(_ image: CIImage, _ rect: CGRect) -> String? {
-        let r = rect.intersection(image.extent)
-        guard !r.isNull, r.width >= 2, r.height >= 2,
-              let filter = CIFilter(name: "CIAreaAverage",
-                                    parameters: [kCIInputImageKey: image, kCIInputExtentKey: CIVector(cgRect: r)]),
-              let out = filter.outputImage else { return nil }
-        var px = [UInt8](repeating: 0, count: 4)
-        ciContext.render(out, toBitmap: &px, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
-                         format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
-        return Self.colorName(r: Double(px[0]) / 255, g: Double(px[1]) / 255, b: Double(px[2]) / 255)
     }
 
     static func colorName(r: Double, g: Double, b: Double) -> String {
@@ -1253,14 +1236,12 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         }
     }
 
-    /// Tiny grey copy of the frame for the pan measurement.
-    private func smallGray(_ image: CIImage, size: CGSize) -> [Float] {
-        let w = CameraMotion.w, h = CameraMotion.h
-        let small = image.transformed(by: CGAffineTransform(scaleX: CGFloat(w) / size.width, y: CGFloat(h) / size.height))
-        var px = [UInt8](repeating: 0, count: w * h * 4)
-        ciContext.render(small, toBitmap: &px, rowBytes: w * 4, bounds: CGRect(x: 0, y: 0, width: w, height: h),
+    /// The only picture that is read back from the graphics chip besides the one for the screen.
+    private func takeSmall(_ image: CIImage, size: CGSize) {
+        let w = SmallFrame.w, h = SmallFrame.h
+        let copy = image.transformed(by: CGAffineTransform(scaleX: CGFloat(w) / size.width, y: CGFloat(h) / size.height), highQualityDownsample: true)
+        ciContext.render(copy, toBitmap: &small.px, rowBytes: w * 4, bounds: CGRect(x: 0, y: 0, width: w, height: h),
                          format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
-        return stride(from: 1, to: px.count, by: 4).map { Float(px[$0]) / 255 }    // green is close to brightness
     }
 
     /// A hand held in front of the camera looks like a person to the detectors. Checked twice a second, and
@@ -1414,11 +1395,10 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                 .integral
                 .intersection(CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
             guard let crop = cg.cropping(to: px) else { continue }
-            let img = UIImage(cgImage: crop)
-            guard let jpeg = img.jpegData(compressionQuality: 0.85) else { continue }
+            guard let jpeg = UIImage(cgImage: crop).jpegData(compressionQuality: 0.85) else { continue }
             t.cropCount += 1
             t.cropArea = area
-            onCrop?(s, jpeg, img)
+            onCrop?(s, jpeg, Self.detached(crop))
         }
     }
 

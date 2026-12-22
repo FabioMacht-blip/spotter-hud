@@ -63,15 +63,14 @@ struct HeldItem: Equatable, Identifiable {
 
     /// Danger level per object class (COCO names and the open-vocabulary hand-held model).
     static func threat(for label: String) -> Int {
-        let l = label.lowercased()
+        // Whole words only: "can" is not in "candle", "bat" not in "battery", "gun" not in "gungdo".
+        let l = " " + label.lowercased().replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ") + " "
+        func has(_ words: [String]) -> Bool { words.contains { l.contains(" \($0) ") } }
         let high = ["handgun", "pistol", "revolver", "gun", "rifle", "shotgun", "knife", "machete", "axe", "sword",
                     "dagger"]
         let medium = ["baseball bat", "bat", "crowbar", "hammer", "scissors", "club", "pepper spray"]
         let low = ["bottle", "wine glass", "beer", "can", "cigarette", "lighter", "glass bottle"]
-        if high.contains(where: { l.contains($0) }) { return 3 }
-        if medium.contains(where: { l == $0 || l.contains($0) }) { return 2 }
-        if low.contains(where: { l == $0 || l.contains($0) }) { return 1 }
-        return 0
+        return has(high) ? 3 : has(medium) ? 2 : has(low) ? 1 : 0
     }
 }
 
@@ -186,6 +185,14 @@ struct TrackSnapshot: Identifiable, Equatable {
     var sec = TrackSecurity()
     /// Distance measured by LiDAR (Pro models) instead of estimated from the box size.
     var lidar = false
+    /// Uncertainty of the distance in metres (one standard deviation).
+    var distSD: Double = 0
+    /// Track quality 0…15.
+    var quality = 0
+    /// A second, independent check agreed.
+    var confirmed = false
+    /// Foot points of the last seconds (normalized), oldest first.
+    var trail: [CGPoint] = []
 
     /// Speed over ground. `view` is Claude's view of the vehicle (front = oncoming).
     func groundSpeedKmh(ego: Double?, view: String?) -> Double? {

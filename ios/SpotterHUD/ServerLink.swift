@@ -13,6 +13,9 @@ final class ServerLink: NSObject, URLSessionWebSocketDelegate {
     private var connected = false
     private var pictureInFlight = false
     private var generation = 0
+    /// Last time anything came from the PC. It answers a ping every 2 s, so a long silence means a dead connection.
+    private var lastHeard = Date()
+    private static let silence = 8.0
 
     override init() {
         super.init()
@@ -51,6 +54,8 @@ final class ServerLink: NSObject, URLSessionWebSocketDelegate {
 
     func send(_ message: [String: Any]) {
         queue.async {
+            // Out of the WiFi or the PC asleep: the connection looks open for minutes although nobody answers.
+            if self.connected, Date().timeIntervalSince(self.lastHeard) > Self.silence { self.openSocket() }
             guard self.connected, let task = self.task,
                   JSONSerialization.isValidJSONObject(message),
                   let data = try? JSONSerialization.data(withJSONObject: message),
@@ -99,6 +104,7 @@ final class ServerLink: NSObject, URLSessionWebSocketDelegate {
                 case .failure:
                     self.dropped()
                 case .success(let msg):
+                    self.lastHeard = Date()
                     var data: Data?
                     switch msg {
                     case .string(let s): data = s.data(using: .utf8)
@@ -136,6 +142,7 @@ final class ServerLink: NSObject, URLSessionWebSocketDelegate {
                     didOpenWithProtocol proto: String?) {
         queue.async {
             guard webSocketTask === self.task else { return }
+            self.lastHeard = Date()
             self.setOpen(true)
         }
     }

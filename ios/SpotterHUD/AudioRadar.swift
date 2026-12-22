@@ -21,6 +21,9 @@ final class AudioRadar: NSObject, SNResultsObserving {
     private let queue = DispatchQueue(label: "spotter.audio")
     private var analyzer: SNAudioStreamAnalyzer?
     private(set) var running = false
+    /// Switched on in the settings (to go on after a phone call or when headphones are plugged in).
+    private var wanted = false
+    private var watching = false
 
     /// Classes that are never shown (people talking, singing, ...).
     private static let blocked = ["speech", "talk", "convers", "whisper", "shout", "yell", "scream", "laugh",
@@ -28,25 +31,47 @@ final class AudioRadar: NSObject, SNResultsObserving {
                                   "baby", "cough", "sneeze", "breath", "snor", "burp", "hiccup", "gasp"]
 
     func start() {
-        guard !running else { return }
+        wanted = true
+        watch()
         AVAudioSession.sharedInstance().requestRecordPermission { [weak self] granted in
             guard let self else { return }
             guard granted else {
                 DispatchQueue.main.async { self.onStatus?("MIKROFON NICHT ERLAUBT") }
                 return
             }
+            // Everything about the engine happens on this queue, so "running" is only looked at there.
             self.queue.async { self.startEngine() }
         }
     }
 
     func stop() {
-        queue.async {
-            guard self.running else { return }
-            self.engine.inputNode.removeTap(onBus: 0)
-            self.engine.stop()
-            self.analyzer = nil
-            self.running = false
-            DispatchQueue.main.async { self.onSounds?([]) }
+        wanted = false
+        queue.async { self.halt() }
+    }
+
+    private func halt() {
+        guard running else { return }
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        analyzer = nil
+        running = false
+        DispatchQueue.main.async { self.onSounds?([]) }
+    }
+
+    /// A phone call or a new audio device stops the microphone without a word: start again afterwards.
+    private func watch() {
+        guard !watching else { return }
+        watching = true
+        let c = NotificationCenter.default
+        c.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] n in
+            guard let self, let raw = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let kind = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            if kind == .began { self.queue.async { self.halt() } } else if self.wanted { self.start() }
+        }
+        c.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+            guard let self, self.wanted else { return }
+            self.queue.async { self.halt() }
+            self.start()
         }
     }
 
