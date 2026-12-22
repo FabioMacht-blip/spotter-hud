@@ -213,6 +213,17 @@ Einstellungen werden auf zwei verschiedenen Sammlungen gewählt und auf Szenen g
 
 Ideen aus öffentlichen Arbeiten: [ByteTrack](https://arxiv.org/abs/2110.06864), [BoT-SORT](https://arxiv.org/abs/2206.14651), [Deep OC-SORT](https://arxiv.org/abs/2302.11813), [HOTA](https://arxiv.org/abs/2009.07736). Prüfdaten: [MOT17](https://motchallenge.net/data/MOT17/) und [KITTI](https://www.cvlibs.net/datasets/kitti/) (beide CC BY-NC-SA 3.0, nur zum Messen benutzt, nichts davon steckt in der App), Straßenvideos von Wikimedia Commons.
 
+## Nachtlauf: das System lernt aus seinen Fehlern
+
+`.github/workflows/nightly.yml` läuft jede Nacht auf GitHub, auch wenn der PC aus ist, für den Waffen-Finder und den Gesichts-Finder (nur zum Verpixeln, erkennt niemanden):
+
+1. **Sammeln:** neue freie Bilder von Open Images V7 (Bilder CC BY 2.0, Angaben CC BY 4.0), jede Nacht andere. Die Hälfte sind Verwechslungs-Kandidaten, bei denen Menschen bestätigt haben: „keine Waffe“ oder „kein Gesicht“.
+2. **Fehler suchen:** Was wurde übersehen, was fälschlich gemeldet? Maßstab sind immer die Angaben von Menschen, nie die Meinung eines anderen Modells.
+3. **Lernen:** aus diesen Fehlern, denen der letzten Nächte und genauso vielen gewöhnlichen Bildern, damit nichts vergessen wird.
+4. **Prüfen:** Das neue Modell ersetzt das alte nur, wenn es auf eigenen Prüfbildern mindestens einen halben Punkt und eindeutig besser ist (nach der Idee der [„Ladder“](https://arxiv.org/abs/1502.04585) gegen Zufallstreffer durch ständiges Messen). Ein zweiter Test bleibt verschlossen; jedes Öffnen wird notiert.
+
+Nach zehn Nächten ohne Fortschritt läuft er nur noch sonntags. Ergebnisse stehen auf GitHub unter **Actions → Night training**; das Modell liegt dort als Datei. In die App kommt nichts von allein.
+
 ## Testmodus: wie zuverlässig sind die Alarme?
 
 In den Einstellungen **Testmodus: Alarme bewerten** einschalten. Unten erscheint eine Leiste:
