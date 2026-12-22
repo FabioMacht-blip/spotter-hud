@@ -427,7 +427,7 @@ final class SharedFlags {
         get { lock.lock(); defer { lock.unlock() }; return _viewMode }
         set { lock.lock(); _viewMode = newValue; lock.unlock() }
     }
-    /// Accurate detector model (YOLO11m) instead of the fast one.
+    /// Accurate detector model (YOLO26l) instead of the fast one.
     var detectMax: Bool {
         get { lock.lock(); defer { lock.unlock() }; return _detectMax }
         set { lock.lock(); _detectMax = newValue; lock.unlock() }

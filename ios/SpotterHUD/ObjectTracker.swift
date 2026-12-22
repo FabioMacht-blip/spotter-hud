@@ -58,37 +58,45 @@ struct DebugBox: Identifiable, Equatable {
 /// Rejected tracks stay alive internally but hidden, so the same false detection does not pop up again.
 final class ObjectTracker {
     /// Settings measured with the street test (tools/street/tune.py).
-    /// Found by ten independent searches on MOT17 and on street videos together (tools/mot/score.py): the middle of the best
-    /// ones. Better than before on all four collections, also on the two that were never used for choosing. A search on MOT17
-    /// alone looked better there and lost ten points of people on the street. Ideas from public research: ByteTrack (sure
+    /// Found by independent searches on MOT17 and on street videos together (tools/mot/score.py), for each object finder on its
+    /// own: the middle of the best ones, looked at again on scenes that were never used for choosing. A search on MOT17 alone
+    /// looked better there and lost ten points of people on the street. Ideas from public research: ByteTrack (sure
     /// finds first), BoT-SORT (noise in relation to the box size), Deep OC-SORT (colours weighted by confidence).
     /// Tried and left out because they brought nothing or did harm: best assignment of all pairs (Hungarian method),
     /// walking direction, re-update after a gap and last place seen (OC-SORT).
-    struct Tuning {
+    struct Tuning {           // for the accurate finder (YOLO26l)
         var keepShown = 1.0       // searched frames without a find before a shown box disappears
         var keepStill = 2.0       // the same for well-known objects that stand still
         var sizeCoast = 0.3       // how much an unseen box goes on growing or shrinking
-        var slowdown = 0.8        // how fast an unseen box stops moving
+        var slowdown = 0.9        // how fast an unseen box stops moving
         var agility = 0.4         // how quickly the box follows a change of speed
         var posNoise = 0.06       // how much the detector's position jitters (share of the box size)
         var sizeNoise = 0.05
         var minHits = 3.0         // finds before a box is shown
-        var showScale = 0.95      // on the confidence needed to be shown (0.85 finds more, but hands and toys, too)
+        var showScale = 0.85      // on the confidence needed to be shown (YOLO11 took hands and toys for people at 0.85, YOLO26 does not)
         var recent = 0.0          // current confidence needed to stay on screen
         // People the detector is unsure about (far, half hidden): shown once they were found again and again.
         var personStart = 0.22    // confidence to start following a person
-        var steadyShow = 0.24     // average confidence that is enough for a steady person
-        var steadyHits = 10.0     // finds that make a person steady
+        var steadyShow = 0.28     // average confidence that is enough for a steady person
+        var steadyHits = 6.0      // finds that make a person steady
         var steadyRatio = 0.3     // share of the searched frames with a find
-        var scaled = 1.0          // noise in relation to the box size
-        var firstConf = 0.4       // finds from this confidence are matched first (0 = all at once)
+        var scaled = 0.0          // noise in relation to the box size
+        var firstConf = 0.6       // finds from this confidence are matched first (0 = all at once)
         var colours = 0.3         // weight of the colours when matching
-        var confNoise = 1.5       // unsure finds move the box less
-        var keepLost = 3.0        // seconds a hidden track lives on unseen
+        var confNoise = 2.0       // unsure finds move the box less
+        var keepLost = 1.0        // seconds a hidden track lives on unseen
         var sameLook = 0.9        // likeness needed to get the old number back
         var confPower = 1.0       // how sure the object finder really is: its confidence to this power (1 = as it says)
     }
-    static var tuning = Tuning()
+    static let accurate = Tuning()
+    /// For the fast finder (YOLO26s).
+    static let fast: Tuning = {
+        var t = Tuning()
+        t.minHits = 4; t.personStart = 0.3; t.keepLost = 3; t.scaled = 1; t.firstConf = 0.4; t.confNoise = 1.5
+        t.colours = 0.1; t.slowdown = 0.8; t.sizeCoast = 0.5
+        return t
+    }()
+    static var tuning = accurate
 
     /// Every generation of object finders means something else by "60 % sure". This brings them onto one scale, so that
     /// all limits here and in the security rules keep their meaning (tools/mot/score.py, mode "power").
@@ -191,12 +199,11 @@ final class ObjectTracker {
         }
 
         func predict(_ dt: Double) {
-            if ObjectTracker.tuning.scaled > 0 {
-                // A far person moves a few pixels, a close one half the picture: noise grows with the box.
-                let w = max(0.01, kw.x) / 0.2, h = max(0.01, kh.x) / 0.2
-                kx.q = ObjectTracker.tuning.agility * w * w; ky.q = ObjectTracker.tuning.agility * h * h
-                kw.q = 0.05 * w * w; kh.q = 0.05 * h * h
-            }
+            // A far person moves a few pixels, a close one half the picture: noise may grow with the box.
+            let k = ObjectTracker.tuning
+            let w = k.scaled > 0 ? max(0.01, kw.x) / 0.2 : 1, h = k.scaled > 0 ? max(0.01, kh.x) / 0.2 : 1
+            kx.q = k.agility * w * w; ky.q = k.agility * h * h
+            kw.q = 0.05 * w * w; kh.q = 0.05 * h * h
             kx.predict(dt); ky.predict(dt); kw.predict(dt); kh.predict(dt)
         }
 

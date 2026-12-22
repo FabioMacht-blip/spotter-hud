@@ -35,7 +35,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private let output = AVCaptureVideoDataOutput()
     // No colour management: the frame is only passed through, pixelated and scaled (much cheaper).
     private let ciContext = CIContext(options: [.cacheIntermediates: false, .workingColorSpace: NSNull()])
-    /// Accurate (YOLO11m) and fast (YOLO11s) detector, each as full-frame and zoom-tile request.
+    /// Accurate (YOLO26l) and fast (YOLO26s) detector, each as full-frame and zoom-tile request.
     private var accurate: (full: VNCoreMLRequest, tile: VNCoreMLRequest)?
     private var fast: (full: VNCoreMLRequest, tile: VNCoreMLRequest)?
     private var detectRequest: VNCoreMLRequest?
@@ -365,6 +365,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         usingFast = pick.map { p in fast.map { $0.full === p.full } ?? false } ?? false
         detectRequest = pick?.full
         tileRequest = pick?.tile
+        ObjectTracker.tuning = usingFast ? ObjectTracker.fast : ObjectTracker.accurate
     }
 
     /// LiDAR camera with a ~720p video format that also delivers depth, if this iPhone has one.
@@ -713,7 +714,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         onFrame?(FrameOutput(tracks: snaps, platesMasked: platesMasked, facesMasked: facesMasked,
                              fps: fpsEMA, imageSize: dispSize, image: cg, focalPx: focalPx * ds, crowd: crowd,
                              blueFlash: blueFlash, security: secFrame, lidarActive: lidarActive,
-                             detMs: detMsEMA, model: usingFast ? "11S" : "11M", night: night && flags.autoNight,
+                             detMs: detMsEMA, model: usingFast ? "26S" : "26L", night: night && flags.autoNight,
                              debug: flags.debug ? tracker.debugBoxes(time: ts) : [],
                              weaponModel: weaponRequest != nil))
     }

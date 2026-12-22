@@ -57,7 +57,7 @@ struct SettingsView: View {
                     .onChange(of: power) { _ in state.updatePower() }
                     Toggle("Lagebild-Look (Symbole, Kompass, Lageplan)", isOn: $proLook)
                     Toggle("Kompakte Anzeige (mehr Überblick)", isOn: $compact)
-                    Toggle("Genaues Erkennungsmodell (YOLO11m)", isOn: $detectMax)
+                    Toggle("Genaues Erkennungsmodell (YOLO26l)", isOn: $detectMax)
                     Toggle("Nachtmodus automatisch", isOn: $autoNight)
                     Toggle("Debug: unbestätigte Kandidaten zeigen", isOn: $debug)
                     Toggle("Testmodus: Alarme bewerten", isOn: $testMode)

@@ -6,6 +6,7 @@ let dir = URL(fileURLWithPath: CommandLine.arguments[1])
 let root = try! JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("in.json"))) as! [String: Any]
 let gray = [UInt8](try! Data(contentsOf: dir.appendingPathComponent("gray.bin")))
 let env = ProcessInfo.processInfo.environment
+if env["model"] == "fast" { ObjectTracker.tuning = ObjectTracker.fast }
 func set(_ key: String, _ path: WritableKeyPath<ObjectTracker.Tuning, Double>) {
     if let v = env[key].flatMap(Double.init) { ObjectTracker.tuning[keyPath: path] = v }
 }

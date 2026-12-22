@@ -9,9 +9,8 @@ on:
   workflow_dispatch:
 concurrency: {group: "tracker-check-${{ github.ref }}", cancel-in-progress: true}
 env:
-  MOT_RUN: "51102370134"
-  STREET_RUN: "51105228750"
-  HOLD_RUN: "51073238153"
+  ACCURATE_RUN: "51114016632"          # detections recorded by detector-bench.yml: YOLO26l
+  FAST_RUN: "51122986935"              # and YOLO26s
 jobs:
   check:
     runs-on: ubuntu-24.04
@@ -20,17 +19,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: {pattern: "mot-*", path: raw/mot, run-id: "${{ env.MOT_RUN }}", github-token: "${{ github.token }}"}
+        with: {pattern: "seen-*", path: raw/yolo26l, run-id: "${{ env.ACCURATE_RUN }}", github-token: "${{ github.token }}"}
       - uses: actions/download-artifact@v4
-        with: {pattern: "street-*", path: raw/street, run-id: "${{ env.STREET_RUN }}", github-token: "${{ github.token }}"}
-      - uses: actions/download-artifact@v4
-        with: {pattern: "street-*", path: raw/holdout, run-id: "${{ env.HOLD_RUN }}", github-token: "${{ github.token }}"}
+        with: {pattern: "seen-*", path: raw/yolo26s, run-id: "${{ env.FAST_RUN }}", github-token: "${{ github.token }}"}
       - run: |
-          for p in mot street holdout; do mkdir -p data/$p; for d in raw/$p/*; do n=$(basename "$d"); find "$d" -name in.json -printf '%h\n' | while read x; do mv "$x" "data/$p/${n#*-}"; done; done; done; ls data/*
+          for m in yolo26l yolo26s; do for a in raw/$m/seen-*; do s=$(basename "$a" | cut -d- -f2); mkdir -p $m/$s && mv "$a/$m"/* $m/$s/; done; done; ls yolo26l/* yolo26s/*
       - run: |
           bash tools/street/build.sh "$PWD/tracker" & python3 -m venv v && v/bin/pip install -q numpy scipy; wait
-          python3 tools/street/rules.py ./tracker
-          v/bin/python tools/mot/score.py ./tracker data compare | tee "$GITHUB_STEP_SUMMARY"
+          for m in accurate fast; do echo "#### rules, $m"; model=$m python3 tools/street/rules.py ./tracker; done
+          for m in accurate:yolo26l fast:yolo26s; do echo "#### ${m#*:}"; model=${m%:*} v/bin/python tools/mot/score.py ./tracker ${m#*:} compare; done | tee "$GITHUB_STEP_SUMMARY"
   # SwiftUI and Core ML exist only on Macs, but spelling and brackets of every file can be checked here at once.
   syntax:
     runs-on: ubuntu-24.04

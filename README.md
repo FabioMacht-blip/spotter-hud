@@ -4,7 +4,7 @@ Live-HUD fürs iPhone: Die App erkennt und verfolgt Fahrzeuge, Personen und Obje
 
 ```
 iPhone-App (Sideloadly)                        PC (Windows)
-Kamera → YOLO11s (Core ML) → Tracker      ──►  server.py
+Kamera → YOLO26 (Core ML)  → Tracker      ──►  server.py
        → Prüfung → Verpixeln → HUD             ├─ Claude: Marke/Modell/Details, eigenes Auto, Websuche
 GPS, Tempo, Kompass, Akku, Temperatur          ├─ Wetter, Ort, Sonne, Tempolimit
        ◄── Fahrzeugdaten, Umgebung ───         ├─ SQLite (server/data/spotter.db)
@@ -164,7 +164,7 @@ house/      Hausmodell (Simulation)
 Dieses Projekt steht unter der [GNU Affero General Public License 3.0](LICENSE): Jeder darf es nutzen, ändern und weitergeben, muss den Quellcode dann aber unter derselben Lizenz offenlegen. Das gilt auch, wenn er es nur als Dienst im Netz anbietet.
 
 - Waffen und Gegenstände in der Hand: Ultralytics YOLOE-26 (AGPL-3.0) mit fester Wortliste (`tools/weapons/export.py`).
-- Objekterkennung: Ultralytics YOLO11s (AGPL-3.0). Für private Nutzung oder ein offenes Projekt passt das. Wer die App verkaufen will, braucht eine Ultralytics-Lizenz oder ein anderes Modell.
+- Objekterkennung: Ultralytics YOLO26 (AGPL-3.0). Für private Nutzung oder ein offenes Projekt passt das. Wer die App verkaufen will, braucht eine Ultralytics-Lizenz oder ein anderes Modell.
 - Apple Vision (Gesichter, Text, Personen, Szene, Gegenprüfung), Core ML, AVFoundation.
 - Apple SoundAnalysis (Geräusch-Klassifikator), CoreMotion (Lage im Raum).
 - Claude API (Anthropic), Open-Meteo, OpenStreetMap (Nominatim, Overpass), astral.
@@ -172,7 +172,7 @@ Dieses Projekt steht unter der [GNU Affero General Public License 3.0](LICENSE):
 
 ## Erkennung
 
-- Das Modell sieht das Kamerabild im Hochformat mit 1024×576 Pixeln, also unverzerrt. Standard ist YOLO11m (genau). Ist das iPhone dafür zu langsam, schaltet die App automatisch auf YOLO11s um. Unten rechts steht, welches Modell läuft und wie viele Millisekunden es braucht.
+- Das Modell sieht das Kamerabild im Hochformat mit 1024×576 Pixeln, also unverzerrt. Standard ist YOLO26l (genau). Ist das iPhone dafür zu langsam oder spart es Energie, schaltet die App automatisch auf YOLO26s um. Unten rechts steht, welches Modell läuft und wie viele Millisekunden es braucht.
 - Jedes zweite Bild wird zusätzlich die Bildmitte vergrößert untersucht. So werden weit entfernte Autos und Personen am Horizont etwa 1,7-mal größer gesehen.
 - Ein Kalman-Filter glättet Boxen, Entfernung und Tempo. Kurz verdeckte Objekte behalten ihre ID bis zu 2 Sekunden; danach erkennt die App sie bis zu 10 Sekunden lang an Farbe, Größe und Position wieder (nur im Arbeitsspeicher).
 
@@ -202,14 +202,18 @@ Einstellungen werden auf zwei verschiedenen Sammlungen gewählt und auf Szenen g
 
 | Nur zum Prüfen, nie zum Einstellen benutzt | vorher | jetzt |
 |---|---|---|
-| MOT17: Gesamtnote HOTA (Finden und Wiedererkennen) | 42,8 | 44,2 |
-| MOT17: falsche Rahmen | 25,2 % | 22,4 % |
-| Straßenvideos: falsche Personen-Rahmen | 6,9 % | 5,7 % |
-| Straßenvideos: falsche Fahrzeug-Rahmen | 8,3 % | 6,1 % |
+| MOT17: Gesamtnote HOTA (Finden und Wiedererkennen) | 44,2 | 46,7 |
+| MOT17: falsche Rahmen in dichten Menschenmengen (hier schlechter) | 22,4 % | 25,7 % |
+| Straßenvideos: gefundene Personen | 77,9 % | 84,0 % |
+| Straßenvideos: falsche Personen-Rahmen | 3,5 % | 2,4 % |
+| Straßenvideos: gefundene Fahrzeuge | 94,5 % | 96,3 % |
+| Straßenvideos: falsche Fahrzeug-Rahmen | 2,6 % | 2,7 % |
 | KITTI: Entfernung zu Personen in 15–30 m, mittlerer Fehler | 5,5 % | 4,6 % |
 | KITTI: Entfernung zu Lkw in 3–15 m, mittlerer Fehler | 11,9 % | 3,7 % |
 | Schusswaffe in der Hand: Alarm innerhalb von 8 s (198 freie Bilder, nachgerechnet) | 67 % | 77 % |
 | Fehlalarm bei ähnlichen Dingen wie Stativ oder Gitarre (620 Bilder, nachgerechnet) | 2,0 % | 2,7 % |
+
+Die ersten sechs Zeilen vergleichen YOLO11m mit YOLO26l, jedes mit eigenen Einstellungen des Trackers. Fünf Modelle standen zur Wahl; die Regel, welches gewinnt, stand vor dem Ergebnis fest (`.github/workflows/tracker-search.yml`).
 
 Ideen aus öffentlichen Arbeiten: [ByteTrack](https://arxiv.org/abs/2110.06864), [BoT-SORT](https://arxiv.org/abs/2206.14651), [Deep OC-SORT](https://arxiv.org/abs/2302.11813), [HOTA](https://arxiv.org/abs/2009.07736). Prüfdaten: [MOT17](https://motchallenge.net/data/MOT17/) und [KITTI](https://www.cvlibs.net/datasets/kitti/) (beide CC BY-NC-SA 3.0, nur zum Messen benutzt, nichts davon steckt in der App), Straßenvideos von Wikimedia Commons.
 
@@ -246,7 +250,7 @@ Am besten einen Film mit bekannten Szenen laufen lassen. Ab etwa 10 Fällen pro 
 
 ## Akku und Anzeige
 
-- **Energie** (Einstellungen): *Sparsam* (720p, 15 Bilder/s, YOLO11s, Geräusch-Radar aus, gröberes GPS), *Auto* (Standard: 20 Bilder/s, spart automatisch bei Stromsparmodus, Akku unter 30 % oder wenn das iPhone heiß wird) und *Maximal* (30 Bilder/s). Beim Sparen steht unten „ECO“. Ab kritischer Hitze läuft die App immer mit 10 Bildern/s.
+- **Energie** (Einstellungen): *Sparsam* (720p, 15 Bilder/s, YOLO26s, Geräusch-Radar aus, gröberes GPS), *Auto* (Standard: 20 Bilder/s, spart automatisch bei Stromsparmodus, Akku unter 30 % oder wenn das iPhone heiß wird) und *Maximal* (30 Bilder/s). Beim Sparen steht unten „ECO“. Ab kritischer Hitze läuft die App immer mit 10 Bildern/s.
 - **Profi-Look** (Standard): ruhige farbige Rahmen und Schilder (Blau Fahrzeuge, Ocker Personen, Grün Objekte). Skelett und Laufrichtungs-Pfeil erscheinen nur beim anvisierten Ziel (doppelt tippen), bei Alarmen und bei „CROSSING AHEAD“. Ausgeschaltet erscheint das klassische HUD.
 - **Kompakte Anzeige** (Standard): Schilder überlappen nie; die große Infokarte gibt es nur für das anvisierte Ziel und Alarme. HOST und READS liegen auf Knöpfen unten.
 

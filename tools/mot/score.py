@@ -177,8 +177,8 @@ def head():
 pool = ProcessPoolExecutor(os.cpu_count())
 OLD = {"scaled": 0, "colours": 0, "firstConf": 0, "confNoise": 0, "keepShown": 2, "keepStill": 3, "sizeCoast": .5, "slowdown": .8, "agility": .4, "posNoise": .06,
        "sizeNoise": .1, "minHits": 4, "showScale": 1, "personStart": .22, "steadyShow": .28, "steadyHits": 10, "steadyRatio": .4, "keepLost": 2, "sameLook": .8}
-NOW = {"scaled": 1, "colours": .3, "firstConf": .4, "confNoise": 1.5, "keepShown": 1, "keepStill": 2, "sizeCoast": .3, "slowdown": .8, "agility": .4, "posNoise": .06,
-       "sizeNoise": .05, "minHits": 3, "showScale": .95, "personStart": .22, "steadyShow": .24, "steadyHits": 10, "steadyRatio": .3, "keepLost": 3, "sameLook": .9, "confPower": 1}
+NOW = {"scaled": 0, "colours": .3, "firstConf": .6, "confNoise": 2, "keepShown": 1, "keepStill": 2, "sizeCoast": .3, "slowdown": .9, "agility": .4, "posNoise": .06,
+       "sizeNoise": .05, "minHits": 3, "showScale": .85, "personStart": .22, "steadyShow": .28, "steadyHits": 6, "steadyRatio": .3, "keepLost": 1, "sameLook": .9, "confPower": 1}
 OLD["confPower"] = 1
 GRID = {"confPower": [1, 1.05, 1.1, 1.15, 1.2, 1.3], "scaled": [0, 1], "agility": [.05, .1, .2, .4, .8, 1.6], "posNoise": [.03, .045, .06, .08, .11, .15], "sizeNoise": [.05, .1, .16, .22],
         "colours": [0, .1, .2, .3, .5], "firstConf": [0, .4, .5, .6], "confNoise": [0, .5, 1, 1.5, 2, 3], "keepLost": [1, 1.5, 2, 3], "sameLook": [.7, .75, .8, .85, .9],
@@ -194,7 +194,7 @@ def points(res):
 
 if mode == "compare":
     head()
-    tests = [("before", OLD), ("app now", {})] + [(f"{k} {v}", {k: v}) for k, v in (("showScale", .85), ("showScale", 1), ("minHits", 4), ("steadyRatio", .4), ("keepShown", 2), ("scaled", 0), ("confNoise", 0))]
+    tests = [("before", OLD), ("app now", {})] + [(f"{k} {v}", {k: v}) for k, v in (("showScale", .95), ("showScale", .8), ("minHits", 5), ("steadyRatio", .4), ("keepShown", 2), ("keepLost", 2), ("confNoise", 0))]
     for (name, _), res in zip(tests, runs([c for _, c in tests])):
         line(name, res)
     sys.exit()
