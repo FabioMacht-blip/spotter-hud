@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: "3.11"}
       - run: |
-          $TORCH; $PIP fiftyone
+          eval "$TORCH"; eval "$PIP fiftyone"
           # The whole way once in small, with an interruption: a mistake must show up now and not after hours.
           python tools/weapons/data.py mini 0.01
           (timeout 400 python tools/weapons/train.py yolo11n.pt mini trial 3 & P=$!; until [ -f trial/last.pt ]; do sleep 1; kill -0 $P || exit 1; done; sleep 2; pkill -f tools/weapons/train.py; wait $P || true)
