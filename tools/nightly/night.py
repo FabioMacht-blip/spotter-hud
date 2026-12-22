@@ -33,7 +33,7 @@ mode, subject, state = sys.argv[1], sys.argv[2], Path(sys.argv[3])
 hours = float(sys.argv[4]) if mode == "run" else 1
 S, small = SUBJECTS[subject], hours == 0 or os.environ.get("TRIAL") == "true"
 BASE = {"faces": "yolo26n.pt", "weapons": "yolo11n.pt", "plates": "yolo11n.pt", "objects": "yolo26s.pt"}[subject]
-START = {"plates": "tools/models/plates.pt", "objects": BASE}.get(subject)                      # what the app has now
+START = {"plates": str(Path(__file__).resolve().parents[1] / "models/plates.pt"), "objects": BASE}.get(subject)                      # what the app has now
 if subject == "objects":                    # goes on teaching a finished model, which knows more things than we have pictures for
     NAMES = list(YOLO(BASE).names.values())
     assert " ".join(NAMES) == COCO, NAMES
@@ -48,6 +48,7 @@ FALSE = (.01, .03, .05) if subject == "weapons" else (.02, .05, .1)             
 FRESH = 60 if small else 3000 if subject == "objects" else 5000               # new pictures per night, half of them look-alikes
 KEEP = 60 if small else 6000                # pictures to learn from
 CHECK = 60 if small else 1000 if subject == "objects" else 1500
+DEVICE = os.environ.get("DEVICE", "cpu")    # "0" = the graphics card of a PC
 SURE, TINY = .25, 8                         # counts as found; smaller faces (points in the picture) are not worth arguing about
 
 
@@ -110,7 +111,7 @@ def look(model, rows):
     out = []
     for k in range(0, len(rows), 16):
         part = rows[k:k + 16]
-        for r, p in zip(part, model.predict([x["file"] for x in part], imgsz=LOOK, conf=.02, iou=.5, device="cpu", verbose=False)):
+        for r, p in zip(part, model.predict([x["file"] for x in part], imgsz=LOOK, conf=.02, iou=.5, device=DEVICE, verbose=False)):
             H, W = p.orig_shape
             det = [(int(c), float(q), (x0 / W, y0 / H, (x1 - x0) / W, (y1 - y0) / H)) for (x0, y0, x1, y1), q, c in
                    zip(p.boxes.xyxy.tolist(), p.boxes.conf.tolist(), p.boxes.cls.tolist())]
@@ -223,9 +224,9 @@ for k, r in enumerate(learn):
     (work / "data/labels" / part / f"{name}.txt").write_text("\n".join(f"{c} {x + w / 2:.5f} {y + h / 2:.5f} {w:.5f} {h:.5f}" for c, x, y, w, h in r["items"]))
 (work / "data/data.yaml").write_text(json.dumps({"path": str((work / "data").resolve()), "train": "images/train", "val": "images/val", "names": dict(enumerate(NAMES))}))
 net = YOLO(BASE if first else model)
-# Small steps: it already knows a lot. Strong changes of size and brightness, because the app sees things far away and at night.
-net.train(data=str(work / "data/data.yaml"), **({"epochs": 1} if small else {"time": hours}), imgsz=SIZE, batch=32, device="cpu", workers=4, optimizer="SGD",
-          lr0=.01 if first else .002, warmup_epochs=.5, scale=.8, degrees=10, hsv_v=.6, mosaic=.6, close_mosaic=1, cache=False,
+# Small steps: it already knows a lot, and the usual big first steps (warmup_bias_lr) would shake a finished model. Strong changes of size and brightness, because the app sees things far away and at night.
+net.train(data=str(work / "data/data.yaml"), **({"epochs": 1} if small else {"time": hours}), imgsz=SIZE, batch=32, device=DEVICE, workers=4, optimizer="SGD",
+          lr0=.01 if first else .002, warmup_epochs=.5, warmup_bias_lr=.1 if first else 0, scale=.8, degrees=10, hsv_v=.6, mosaic=.6, close_mosaic=1, cache=False,
           project=str((work / "runs").resolve()), name="n", exist_ok=True, plots=False)
 new = Path(net.trainer.best)
 

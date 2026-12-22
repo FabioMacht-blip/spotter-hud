@@ -1,0 +1,70 @@
+"""The night training on a PC with a graphics card: one specialist after the other, then the report.
+  pc.py <folder> <hours per specialist> [subject ...]      0 hours = rehearsal in a few minutes
+
+<folder> keeps everything: pictures and weights stay on this PC. The lists of pictures and the first models come from this
+project's own runs on GitHub (needs the program `gh`, signed in, and GH_REPO=owner/name outside of a checkout); only files made by
+its own branches, because a model file can contain a program. Night.py runs inside this small file so that Windows can load pictures in several processes at once.
+"""
+import json
+import os
+import runpy
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+FIRST = {"weapons": ["nightly-weapons", "weapon-s-3"], "faces": ["nightly-faces", "face-weights"], "plates": ["nightly-plates"], "objects": ["nightly-objects"]}
+
+
+def gh(path, raw=False):
+    r = subprocess.run(["gh", "api", "repos/{owner}/{repo}" + path], capture_output=True, check=True, cwd=HERE)
+    return r.stdout if raw else json.loads(r.stdout)
+
+
+def fetch(name, folder):
+    """The newest file of this name that a run of this project's own branches left behind; False if there is none."""
+    home = gh("")["id"]
+    good = [a for a in gh(f"/actions/artifacts?name={name}&per_page=50")["artifacts"] if not a["expired"]
+            and a["workflow_run"]["head_repository_id"] == home and a["workflow_run"]["head_branch"] in ("main", "exp/tracker")]
+    if not good:
+        return False
+    folder.mkdir(parents=True, exist_ok=True)
+    pack = folder / "a.zip"
+    pack.write_bytes(gh(f"/actions/artifacts/{max(good, key=lambda a: a['created_at'])['id']}/zip", raw=True))
+    with zipfile.ZipFile(pack) as z:
+        z.extractall(folder)
+    pack.unlink()
+    print("fetched", name, flush=True)
+    return True
+
+
+def night(subject, folder, hours):
+    state = folder / f"nightly-{subject}"
+    if not (folder / f"lists-{subject}.json.gz").exists() and not fetch(f"lists-{subject}", folder):
+        return print(f"{subject}: no list of pictures yet")
+    if not (state / "model.pt").exists():
+        any(fetch(n, state) for n in FIRST[subject])
+        for f in ("faces.pt", "best.pt"):
+            if (state / f).exists() and not (state / "model.pt").exists():
+                (state / f).replace(state / "model.pt")
+        if not (state / "model.pt").exists() and subject in ("weapons", "faces"):
+            return print(f"{subject}: its first training is not finished yet")
+    subprocess.run([sys.executable, __file__, "one", subject, str(state), str(hours)], cwd=folder, env={**os.environ, "DEVICE": "0", "PYTHONUTF8": "1"})
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "one":
+        sys.path.insert(0, str(HERE))
+        sys.argv = [str(HERE / "night.py"), "run", *sys.argv[2:]]
+        import torch
+        if torch.version.hip:       # AMD's library cannot build its own batch norm on Windows without Visual Studio (ROCm/rocm-libraries#15862)
+            torch.batch_norm = lambda *a, _old=torch.batch_norm: torch.native_batch_norm(*a[:-1])[0] if a[0].is_cuda else _old(*a)
+        runpy.run_path(sys.argv[0], run_name="night")
+    else:
+        root, length = Path(sys.argv[1]).resolve(), float(sys.argv[2])
+        for s in sys.argv[3:] or FIRST:
+            night(s, root, length)
+        report = subprocess.run([sys.executable, HERE / "report.py", root], capture_output=True, text=True, encoding="utf-8", env={**os.environ, "PYTHONUTF8": "1"})
+        (root / "morgenbericht.md").write_text(report.stdout + report.stderr, encoding="utf-8")
+        print(report.stdout + report.stderr)

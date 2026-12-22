@@ -50,6 +50,9 @@ jobs:
         with: {path: "lists-${{ matrix.subject }}.json.gz", key: "lists-${{ matrix.subject }}-${{ hashFiles('tools/nightly/lists.py', 'tools/weapons/data.py') }}"}
       - if: env.GO == 'true' && steps.lists.outputs.cache-hit != 'true'
         run: python tools/nightly/lists.py $SUBJECT
+      - if: env.GO == 'true'                   # for training on a PC (tools/nightly/pc.py)
+        uses: actions/upload-artifact@v4
+        with: {name: "lists-${{ matrix.subject }}", path: "lists-${{ matrix.subject }}.json.gz", retention-days: 90, compression-level: 0}
       - if: env.GO == 'true'
         run: |
           if [ "${{ inputs.open_test }}" = true ]; then python tools/nightly/night.py test $SUBJECT state
