@@ -86,10 +86,10 @@ final class ObjectTracker {
         var showScale = 1.0       // on the confidence needed to be shown
         var recent = 0.0          // current confidence needed to stay on screen
         // People the detector is unsure about (far, half hidden): shown once they were found again and again.
-        var personStart = 0.3     // confidence to start following a person
-        var steadyShow = 0.42     // average confidence that is enough for a steady person
-        var steadyHits = 12.0     // finds that make a person steady
-        var steadyRatio = 0.6     // share of the searched frames with a find
+        var personStart = 0.22    // confidence to start following a person
+        var steadyShow = 0.28     // average confidence that is enough for a steady person
+        var steadyHits = 10.0     // finds that make a person steady
+        var steadyRatio = 0.4     // share of the searched frames with a find
     }
     static var tuning = Tuning()
 
@@ -212,9 +212,9 @@ final class ObjectTracker {
     /// Average confidence this track needs. Many finds in the same place make up for low confidence.
     private func neededConf(_ t: Track) -> Double {
         let k = ObjectTracker.tuning
-        let base = Double(ObjectTracker.showConf[t.label, default: 0.6]) * k.showScale
+        let base = Double(ObjectTracker.showConf[t.label, default: 0.6]) * k.showScale * (night ? 0.9 : 1)
         let steady = t.kind == .person && Double(t.hits) >= k.steadyHits && t.hitRatio >= k.steadyRatio
-        return (steady ? min(base, k.steadyShow) : base) * (night ? 0.9 : 1)
+        return steady ? min(base, k.steadyShow) : base
     }
 
     /// Groups whose labels the detector often swaps for the same object.

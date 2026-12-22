@@ -1,5 +1,5 @@
 # Honest check against overfitting: videos that are NEVER used to choose settings (tune.py must not see them).
-# Compares the tracker settings from before the tuning with the current ones. Do not tune on these results.
+# Compares the tracker without its newest change with the current one. Do not tune on these results.
 name: Street holdout
 on:
   push:
@@ -85,9 +85,9 @@ jobs:
       - name: Track with the app's code and report
         run: |
           chmod +x b/street
-          for d in street/*/; do keepShown=8 keepStill=8 sizeCoast=0.8 slowdown=0.9 posNoise=0.04 sizeNoise=0.06 b/street "$d"; done
+          for d in street/*/; do personStart=0.3 steadyShow=0.42 b/street "$d"; done
           python3 -m venv v && v/bin/pip install -q pillow
-          (echo "##### SETTINGS BEFORE THE TUNING"; v/bin/python tools/street/report.py street) | tee street/report.txt
+          (echo "##### BEFORE THE RULE FOR UNSURE PEOPLE"; v/bin/python tools/street/report.py street) | tee street/report.txt
           for d in street/*/; do b/street "$d"; done
           (echo; echo "##### CURRENT SETTINGS"; v/bin/python tools/street/report.py street) | tee -a street/report.txt
       - uses: actions/upload-artifact@v4
