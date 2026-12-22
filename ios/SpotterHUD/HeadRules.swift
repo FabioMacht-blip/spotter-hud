@@ -7,13 +7,30 @@ enum HeadRules {
     /// A face this large (share of the picture) belongs to somebody close, whom the detector sees as a person too.
     static let largeFace: CGFloat = 0.012
 
-    /// Apple's face detector now and then reports one huge face where there is none.
+    /// Apple's face detector now and then reports faces in clouds or blankets. A face needs a person: a large one
+    /// inside the box, a small one at least nearby (in a crowd not everybody has a box). Otherwise a second look decides.
     static func supported(face f: CGRect, people: [CGRect]) -> Bool {
-        if f.width * f.height < largeFace { return true }
         let c = CGPoint(x: f.midX, y: f.midY)
+        if f.width * f.height < largeFace {
+            return people.contains { p in p.insetBy(dx: -p.width, dy: -p.height * 0.5).contains(c) && p.height >= f.height }
+        }
         return people.contains { p in
             p.insetBy(dx: -p.width * 0.1, dy: -p.height * 0.1).contains(c) && p.width >= f.width * 0.8 && p.height >= f.height * 0.8
         }
+    }
+
+    /// Where to look for faces a second time, larger: the area with all people; when that is nearly the whole
+    /// picture, its upper and lower part in turn.
+    static func faceArea(people: [CGRect], turn: Int) -> CGRect? {
+        let all = people.reduce(CGRect.null) { $0.union($1) }
+        guard !all.isNull else { return nil }
+        var a = all.insetBy(dx: -0.03, dy: -0.03).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        guard !a.isNull, a.width > 0.02, a.height > 0.02 else { return nil }
+        if a.height > 0.6 {
+            let part = a.height * 0.6
+            a = CGRect(x: a.minX, y: turn % 2 == 0 ? a.minY : a.maxY - part, width: a.width, height: part)
+        }
+        return a
     }
 
     /// Share of a person's box height taken by the head: about a fifth of a whole body, half of head and shoulders.

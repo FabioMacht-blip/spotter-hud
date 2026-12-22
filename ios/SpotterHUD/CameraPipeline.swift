@@ -58,6 +58,9 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private var autoFast = false
     private var fovDeg: Double = 0
     private let faceRequest = VNDetectFaceRectanglesRequest()
+    /// Second look at a part of the picture: small faces, and faces without a person.
+    private let faceZoomRequest = VNDetectFaceRectanglesRequest()
+    private var faceTurn = 0
     /// Upper-body detector (default mode): finds people even when only head and torso are visible.
     private let humanRequest = VNDetectHumanRectanglesRequest()
     /// Full-body detector: finds whole people further away.
@@ -82,7 +85,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     }()
     private var handChecks: [Int: (time: Double, votes: Int)] = [:]
     /// Large faces without a person around them, with the number of rounds they were seen in a row.
-    private var doubtfulFaces: [(rect: CGRect, rounds: Int)] = []
+    private var doubtfulFaces: [(rect: CGRect, real: Bool, time: Double)] = []
     private let tracker = ObjectTracker()
     private let security = SecurityEngine()
     /// Optional open-vocabulary model for objects in hands (weapons, headphones, ...), built by CI if possible.
@@ -605,7 +608,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
 
         // 4. Privacy masks: plates (own finder, plus text on vehicles), faces, heads of people
         if let req = plateRequest { findPlates(req, handler: handler, time: ts, width: width) }
-        if doMask { updateMasks(snaps, people: all.filter { $0.label == "person" }.map { $0.rect }) }
+        if doMask { updateMasks(snaps, people: all.filter { $0.label == "person" }.map { $0.rect }, handler: handler) }
         var masks = maskHistory.flatMap { $0 } + plateMasks(time: ts)
         let faceMasks = masks.filter { $0.round }.map { $0.rect }
         // Shown people first; then hidden second boxes, but only where no head is masked yet
@@ -1286,19 +1289,40 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         return was != t.isHand
     }
 
-    private func updateMasks(_ snaps: [TrackSnapshot], people: [CGRect]) {
+    private func lookForFaces(in area: CGRect, handler: VNImageRequestHandler) -> [CGRect] {
+        let a = area.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        guard !a.isNull, a.width > 0.01, a.height > 0.01 else { return [] }
+        faceZoomRequest.regionOfInterest = CGRect(x: a.minX, y: 1 - a.maxY, width: a.width, height: a.height)
+        do { try handler.perform([faceZoomRequest]) } catch { return [] }
+        return (faceZoomRequest.results ?? []).map { o in
+            // Coordinates come relative to the searched area.
+            let b = Self.topLeft(o.boundingBox)
+            return CGRect(x: a.minX + b.minX * a.width, y: a.minY + b.minY * a.height, width: b.width * a.width, height: b.height * a.height)
+        }
+    }
+
+    private func updateMasks(_ snaps: [TrackSnapshot], people: [CGRect], handler: VNImageRequestHandler) {
         var rects: [PrivacyMask] = []
         // Every candidate counts as a person here, shown or not: a real face must never lose its mask.
         let near = people + tracker.tracks.filter { $0.kind == .person }.map { $0.rect }
-        var doubtful: [(rect: CGRect, rounds: Int)] = []
-        let faces = (faceRequest.results ?? []).map { Self.topLeft($0.boundingBox) }.filter { r in
-            if HeadRules.supported(face: r, people: near) { return true }
-            // Seen at the same place again and again: better one mask too many.
-            let rounds = (doubtfulFaces.filter { ObjectTracker.iou($0.rect, r) > 0.5 }.map { $0.rounds }.max() ?? 0) + 1
-            doubtful.append((r, rounds))
-            return rounds >= 5
+        var found = (faceRequest.results ?? []).map { Self.topLeft($0.boundingBox) }
+        faceTurn += 1
+        if let area = HeadRules.faceArea(people: near, turn: faceTurn) {
+            for f in lookForFaces(in: area, handler: handler) where !found.contains(where: { ObjectTracker.iou($0, f) > 0.3 }) { found.append(f) }
         }
-        doubtfulFaces = doubtful
+        doubtfulFaces.removeAll { lastTS - $0.time > 2 }
+        var looks = 0
+        let faces = found.filter { r in
+            if HeadRules.supported(face: r, people: near) { return true }
+            if let known = doubtfulFaces.first(where: { ObjectTracker.iou($0.rect, r) > 0.4 }) { return known.real }
+            // Not judged yet (at most two per round): better one mask too many for a moment.
+            guard looks < 2 else { return true }
+            looks += 1
+            let real = lookForFaces(in: r.insetBy(dx: -r.width * 1.2, dy: -r.height * 1.2), handler: handler)
+                .contains { ObjectTracker.iou($0, r) > 0.3 }
+            doubtfulFaces.append((r, real, lastTS))
+            return real
+        }
         for r in faces {
             rects.append(PrivacyMask(rect: r.insetBy(dx: -r.width * 0.25, dy: -r.height * 0.3)))
         }
@@ -1316,7 +1340,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         platesMasked = plateCount + self.plates.values.filter { lastTS - $0.seen < 1.5 }.count
         facesMasked = faces.count
         maskHistory.append(rects)
-        if maskHistory.count > 2 { maskHistory.removeFirst() }
+        if maskHistory.count > 3 { maskHistory.removeFirst() }
     }
 
     /// Minimum confidence of the plate finder (chosen on test pictures, see tools/plate_eval.py).
