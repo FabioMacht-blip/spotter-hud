@@ -50,7 +50,9 @@ def check(phone, judges, keys, least, sorts):
 
 keys = sorted(set(truth) & set.intersection(*(set(v) for v in [*phones.values(), *big.values()])))
 print(len(keys), "pictures")
-first = "yolo26x-1536" if "yolo26x-1536" in big else "yolo26x-1024"
+# The live picture (960 points) is enlarged 1.6 times to 1536. These pictures have 640, so the same enlargement is 1024; at 1536 the
+# model starts to see things that are not there (36 of 98 instead of 29 of 53 right).
+first = "yolo26x-1024" if "yolo26x-1024" in big else "yolo26x-1536"
 sets = {first + " alone": [big[first]]} | ({first + " and rtdetr-x": [big[first], big["rtdetr-x-640"]]} if "rtdetr-x-640" in big else {})
 for p, phone in phones.items():
     for n, judges in sets.items():
