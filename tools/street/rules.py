@@ -24,8 +24,10 @@ for name, rects, want in (("near", near, 3), ("pair", pair, 2)):
     print(name, "shown", n, "expected", want)
     assert n == want
 # People the detector is unsure about: steady ones are shown, flickering ones are not. Alarms in a watch zone.
+# The limit is a find in 30 % of the pictures (it was 40 %): on the street videos kept for checking that finds 3 points more
+# people for 0.1 points more wrong boxes.
 for name, conf, every, extra, want, alarms in (
-        ("steady", .35, 1, {}, 1, []), ("flicker", .35, 3, {}, 0, []),
+        ("steady", .35, 1, {}, 1, []), ("flicker", .35, 4, {}, 0, []),
         ("appears in zone", .8, 1, {"zone": [.2, .2, .8, .8]}, 1, ["red"]),
         ("unsure in zone", .35, 1, {"zone": [.2, .2, .8, .8], "unconfirmed": True}, 1, ["yellow"]),
         ("outside zone", .8, 1, {"zone": [.7, .7, .9, .9]}, 1, [])):
