@@ -211,9 +211,10 @@ if mode == "power":
 if mode == "beats":
     # f whole picture, l c r enlarged part, - a look at something else (weapons, faces), which the app needs every fourth picture.
     head()
-    tests = ["fcf-", "f-f-", "flf-frf-", "fcf-flf-fcf-frf-", "flcr", "fl-r", "fcl-fcr-", "fclr", "fcfc", "flfr", "ffff"]
-    for b, res in zip(tests, runs([{"beat": b} for b in tests])):
-        line(f"{b:18s} {points(res):7.2f}", res)
+    # With the number: a miss in the whole picture does not count for those it rarely finds (Tuning.zoomOnly).
+    tests = [(b, z) for z in (0, .35, .6) for b in ("fcf-", "f-f-", "flf-frf-", "fcf-flf-fcf-frf-", "fl-r", "fcl-fcr-", "fclr", "fcfc", "flfr", "ffff") if z == 0 or b not in ("f-f-", "ffff")]
+    for (b, z), res in zip(tests, runs([{"beat": b, "zoomOnly": z} for b, z in tests])):
+        line(f"{b:17s} {z:<4} {points(res):7.2f}", res)
     sys.exit()
 
 if mode == "final":

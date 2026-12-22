@@ -86,6 +86,9 @@ final class ObjectTracker {
         var confNoise = 2.0       // unsure finds move the box less
         var keepLost = 1.0        // seconds a hidden track lives on unseen
         var sameLook = 0.9        // likeness needed to get the old number back
+        /// Far people are often seen only in the enlarged parts. A look at the whole picture that misses them then says little, as in the
+        /// theory of target existence (Musicki, IPDA): it does not count if it found them less often than this. 0 = every miss counts.
+        var zoomOnly = 0.0
         var confPower = 1.0       // how sure the object finder really is: its confidence to this power (1 = as it says)
     }
     static let accurate = Tuning()
@@ -115,6 +118,8 @@ final class ObjectTracker {
         var misses = 0
         /// Frames since the track started (for the hit ratio).
         var frames = 1
+        /// Looks at the whole picture since then, and how many of them found it.
+        var wideLooks = 0, wideHits = 0
         var labelVotes: [String: Float] = [:]
         var verifyTime: Double = 0
         var kx: Kalman1D, ky: Kalman1D, kw: Kalman1D, kh: Kalman1D
@@ -409,11 +414,20 @@ final class ObjectTracker {
         let dets = detections.filter { ObjectTracker.kind(for: $0.label) != nil && $0.conf >= 0.22 }
         let k = ObjectTracker.tuning
         func covered(_ t: Track) -> Bool { coverage.contains(CGPoint(x: t.rect.midX, y: t.rect.midY)) }
+        let wide = coverage.width >= 1
+        // Too small for the whole picture: only the enlarged parts can say that it is gone.
+        var blind = Set<Int>()
+        if wide && k.zoomOnly > 0 {
+            for (ti, t) in tracks.enumerated() where t.kind == .person && t.rect.height < 0.25 && t.wideLooks >= 2 {
+                if Double(t.wideHits) < k.zoomOnly * Double(t.wideLooks) { blind.insert(ti) }
+            }
+        }
         // Kalman prediction for every track; matching uses the predicted boxes.
-        for t in tracks {
+        for (ti, t) in tracks.enumerated() {
             t.predict(dt)
             t.syncRect()
-            if covered(t) { t.frames += 1 }
+            if covered(t) && !blind.contains(ti) { t.frames += 1 }
+            if wide { t.wideLooks += 1 }
         }
 
         // Candidate pairs: overlap, or for small/fast objects closeness relative to the box size.
@@ -447,6 +461,8 @@ final class ObjectTracker {
             t.labelVotes[d.label, default: 0] += d.conf
             if let best = t.labelVotes.max(by: { $0.value < $1.value })?.key { t.label = best }
             t.hits += 1
+            if wide { t.wideHits += 1 }
+            if blind.contains(ti) { t.frames += 1 }
             t.misses = 0
             t.lastSeen = time
             updateDistance(t, dt: dt, focalPx: focalPx, frameHeightPx: frameHeightPx)
@@ -477,13 +493,13 @@ final class ObjectTracker {
         }
 
         // Unmatched tracks coast along their (slowing) velocity; shown tracks survive short occlusions.
-        for (ti, t) in tracks.enumerated() where !usedT.contains(ti) && covered(t) {
+        for (ti, t) in tracks.enumerated() where !usedT.contains(ti) && covered(t) && !blind.contains(ti) {
             t.misses += 1
             t.kx.v *= ObjectTracker.tuning.slowdown; t.ky.v *= ObjectTracker.tuning.slowdown; t.kw.v *= ObjectTracker.tuning.sizeCoast; t.kh.v *= ObjectTracker.tuning.sizeCoast
             t.syncRect()
         }
         let expired = tracks.filter { t in
-            let keep: Double = t.rejected ? 2.0 : (t.published ? ObjectTracker.tuning.keepLost : 0.7)
+            let keep: Double = t.rejected ? 2.0 : (t.published ? ObjectTracker.tuning.keepLost : ObjectTracker.tuning.zoomOnly > 0 && t.wideHits == 0 ? 1.2 : 0.7)
             return time - t.lastSeen > keep || t.rect.maxX < 0 || t.rect.minX > 1 || t.rect.maxY < 0 || t.rect.minY > 1
         }
         if !expired.isEmpty {
