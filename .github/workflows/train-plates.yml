@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       epochs:
-        default: "40"
+        default: "24"
       samples:
         default: "5000"
 jobs:
@@ -37,17 +37,28 @@ jobs:
           sed -i 's/Vehicle registration plate/plate/' data/dataset.yaml; cat data/dataset.yaml
           ls data/images/train | wc -l
       - name: Train
+        id: train
+        timeout-minutes: 290
+        continue-on-error: true
         run: |
           python - <<'PY'
           from ultralytics import YOLO
           m = YOLO("yolo11n.pt")
-          m.train(data="data/dataset.yaml", epochs=int("${{ inputs.epochs || 40 }}"), imgsz=512, batch=32, device="cpu",
+          m.train(data="data/dataset.yaml", epochs=int("${{ inputs.epochs || 24 }}"), imgsz=512, batch=32, device="cpu",
                   workers=4, patience=12, scale=0.6, degrees=3, mosaic=1.0, close_mosaic=5, cache=True,
                   project="runs", name="plates", exist_ok=True, plots=False)
-          best = YOLO("runs/plates/weights/best.pt")
-          print("mAP50", best.val(data="data/dataset.yaml", imgsz=512).box.map50)
+          PY
+      # Separate step: a time limit during training must not cost the best weights so far.
+      - name: Check and export the best weights
+        run: |
+          python - <<'PY'
           import shutil
-          shutil.copy("runs/plates/weights/best.pt", "plates.pt")
+          from pathlib import Path
+          from ultralytics import YOLO
+          pt = next(Path(".").rglob("weights/best.pt"))
+          print("weights", pt)
+          print("mAP50", YOLO(pt).val(data="data/dataset.yaml", imgsz=512, device="cpu").box.map50)
+          shutil.copy(pt, "plates.pt")
           shutil.move(YOLO("plates.pt").export(format="onnx", imgsz=[384, 640], simplify=True), "plates.onnx")
           PY
       - uses: actions/upload-artifact@v4
@@ -56,5 +67,4 @@ jobs:
           path: |
             plates.pt
             plates.onnx
-            runs/plates/results.csv
           retention-days: 14
