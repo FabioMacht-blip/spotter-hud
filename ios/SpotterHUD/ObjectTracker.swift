@@ -81,7 +81,7 @@ final class ObjectTracker {
         var slowdown = 0.8        // how fast an unseen box stops moving
         var agility = 0.4         // how quickly the box follows a change of speed
         var posNoise = 0.06       // how much the detector's position jitters (share of the box size)
-        var sizeNoise = 0.1 
+        var sizeNoise = 0.1
         var minHits = 4.0         // finds before a box is shown
         var showScale = 1.0       // on the confidence needed to be shown
         var recent = 0.0          // current confidence needed to stay on screen
@@ -476,10 +476,12 @@ final class ObjectTracker {
         let people = tracks.filter { $0.kind == .person && !$0.rejected }
         let was = Set(people.filter { $0.duplicate }.map { $0.id })
         for t in people { t.duplicate = false; t.group = false }
-        // A box around two or more separate people is no person.
+        // A box around two or more separate people is no person. They must be about as tall as the box:
+        // small people inside a tall box are standing behind somebody close to the camera.
         for g in people {
             let limit: CGFloat = was.contains(g.id) ? 0.65 : 0.8
-            let parts = people.filter { $0 !== g && $0.published && $0.area < g.area * 0.75 && inside($0.rect, g.rect) > limit }
+            let parts = people.filter { $0 !== g && $0.published && $0.area < g.area * 0.75
+                && $0.rect.height > g.rect.height * 0.55 && inside($0.rect, g.rect) > limit }
             let separate = parts.contains { a in parts.contains { b in a !== b && ObjectTracker.iou(a.rect, b.rect) < 0.1 } }
             if separate { g.duplicate = true; g.group = true }
         }

@@ -66,7 +66,7 @@ def run(cfg):
 grid = {"keepStill": [2, 4, 8, 12], "sizeCoast": [.5, .8], "keepShown": [1, 3], "slowdown": [.6, .9], "agility": [.4, 2], "posNoise": [.04, .08],
         "sizeNoise": [.04, .1], "showScale": [.95, 1.05]}
 best, top = {}, run({})
-for turn in range(2):                           # one setting after the other, twice
+for turn in range(int(os.environ.get("TURNS", "0"))):                           # one setting after the other, twice
     for k, vals in grid.items():
         for v in vals:
             if best.get(k) == v: continue
