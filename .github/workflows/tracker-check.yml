@@ -4,7 +4,7 @@ name: Tracker check
 on:
   push:
     branches-ignore: ["feat/**"]     # already checked on the branch where the work is done
-    paths: ["tools/mot/score.py", "tools/street/main.swift", "tools/street/build.sh", "tools/street/rules.py", ".github/workflows/tracker-check.yml", "ios/SpotterHUD/ObjectTracker.swift",
+    paths: ["tools/mot/score.py", "tools/street/main.swift", "tools/street/build.sh", "tools/street/rules.py", ".github/workflows/tracker-check.yml", "ios/SpotterHUD/ObjectTracker.swift", "ios/SpotterHUD/Views/**", "ios/SpotterHUD/CameraPipeline.swift",
             "ios/SpotterHUD/RangeModel.swift", "ios/SpotterHUD/Plausibility.swift", "ios/SpotterHUD/CameraMotion.swift", "ios/SpotterHUD/SecurityEngine.swift", "ios/SpotterHUD/WeaponEvidence.swift"]
   workflow_dispatch:
 concurrency: {group: "tracker-check-${{ github.ref }}", cancel-in-progress: true}
@@ -31,3 +31,10 @@ jobs:
           bash tools/street/build.sh "$PWD/tracker" & python3 -m venv v && v/bin/pip install -q numpy scipy; wait
           python3 tools/street/rules.py ./tracker
           v/bin/python tools/mot/score.py ./tracker data compare | tee "$GITHUB_STEP_SUMMARY"
+  # SwiftUI and Core ML exist only on Macs, but spelling and brackets of every file can be checked here at once.
+  syntax:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: find ios tools house -name "*.swift" -print0 | xargs -0 -n1 -P4 swiftc -frontend -parse && echo "all Swift files can be read"
