@@ -19,7 +19,32 @@ enum HeadRules {
     /// Share of a person's box height taken by the head: about a fifth of a whole body, half of head and shoulders.
     /// In between it grows evenly, so somebody standing with legs apart does not get a head like a close-up.
     static func headShare(widthToHeight a: CGFloat) -> CGFloat {
-        0.21 + (0.48 - 0.21) * min(1, max(0, (a - 0.5) / 0.4))
+        // Wider than high: hardly more than the head itself is visible.
+        if a > 0.9 { return 0.48 + (0.85 - 0.48) * min(1, (a - 0.9) / 0.3) }
+        return 0.21 + (0.48 - 0.21) * max(0, (a - 0.5) / 0.4)
+    }
+
+    /// Which people (index) have a found face of their own? `faces` are the masks around the faces, in pixels.
+    /// Every face counts for one person only: the neighbour's face inside somebody's box must not leave
+    /// that person's own head open.
+    static func ownFace(faces: [CGRect], people: [CGRect]) -> Set<Int> {
+        var pairs: [(cost: CGFloat, face: Int, person: Int)] = []
+        for (i, p) in people.enumerated() {
+            let head = p.height * headShare(widthToHeight: p.width / max(p.height, 1))
+            let top = CGRect(x: p.minX, y: p.minY - p.height * 0.05, width: p.width, height: p.height * 0.6)
+            for (k, f) in faces.enumerated() {
+                let c = CGPoint(x: f.midX, y: f.midY)
+                // Somebody far behind has a much smaller face, somebody in front a much bigger one.
+                guard top.contains(c), f.height > head * 0.4, f.height < head * 3 else { continue }
+                pairs.append((hypot(c.x - p.midX, c.y - (p.minY + head * 0.5)) / max(head, 1), k, i))
+            }
+        }
+        var usedFaces = Set<Int>(), out = Set<Int>()
+        for x in pairs.sorted(by: { $0.cost < $1.cost }) where !usedFaces.contains(x.face) && !out.contains(x.person) {
+            usedFaces.insert(x.face)
+            out.insert(x.person)
+        }
+        return out
     }
 
     /// Largest believable head (in pixels) for a person's box: joints of two people mixed up give giant heads.

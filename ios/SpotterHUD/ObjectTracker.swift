@@ -127,6 +127,12 @@ final class ObjectTracker {
         var rejected = false
         /// Only a hand in front of the camera, no person (CameraPipeline.findOwnHands).
         var isHand = false
+        /// Close looks in a row that found nobody here (large boxes only: far people are often missed) (plush toy, coat on a hook), and when a face, a
+        /// skeleton or a close look last proved a person.
+        var emptyLooks = 0
+        var bodyTime: Double = -100
+        var bodyCheck: Double = -100
+        var noPerson: Bool { isHand || emptyLooks >= 4 }
         var published = false
         var humanMisses = 0
         /// How often Apple's human or pose detector agreed.
@@ -585,7 +591,7 @@ final class ObjectTracker {
         let k = ObjectTracker.tuning
         let still = t.hits >= 15 && hypot(t.kx.v, t.ky.v) < 0.03
         let keep = Int(still ? max(k.keepStill, k.keepShown) : k.keepShown)
-        guard !t.rejected, !t.isHand, !t.duplicate, !t.odd, t.hits >= Int(k.minHits) + (night ? 2 : 0),
+        guard !t.rejected, !t.noPerson, !t.duplicate, !t.odd, t.hits >= Int(k.minHits) + (night ? 2 : 0),
               t.misses <= (t.published ? (panning > 0.015 ? min(4, keep) : keep) : min(3, keep)),
               Double(t.conf) >= k.recent,
               Double(t.meanConf) >= neededConf(t) else { return false }

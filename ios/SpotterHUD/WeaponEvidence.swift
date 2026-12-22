@@ -6,6 +6,22 @@ struct HandLook {
     let person: Int
     let model: String
     let dets: [Detection]
+    /// Part of the picture that was searched (only for looks at the scene, person = `scene`).
+    var area = CGRect(x: 0, y: 0, width: 1, height: 1)
+    static let scene = -1
+}
+
+/// Firearm without a person: on a bed, on a table, or held into the picture from outside.
+struct LooseWeapon {
+    let id: Int
+    var rect: CGRect
+    var evidence = WeaponEvidence()
+
+    /// Same thing as in the look before? The box changes its shape a lot when the phone moves.
+    func matches(_ r: CGRect) -> Bool {
+        let d = hypot(r.midX - rect.midX, r.midY - rect.midY)
+        return d < max(rect.width, rect.height, r.width, r.height) * 0.6
+    }
 }
 
 /// Collects evidence for a weapon over several independent looks at the same person.

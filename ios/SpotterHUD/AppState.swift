@@ -538,8 +538,16 @@ final class AppState: ObservableObject {
             if platesMasked != out.platesMasked { platesMasked = out.platesMasked }
             if facesMasked != out.facesMasked { facesMasked = out.facesMasked }
             if !out.model.isEmpty { detInfo = "YOLO\(out.model) \(Int(out.detMs)) MS" }
-            if alerts.contains(where: { now.timeIntervalSince($0.time) > 8 }) {
-                alerts.removeAll { now.timeIntervalSince($0.time) > 8 }
+            // A weapon alarm goes when nobody is marked any more, so that it never seems to mean somebody else.
+            let armedPeople = Set(tracks.filter { t in t.sec.holding.contains { $0.threat >= 2 } }.map { "\($0.id)" })
+            let old = { (a: HUDAlert) -> Bool in
+                let age = now.timeIntervalSince(a.time)
+                guard a.key.hasPrefix("WEAPON:"), age <= 8 else { return age > 8 }
+                let who = a.key.components(separatedBy: ":")[1]
+                return age > 2.5 && (who == "SCENE" ? self.security.loose.isEmpty : !armedPeople.contains(who))
+            }
+            if alerts.contains(where: old) {
+                alerts.removeAll(where: old)
             }
         }
         // Blue light counts only for over a second and together with a vehicle or a siren.

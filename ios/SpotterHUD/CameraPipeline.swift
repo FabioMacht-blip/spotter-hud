@@ -47,6 +47,8 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     /// Whole frame processing time (ms) – drives the automatic load control.
     private var frameMsEMA: Double = 0
     private var zoomCount = 0
+    private var slotCount = 0
+    private var sceneCount = 0
     private var heavy = false
     /// Requested energy level (set from AppState) and the one applied to the camera.
     private var power = PowerLevel.balanced
@@ -271,7 +273,8 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         if let url = Bundle.main.url(forResource: "detector_fast", withExtension: "mlmodelc")
             ?? Bundle.main.url(forResource: "detector", withExtension: "mlmodelc"),
            let ml = try? MLModel(contentsOf: url), let vn = try? VNCoreMLModel(for: ml) {
-            vn.featureProvider = ThresholdProvider(iou: 0.5, confidence: 0.25)
+            // Low, because "nobody there" must be a safe answer; things in hands need 0.35 anyway (SecurityEngine).
+            vn.featureProvider = ThresholdProvider(iou: 0.5, confidence: 0.15)
             let r = VNCoreMLRequest(model: vn)
             r.imageCropAndScaleOption = .scaleFill
             cropRequest = r
@@ -443,15 +446,21 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         // 1. Exactly one big model run per frame, in turn: full frame on every second frame; in between
         // the zoom tile or the zoom on a person. The Kalman filter carries the boxes in between.
         let people = Array(tracker.tracks
-            .filter { $0.kind == .person && $0.published && !$0.rejected && !$0.isHand && !$0.duplicate && $0.misses <= 2 }
+            .filter { $0.kind == .person && $0.published && !$0.rejected && !$0.noPerson && !$0.duplicate && $0.misses <= 2 }
             .sorted { $0.area > $1.area }
             .prefix(3))
         let odd = frameIndex % 2 == 1
         let zoomTurn = (frameIndex / 2) % 2 == 1
-        let doHand = odd && !people.isEmpty && (zoomTurn || tileRequest == nil)
+        let zoomSlot = odd && (zoomTurn || tileRequest == nil)
+        // Some of the close looks go to the scene: a firearm without a person. More often at a first sign.
+        let sceneReq = weaponRequest ?? handRequest
+        if zoomSlot { slotCount += 1 }
+        let hint = security.looseSuspect != nil
+        let doSceneLook = zoomSlot && sceneReq != nil && slotCount % (people.isEmpty ? (hint ? 1 : 2) : (hint ? 2 : 4)) == 0
+        let doHand = zoomSlot && !doSceneLook && !people.isEmpty
         // Also when saving energy: it takes the place of a full-frame run, so it costs nothing extra.
-        let doTile = odd && !doHand && tileRequest != nil
-        let doFull = !odd || (!doHand && !doTile)
+        let doTile = odd && !doHand && !doSceneLook && tileRequest != nil
+        let doFull = !odd || (!doHand && !doTile && !doSceneLook)
 
         // Apple's checks only when there is something for them to do.
         var requests: [VNRequest] = []
@@ -474,6 +483,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         // Camera pan since the last frame: boxes, joints and masks move along before anything else happens.
         let pan = cameraMotion.update(smallGray(raw, size: size))
         tracker.moveScene(dx: pan.dx, dy: pan.dy)
+        security.moveScene(dx: pan.dx, dy: pan.dy)
         if let g = flags.gravity {
             let f = focalPx
             tracker.horizon = { Plausibility.horizon(gx: g.x, gy: g.y, gz: g.z, x: $0, focalPx: f,
@@ -528,20 +538,25 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                 let (tag, req, aspect) = models[zoomCount % models.count]
                 // Every second look goes to somebody with first signs of a weapon, so the answer comes fast.
                 let suspects = people.filter { security.suspects.contains($0.id) }
-                let p = zoomCount % 2 == 0 && !suspects.isEmpty ? suspects[(zoomCount / 2) % suspects.count]
+                var p = zoomCount % 2 == 0 && !suspects.isEmpty ? suspects[(zoomCount / 2) % suspects.count]
                                                                 : people[(zoomCount / models.count) % people.count]
+                // The normal detector also answers whether there is anybody at all.
+                if tag == "c", let q = unprovenPerson(time: ts) { p = q }
                 let roi = Self.personROI(p.rect, aspect: aspect, size: size)
                 req.regionOfInterest = CGRect(x: roi.minX, y: 1 - roi.maxY, width: roi.width, height: roi.height)
                 try? handler.perform([req])
-                let dets = Self.detections(req.results).map { d in
+                let found = Self.detections(req.results).map { d in
                     Detection(rect: CGRect(x: roi.minX + d.rect.minX * roi.width, y: roi.minY + d.rect.minY * roi.height,
                                            width: d.rect.width * roi.width, height: d.rect.height * roi.height),
                               label: d.label, conf: d.conf)
-                }.filter { $0.label != "person" }
+                }
+                if tag == "c" { proveBody(p, looks: found, time: ts) }
+                let dets = found.filter { $0.label != "person" }
                 personDets["\(p.id)-\(tag)"] = (ts, dets)
                 looks.append(HandLook(person: p.id, model: tag, dets: dets))
             }
         }
+        if doSceneLook, let req = sceneReq { looks.append(sceneLook(req, handler: handler)) }
         personDets = personDets.filter { ts - $0.value.time < 1.5 }
         lastHandDets = personDets.values.flatMap { $0.dets }
 
@@ -592,15 +607,18 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         if let req = plateRequest { findPlates(req, handler: handler, time: ts, width: width) }
         if doMask { updateMasks(snaps, people: all.filter { $0.label == "person" }.map { $0.rect }) }
         var masks = maskHistory.flatMap { $0 } + plateMasks(time: ts)
-        let faces = masks.filter { $0.round }.map { CGPoint(x: $0.rect.midX, y: $0.rect.midY) }
+        let faceMasks = masks.filter { $0.round }.map { $0.rect }
         // Shown people first; then hidden second boxes, but only where no head is masked yet
         // (two people close together are often taken for one, and the second head stayed open).
-        let maskPeople = tracker.tracks.filter { $0.kind == .person && $0.hits >= 2 && !$0.group && !$0.isHand }
-        for t in maskPeople where !t.duplicate {
-            if let m = Self.headMask(t, faces: faces, size: size, time: ts) { masks.append(PrivacyMask(rect: m)) }
+        let maskPeople = tracker.tracks.filter { $0.kind == .person && $0.hits >= 2 && !$0.group && !$0.noPerson }
+        let shownPeople = maskPeople.filter { !$0.duplicate }
+        func px(_ r: CGRect) -> CGRect { CGRect(x: r.minX * size.width, y: r.minY * size.height, width: r.width * size.width, height: r.height * size.height) }
+        let own = HeadRules.ownFace(faces: faceMasks.map(px), people: shownPeople.map { px($0.rect) })
+        for (i, t) in shownPeople.enumerated() where !own.contains(i) {
+            if let m = Self.headMask(t, size: size, time: ts) { masks.append(PrivacyMask(rect: m)) }
         }
         for t in maskPeople where t.duplicate {
-            guard let m = Self.headMask(t, faces: faces, size: size, time: ts, hidden: true) else { continue }
+            guard let m = Self.headMask(t, size: size, time: ts, hidden: true) else { continue }
             let c = CGPoint(x: m.midX, y: m.midY)
             if !masks.contains(where: { $0.round && $0.rect.contains(c) }) { masks.append(PrivacyMask(rect: m)) }
         }
@@ -723,6 +741,13 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         if useHumans {
             humans = ((humanRequest.results ?? []) + (humanFullRequest.results ?? [])).map { Self.topLeft($0.boundingBox) }
         }
+        if useHumans {
+            // A face proves a person, also when the close looks were unsure.
+            for f in (faceRequest.results ?? []) where f.confidence >= 0.65 {
+                let c = CGPoint(x: f.boundingBox.midX, y: 1 - f.boundingBox.midY)
+                for t in tracker.tracks where t.kind == .person && t.rect.contains(c) { t.bodyTime = lastTS; t.emptyLooks = 0 }
+            }
+        }
         var skeletons: [[CGPoint]] = []
         if usePose {
             for obs in poseRequest.results ?? [] {
@@ -732,6 +757,12 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             }
         }
         var changed = false
+        for t in tracker.tracks where t.kind == .person {
+            if skeletons.contains(where: { pts in Double(pts.filter { t.rect.contains($0) }.count) >= Double(pts.count) * 0.7 }) {
+                t.bodyTime = lastTS
+                t.emptyLooks = 0
+            }
+        }
         for t in tracker.tracks where t.kind == .person && t.verified != true {
             let byHuman = humans.contains { h in
                 ObjectTracker.iou(h, t.rect) >= 0.25 ||
@@ -1154,12 +1185,10 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
 
     /// Head of a person without a detected face (a face already has its own, exact mask): from the body
     /// pose when it is fresh, otherwise estimated from the box of a confirmed person.
-    static func headMask(_ t: ObjectTracker.Track, faces: [CGPoint], size: CGSize, time: Double,
+    static func headMask(_ t: ObjectTracker.Track, size: CGSize, time: Double,
                          hidden: Bool = false) -> CGRect? {
         let r = t.rect
         let W = size.width, H = size.height
-        let top = CGRect(x: r.minX, y: r.minY - r.height * 0.05, width: r.width, height: r.height * 0.6)
-        if faces.contains(where: { top.contains($0) }) { return nil }
         if time - t.poseTime < 1, let nose = t.pose["nose"] {
             // A head is about as wide as 1.4 × nose-to-neck or 0.64 × the shoulders.
             var half: CGFloat = 5
@@ -1177,6 +1206,48 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         let h = r.height * HeadRules.headShare(widthToHeight: r.width * W / max(r.height * H, 1))
         let w = min(r.width * 0.75, h * H * 1.1 / W)
         return CGRect(x: r.midX - w / 2, y: r.minY - h * 0.08, width: w, height: h)
+    }
+
+    /// Whole picture and its middle in turn; at a first sign of a firearm the area around it.
+    private func sceneLook(_ req: VNCoreMLRequest, handler: VNImageRequestHandler) -> HandLook {
+        sceneCount += 1
+        var area = sceneCount % 2 == 0 ? CGRect(x: 0, y: 0, width: 1, height: 1) : CGRect(x: 0.15, y: 0.2, width: 0.6, height: 0.6)
+        if let r = security.looseSuspect, sceneCount % 3 != 0 {
+            let side = min(1, max(0.35, max(r.width, r.height) * 1.8))
+            area = CGRect(x: min(1 - side, max(0, r.midX - side / 2)), y: min(1 - side, max(0, r.midY - side / 2)), width: side, height: side)
+        }
+        req.regionOfInterest = CGRect(x: area.minX, y: 1 - area.maxY, width: area.width, height: area.height)
+        try? handler.perform([req])
+        let dets = Self.detections(req.results).map { d in
+            Detection(rect: CGRect(x: area.minX + d.rect.minX * area.width, y: area.minY + d.rect.minY * area.height,
+                                   width: d.rect.width * area.width, height: d.rect.height * area.height),
+                      label: d.label, conf: d.conf)
+        }
+        return HandLook(person: HandLook.scene, model: weaponRequest != nil ? "w" : "h", dets: dets, area: area)
+    }
+
+    /// Somebody without a face, skeleton or good close look in the last seconds; the one waiting longest first.
+    private func unprovenPerson(time: Double) -> ObjectTracker.Track? {
+        tracker.tracks.filter {
+            $0.kind == .person && !$0.rejected && !$0.isHand && $0.hits >= 5 && $0.misses <= 1 && $0.area > 0.03
+                && time - $0.bodyTime > 3 && time - $0.bodyCheck > 0.5
+        }.min { $0.bodyCheck < $1.bodyCheck }
+    }
+
+    /// Four close looks in a row without anybody there: a plush toy or a coat, not a person.
+    private func proveBody(_ t: ObjectTracker.Track, looks: [Detection], time: Double) {
+        t.bodyCheck = time
+        let seen = looks.contains { d in
+            guard d.label == "person" else { return false }
+            let i = d.rect.intersection(t.rect)
+            return !i.isNull && i.width * i.height > min(t.area, d.rect.width * d.rect.height) * 0.5
+        }
+        if seen {
+            t.bodyTime = time
+            t.emptyLooks = 0
+        } else if time - t.bodyTime > 2 && t.area > 0.03 {
+            t.emptyLooks += 1
+        }
     }
 
     /// Tiny grey copy of the frame for the pan measurement.

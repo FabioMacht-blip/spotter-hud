@@ -35,6 +35,10 @@ final class SecurityEngine {
     private var weapons: [Int: WeaponEvidence] = [:]
     /// People with some evidence, but not enough yet: the camera looks at them again first.
     var suspects: Set<Int> { Set(weapons.filter { $0.value.pending }.keys) }
+    private var loose: [LooseWeapon] = []
+    private var looseCounter = 0
+    /// Something lying around could be a firearm: where to look again.
+    var looseSuspect: CGRect? { loose.first { $0.evidence.pending }?.rect }
     private var heldAlerted = Set<String>()
     private var heldList: [Int: [HeldItem]] = [:]
     private var lastHeldT: Double = 0
@@ -65,6 +69,11 @@ final class SecurityEngine {
         footPrev = [:]
     }
 
+    /// The camera turned: things without a track of their own move along.
+    func moveScene(dx: CGFloat, dy: CGFloat) {
+        for i in loose.indices { loose[i].rect = loose[i].rect.offsetBy(dx: dx, dy: dy) }
+    }
+
     func process(tracks: [ObjectTracker.Track], detections: [Detection], handDetections: [Detection],
                  looks: [HandLook] = [], time: Double, armed: Bool, zones: [Zone], strict: Bool,
                  luma: (mean: Double, edge: Double)?) -> (SecurityFrame, [Int: TrackSecurity]) {
@@ -74,7 +83,7 @@ final class SecurityEngine {
         if armed { armedSince = armedSince ?? time } else { armedSince = nil }
         out.armed = armed
 
-        let visible = tracks.filter { $0.published && !$0.rejected && !$0.isHand && !$0.duplicate && !$0.odd && $0.misses <= 5 }
+        let visible = tracks.filter { $0.published && !$0.rejected && !$0.noPerson && !$0.duplicate && !$0.odd && $0.misses <= 5 }
         let people = visible.filter { $0.kind == .person }
 
         // 1. Tripwires and watch areas (phone must be still, otherwise the lines move with the image)
@@ -153,7 +162,8 @@ final class SecurityEngine {
         }
 
         // 4. Objects in hands, with danger level (works handheld too; weapons only as "POSSIBLE")
-        weighLooks(looks, people: people, time: time, strict: strict)
+        weighLooks(looks.filter { $0.person != HandLook.scene }, people: people, time: time, strict: strict)
+        for look in looks where look.person == HandLook.scene { weighScene(look, people: people, time: time, strict: strict, out: &out) }
         updateHeld(people: people, detections: detections + handDetections, time: time, strict: strict,
                    per: &per, out: &out)
 
@@ -193,6 +203,14 @@ final class SecurityEngine {
         out.unattended = bags.compactMap { b in
             guard let s = b.aloneSince, time - s > 10 else { return nil }
             return UnattendedItem(id: b.id, label: b.label.uppercased(), rect: b.rect, seconds: time - s)
+        }
+        // Not twice when the same firearm is already shown at a person.
+        out.loose = loose.compactMap { w in
+            guard var item = w.evidence.items.first(where: { WeaponEvidence.group($0.label) == .firearm }) else { return nil }
+            let c = CGPoint(x: w.rect.midX, y: w.rect.midY)
+            if people.contains(where: { p in p.rect.contains(c) && !(weapons[p.id]?.items.isEmpty ?? true) }) { return nil }
+            item.rect = w.rect
+            return item
         }
         out.tamper = tamper
         return (out, per)
@@ -264,6 +282,41 @@ final class SecurityEngine {
             var e = weapons[p.id] ?? WeaponEvidence()
             e.look(model: look.model, best: best, time: time, need: strict ? WeaponEvidence.strictAlarm : WeaponEvidence.alarm)
             weapons[p.id] = e
+        }
+    }
+
+    /// Look at the whole scene: firearms only (a knife on a kitchen table is nothing special).
+    private func weighScene(_ look: HandLook, people: [ObjectTracker.Track], time: Double, strict: Bool,
+                            out: inout SecurityFrame) {
+        var found = look.dets.filter { WeaponEvidence.group($0.label) == .firearm && $0.rect.width * $0.rect.height < 0.5 }
+            .sorted { $0.conf > $1.conf }
+        let need = strict ? WeaponEvidence.strictAlarm : WeaponEvidence.alarm
+        for i in loose.indices where look.area.contains(CGPoint(x: loose[i].rect.midX, y: loose[i].rect.midY)) {
+            var best: [WeaponEvidence.Group: (label: String, conf: Float, rect: CGRect)] = [:]
+            if let d = found.first(where: { loose[i].matches($0.rect) }) {
+                best[.firearm] = (d.label, d.conf, d.rect)
+                found.removeAll { loose[i].matches($0.rect) }
+                loose[i].rect = d.rect
+            }
+            loose[i].evidence.look(model: look.model, best: best, time: time, need: need)
+        }
+        for d in found where loose.count < 4 {
+            // Firearms at a person are judged with the closer look at that person.
+            let c = CGPoint(x: d.rect.midX, y: d.rect.midY)
+            if people.contains(where: { $0.rect.contains(c) }) || loose.contains(where: { $0.matches(d.rect) }) { continue }
+            looseCounter += 1
+            var w = LooseWeapon(id: looseCounter, rect: d.rect)
+            w.evidence.look(model: look.model, best: [.firearm: (d.label, d.conf, d.rect)], time: time, need: need)
+            loose.append(w)
+        }
+        loose.removeAll { w in
+            let a = w.evidence.accounts[.firearm]
+            return (a?.score ?? 0) <= 0 || time - (a?.time ?? 0) > 6
+        }
+        for w in loose where w.evidence.accounts[.firearm]?.active == true {
+            if heldAlerted.insert("LOOSE:\(w.id)").inserted {
+                out.alerts.append(SecAlert(key: "WEAPON:SCENE:\(w.id)", text: "THREAT // POSSIBLE FIREARM // NO PERSON // CHECK VISUALLY", critical: true))
+            }
         }
     }
 

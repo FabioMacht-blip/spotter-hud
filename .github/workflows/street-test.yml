@@ -73,6 +73,16 @@ jobs:
               got = [t.split("POSSIBLE ")[1].split(" //")[0] for f in json.load(open("try/out.json")) for t in f["texts"]]
               print("weapon:", name, got, "expected", want)
               assert got == want
+          # A firearm without a person: alarm once; a single find, a knife on a table and nothing at all: none.
+          for name, dets, frames, want in (
+                  ("rifle on a bed", [("rifle", .4)], range(0, 75, 8), 1), ("weak but steady", [("gun", .17)], range(0, 75, 4), 1),
+                  ("seen once", [("gun", .5)], [16], 0), ("knife on a table", [("knife", .8)], range(0, 75, 8), 0)):
+              fr = [{"t": i / 15, "full": True, "dets": [], "looks": [look(i, dets if i in frames else [], person=-1)] if i % 4 == 0 and (i in frames or name == "seen once") else []} for i in range(75)]
+              json.dump({"frames": fr}, open("try/in.json", "w")); open("try/gray.bin", "wb").write(bytes(108 * 192 * 75))
+              subprocess.run(["b/street", "try"], check=True)
+              o = json.load(open("try/out.json")); n = sum("NO PERSON" in t for f in o for t in f["texts"])
+              print("scene:", name, n, "expected", want, "shown", max(len(f["loose"]) for f in o))
+              assert n == want and max(len(f["loose"]) for f in o) == want
           PY
       - uses: actions/upload-artifact@v4
         with: {name: tracker, path: b/street, retention-days: 1}

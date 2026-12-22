@@ -30,6 +30,7 @@ struct TrackOverlay: View {
             // Only when needed: its pulse animation redraws at full display rate.
             let danger = state.tracks.filter { ($0.sec.holding.first?.threat ?? 0) >= 2 }
             if !danger.isEmpty { DangerLayer(tracks: danger, mapper: mapper) }
+            if !state.security.loose.isEmpty { LooseWeaponLayer(items: state.security.loose, mapper: mapper) }
             // Professional look: skeleton and arrow only where they matter (locked target, alarm, crossing).
             BodyLayer(tracks: HUD.pro
                         ? state.tracks.filter { state.lockedId == $0.id || isAlarm($0) || $0.crossing } : state.tracks,
@@ -547,6 +548,29 @@ struct UnattendedLayer: View {
     }
 }
 
+
+/// Box on a possible firearm that belongs to no person.
+struct LooseWeaponLayer: View {
+    let items: [HeldItem]
+    let mapper: FillMapper
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(items.indices, id: \.self) { i in
+                let r = mapper.rect(items[i].rect).insetBy(dx: -5, dy: -5)
+                Rectangle().fill(HUD.red.opacity(0.16))
+                    .overlay(Rectangle().stroke(HUD.red, lineWidth: 3))
+                    .frame(width: r.width, height: r.height)
+                    .position(x: r.midX, y: r.midY)
+                Text("⚠ POSSIBLE \(items[i].label) \(Int(items[i].conf * 100))%")
+                    .font(HUD.mono(9, .heavy)).foregroundColor(.white)
+                    .padding(.horizontal, 4).padding(.vertical, 2).background(HUD.red).fixedSize()
+                    .position(x: r.midX, y: max(8, r.minY - 9))
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
 
 /// Red danger field around a person who seems to hold a weapon, plus a box on the object itself.
 struct DangerLayer: View {

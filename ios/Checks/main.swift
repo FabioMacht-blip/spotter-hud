@@ -159,6 +159,12 @@ expect("huge face without anybody is dropped", !HeadRules.supported(face: box(0.
 expect("close face of a person stays", HeadRules.supported(face: box(0.33, 0.23, 0.35, 0.17), people: [box(0, 0.19, 0.74, 0.34)]))
 expect("small face without a person box stays", HeadRules.supported(face: box(0.5, 0.3, 0.06, 0.035), people: []))
 expect("head: whole body a fifth, close-up half", HeadRules.headShare(widthToHeight: 0.4) < 0.22 && HeadRules.headShare(widthToHeight: 1) > 0.47)
+expect("head: wider than high is mostly head", HeadRules.headShare(widthToHeight: 1.25) > 0.8)
+let man = box(100, 100, 200, 400), beside = box(320, 100, 200, 400)
+expect("own face counts", HeadRules.ownFace(faces: [box(160, 110, 80, 90)], people: [man]) == [0])
+expect("one face counts for one person only", HeadRules.ownFace(faces: [box(380, 110, 80, 90)], people: [box(250, 100, 200, 400), beside]) == [1])
+expect("tiny face far behind is not the own one", HeadRules.ownFace(faces: [box(190, 130, 20, 22)], people: [man]).isEmpty)
+expect("face at the belly is not the own one", HeadRules.ownFace(faces: [box(160, 380, 80, 90)], people: [man]).isEmpty)
 expect("head: legs apart is still a whole body", HeadRules.headShare(widthToHeight: 0.56) < 0.27)
 let grid = (0..<21).map { CGPoint(x: 0.3 + Double($0 % 5) * 0.1, y: 0.3 + Double($0 / 5) * 0.08) }
 let small = grid.map { CGPoint(x: 0.4 + ($0.x - 0.3) * 0.2, y: 0.5 + ($0.y - 0.3) * 0.2) }

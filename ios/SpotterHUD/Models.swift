@@ -108,6 +108,8 @@ struct SecurityFrame: Equatable {
     var armed = false
     var zoneStats: [String: ZoneStat] = [:]
     var unattended: [UnattendedItem] = []
+    /// Possible firearms that belong to no person.
+    var loose: [HeldItem] = []
     var tamper: String?
     var alerts: [SecAlert] = []
 }
