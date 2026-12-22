@@ -16,7 +16,7 @@ jobs:
           mkdir -p b
           # Linux has the geometry types in Foundation; of Models.swift the tracker needs only the part before FrameOutput.
           sed '/^struct FrameOutput/,$d' ios/SpotterHUD/Models.swift > b/Models.swift
-          cp ios/SpotterHUD/{ObjectTracker,Plausibility,CameraMotion,SecurityEngine}.swift tools/street/main.swift b/
+          cp ios/SpotterHUD/{ObjectTracker,Plausibility,CameraMotion,SecurityEngine,WeaponEvidence}.swift tools/street/main.swift b/
           sed -i '/^import \(UIKit\|CoreGraphics\|Accelerate\)$/d' b/*.swift
           for f in b/*.swift; do sed -i '1i import Foundation' $f; done
           echo 'struct CGVector: Equatable { var dx: CGFloat; var dy: CGFloat; init(dx: CGFloat, dy: CGFloat) { self.dx = dx; self.dy = dy }; init(dx: Double, dy: Double) { self.dx = CGFloat(dx); self.dy = CGFloat(dy) }; static let zero = CGVector(dx: CGFloat(0), dy: CGFloat(0)) }' >> b/Models.swift

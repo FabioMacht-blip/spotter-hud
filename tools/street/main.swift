@@ -35,9 +35,19 @@ for (i, f) in (root["frames"] as! [[String: Any]]).enumerated() {
     for x in tracker.tracks where confirmed && x.hits >= 3 { x.verified = true }
     let shown = tracker.update(ObjectTracker.merge(dets), time: t, dt: 1.0 / 15, focalPx: 1000, frameHeightPx: 1280, frameWidthPx: 720,
                                egoSpeed: nil, coverage: (f["full"] as! Bool) ? CGRect(x: 0, y: 0, width: 1, height: 1) : tile)
-    let sec = security.process(tracks: tracker.tracks, detections: [], handDetections: [], time: t, armed: !zones.isEmpty, zones: zones,
+    // Made-up close looks at a person (number in order of appearance), for the weapon rules.
+    let ids = tracker.tracks.filter { $0.kind == .person }.sorted { $0.rect.minX < $1.rect.minX }.map { $0.id }
+    let looks = (f["looks"] as? [[String: Any]] ?? []).compactMap { l -> HandLook? in
+        let k = (l["person"] as! NSNumber).intValue
+        guard ids.indices.contains(k) else { return nil }
+        return HandLook(person: ids[k], model: l["model"] as! String, dets: (l["dets"] as! [[String: Any]]).map { d in
+            let r = (d["rect"] as! [NSNumber]).map { CGFloat($0.doubleValue) }
+            return Detection(rect: CGRect(x: r[0], y: r[1], width: r[2], height: r[3]), label: d["label"] as! String, conf: (d["conf"] as! NSNumber).floatValue)
+        })
+    }
+    let sec = security.process(tracks: tracker.tracks, detections: [], handDetections: [], looks: looks, time: t, armed: !zones.isEmpty, zones: zones,
                                strict: false, luma: nil).0
-    out.append(["alerts": sec.alerts.map { $0.critical ? "red" : "yellow" }, "shown": shown.map { ["id": $0.id, "label": $0.label, "rect": json($0.rect), "conf": Double($0.conf)] as [String: Any] },
+    out.append(["texts": sec.alerts.map { $0.text }, "alerts": sec.alerts.map { $0.critical ? "red" : "yellow" }, "shown": shown.map { ["id": $0.id, "label": $0.label, "rect": json($0.rect), "conf": Double($0.conf)] as [String: Any] },
                 // Confident boxes that only the shape rules keep off the screen.
                 "odd": tracker.tracks.filter { $0.odd && $0.hits >= 4 && $0.misses == 0 && $0.meanConf >= ObjectTracker.showConf[$0.label, default: 0.6] }
                     .map { ["label": $0.label, "rect": json($0.rect)] as [String: Any] }])

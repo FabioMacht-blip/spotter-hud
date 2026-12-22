@@ -125,6 +125,8 @@ final class ObjectTracker {
         var verified: Bool?
         var verifyArea: CGFloat = 0
         var rejected = false
+        /// Only a hand in front of the camera, no person (CameraPipeline.findOwnHands).
+        var isHand = false
         var published = false
         var humanMisses = 0
         /// How often Apple's human or pose detector agreed.
@@ -583,7 +585,7 @@ final class ObjectTracker {
         let k = ObjectTracker.tuning
         let still = t.hits >= 15 && hypot(t.kx.v, t.ky.v) < 0.03
         let keep = Int(still ? max(k.keepStill, k.keepShown) : k.keepShown)
-        guard !t.rejected, !t.duplicate, !t.odd, t.hits >= Int(k.minHits) + (night ? 2 : 0),
+        guard !t.rejected, !t.isHand, !t.duplicate, !t.odd, t.hits >= Int(k.minHits) + (night ? 2 : 0),
               t.misses <= (t.published ? (panning > 0.015 ? min(4, keep) : keep) : min(3, keep)),
               Double(t.conf) >= k.recent,
               Double(t.meanConf) >= neededConf(t) else { return false }

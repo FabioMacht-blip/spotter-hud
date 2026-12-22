@@ -1,5 +1,5 @@
 // Checks of the pan measurement and the privacy masks, run on the build Mac:
-// swiftc -O SpotterHUD/CameraMotion.swift SpotterHUD/PrivacyMask.swift SpotterHUD/NightVision.swift SpotterHUD/Plausibility.swift Checks/main.swift -o check && ./check
+// swiftc -O SpotterHUD/CameraMotion.swift SpotterHUD/PrivacyMask.swift SpotterHUD/NightVision.swift SpotterHUD/Plausibility.swift SpotterHUD/HeadRules.swift Checks/main.swift -o check && ./check
 import CoreImage
 import Foundation
 
@@ -151,4 +151,19 @@ expect("horizon: upright phone → middle", abs(hz(0, -1, 0)! - 0.5) < 0.001)
 expect("horizon: camera looks down → higher in the picture", hz(0, -0.95, -0.3)! < 0.3)
 expect("horizon: camera looks up → lower in the picture", hz(0, -0.95, 0.3)! > 0.7)
 expect("horizon: unknown when the phone lies flat", hz(0, -0.1, -0.99) == nil)
+
+// ---- faces, heads and hands
+func box(_ x: Double, _ y: Double, _ w: Double, _ h: Double) -> CGRect { CGRect(x: x, y: y, width: w, height: h) }
+expect("huge face over small people is dropped", !HeadRules.supported(face: box(0.25, 0.17, 0.35, 0.17), people: [box(0.2, 0.3, 0.12, 0.14), box(0.41, 0.28, 0.13, 0.18)]))
+expect("huge face without anybody is dropped", !HeadRules.supported(face: box(0.25, 0.17, 0.35, 0.17), people: []))
+expect("close face of a person stays", HeadRules.supported(face: box(0.33, 0.23, 0.35, 0.17), people: [box(0, 0.19, 0.74, 0.34)]))
+expect("small face without a person box stays", HeadRules.supported(face: box(0.5, 0.3, 0.06, 0.035), people: []))
+expect("head: whole body a fifth, close-up half", HeadRules.headShare(widthToHeight: 0.4) < 0.22 && HeadRules.headShare(widthToHeight: 1) > 0.47)
+expect("head: legs apart is still a whole body", HeadRules.headShare(widthToHeight: 0.56) < 0.27)
+let grid = (0..<21).map { CGPoint(x: 0.3 + Double($0 % 5) * 0.1, y: 0.3 + Double($0 / 5) * 0.08) }
+let small = grid.map { CGPoint(x: 0.4 + ($0.x - 0.3) * 0.2, y: 0.5 + ($0.y - 0.3) * 0.2) }
+expect("hand that fills the box is a hand", HeadRules.isHand(box: box(0.2, 0.2, 0.7, 0.5), points: grid, faces: []))
+expect("person with a hand is a person", !HeadRules.isHand(box: box(0.2, 0.2, 0.7, 0.5), points: small, faces: []))
+expect("hand next to a face is a person", !HeadRules.isHand(box: box(0.2, 0.2, 0.7, 0.5), points: grid, faces: [box(0.4, 0.25, 0.2, 0.12)]))
+expect("far people are never checked for hands", !HeadRules.isHand(box: box(0.2, 0.2, 0.2, 0.5), points: grid, faces: []))
 exit(failed ? 1 : 0)

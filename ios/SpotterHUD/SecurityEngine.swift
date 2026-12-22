@@ -32,6 +32,9 @@ final class SecurityEngine {
     private var loiterAlerted = Set<Int>()
     private var stats: [String: ZoneStat] = [:]
     private var held: [Int: [String: Held]] = [:]
+    private var weapons: [Int: WeaponEvidence] = [:]
+    /// People with some evidence, but not enough yet: the camera looks at them again first.
+    var suspects: Set<Int> { Set(weapons.filter { $0.value.pending }.keys) }
     private var heldAlerted = Set<String>()
     private var heldList: [Int: [HeldItem]] = [:]
     private var lastHeldT: Double = 0
@@ -63,7 +66,7 @@ final class SecurityEngine {
     }
 
     func process(tracks: [ObjectTracker.Track], detections: [Detection], handDetections: [Detection],
-                 time: Double, armed: Bool, zones: [Zone], strict: Bool,
+                 looks: [HandLook] = [], time: Double, armed: Bool, zones: [Zone], strict: Bool,
                  luma: (mean: Double, edge: Double)?) -> (SecurityFrame, [Int: TrackSecurity]) {
         var out = SecurityFrame()
         var per: [Int: TrackSecurity] = [:]
@@ -71,7 +74,7 @@ final class SecurityEngine {
         if armed { armedSince = armedSince ?? time } else { armedSince = nil }
         out.armed = armed
 
-        let visible = tracks.filter { $0.published && !$0.rejected && !$0.duplicate && !$0.odd && $0.misses <= 5 }
+        let visible = tracks.filter { $0.published && !$0.rejected && !$0.isHand && !$0.duplicate && !$0.odd && $0.misses <= 5 }
         let people = visible.filter { $0.kind == .person }
 
         // 1. Tripwires and watch areas (phone must be still, otherwise the lines move with the image)
@@ -150,6 +153,7 @@ final class SecurityEngine {
         }
 
         // 4. Objects in hands, with danger level (works handheld too; weapons only as "POSSIBLE")
+        weighLooks(looks, people: people, time: time, strict: strict)
         updateHeld(people: people, detections: detections + handDetections, time: time, strict: strict,
                    per: &per, out: &out)
 
@@ -238,6 +242,31 @@ final class SecurityEngine {
 
     // MARK: held objects
 
+    /// Weapons: one entry per independent look, see WeaponEvidence.
+    private func weighLooks(_ looks: [HandLook], people: [ObjectTracker.Track], time: Double, strict: Bool) {
+        weapons = weapons.filter { id, _ in people.contains { $0.id == id } }
+        for look in looks {
+            guard let p = people.first(where: { $0.id == look.person }) else { continue }
+            let body = p.rect.insetBy(dx: -p.rect.width * 0.2, dy: -p.rect.height * 0.05)
+            var best: [WeaponEvidence.Group: (label: String, conf: Float, rect: CGRect)] = [:]
+            for d in look.dets {
+                guard let g = WeaponEvidence.group(d.label), d.conf > best[g]?.conf ?? 0,
+                      body.contains(CGPoint(x: d.rect.midX, y: d.rect.midY)),
+                      d.rect.width * d.rect.height < p.area * 1.1 else { continue }
+                // A weapon belongs to the person it covers most, not to everybody standing behind.
+                func share(_ t: ObjectTracker.Track) -> CGFloat {
+                    let i = t.rect.intersection(d.rect)
+                    return i.isNull ? 0 : i.width * i.height
+                }
+                if people.contains(where: { $0 !== p && share($0) > share(p) * 1.05 }) { continue }
+                best[g] = (d.label, d.conf, d.rect)
+            }
+            var e = weapons[p.id] ?? WeaponEvidence()
+            e.look(model: look.model, best: best, time: time, need: strict ? WeaponEvidence.strictAlarm : WeaponEvidence.alarm)
+            weapons[p.id] = e
+        }
+    }
+
     private func updateHeld(people: [ObjectTracker.Track], detections: [Detection], time: Double, strict: Bool,
                             per: inout [Int: TrackSecurity], out: inout SecurityFrame) {
         // Re-evaluated 10 times a second; the ring of 15 checks covers 1.5 s.
@@ -254,7 +283,7 @@ final class SecurityEngine {
         lastHeldT = time
         let items = detections.filter { d in
             (Self.handLabels.contains(d.label) || !ObjectTracker.isCocoLabel(d.label)) &&
-                !Self.bagLabels.contains(d.label) && d.conf >= 0.35
+                !Self.bagLabels.contains(d.label) && d.conf >= 0.35 && WeaponEvidence.group(d.label) == nil
         }
         for p in people {
             let h = max(p.rect.height, 0.001)
@@ -289,26 +318,18 @@ final class SecurityEngine {
             held[p.id] = mine
 
             var list: [HeldItem] = []
-            // A harmless object seen at the same spot at least as often wins (phone, wallet or remote
-            // misread as a gun is the most common false alarm).
-            let harmless = mine.filter { HeldItem.threat(for: $0.key) == 0 }
             for (label, e) in mine where e.ring.count >= 6 {
-                let hits = e.ring.filter { $0 }.count
-                let ratio = Double(hits) / Double(e.ring.count)
-                let threat = HeldItem.threat(for: label)
-                let needRatio = threat >= 2 ? (strict ? 0.6 : 0.5) : 0.5
-                let needConf: Float = threat >= 2 ? (strict ? 0.5 : 0.42) : 0.35
-                guard ratio >= needRatio, e.conf >= needConf else { continue }
-                if threat >= 2, harmless.contains(where: { h in
-                    h.value.ring.filter { $0 }.count >= hits && ObjectTracker.iou(h.value.rect, e.rect) > 0.2
-                }) { continue }
-                list.append(HeldItem(label: label.uppercased(), threat: threat, conf: e.conf, rect: e.rect))
-                let key = "WEAPON:\(p.id):\(label)"
-                if threat >= 2, !heldAlerted.contains(key) {
-                    heldAlerted.insert(key)
+                guard Double(e.ring.filter { $0 }.count) >= Double(e.ring.count) * 0.5, e.conf >= 0.35 else { continue }
+                list.append(HeldItem(label: label.uppercased(), threat: HeldItem.threat(for: label), conf: e.conf, rect: e.rect))
+            }
+            for item in weapons[p.id]?.items ?? [] {
+                list.append(item)
+                // One alarm per person and kind of danger, also when the name changes from "firearm" to "rifle".
+                let key = "WEAPON:\(p.id):\(WeaponEvidence.group(item.label)?.rawValue ?? item.label)"
+                if heldAlerted.insert(key).inserted {
                     out.alerts.append(SecAlert(
                         key: key,
-                        text: "THREAT // POSSIBLE \(label.uppercased()) // \(p.code) // CHECK VISUALLY",
+                        text: "THREAT // POSSIBLE \(item.label) // \(p.code) // CHECK VISUALLY",
                         critical: true))
                 }
             }
