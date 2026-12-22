@@ -29,7 +29,9 @@ QUIET = 12.0          # seconds until the same mistake in the same place is note
 MISSED, FALSE = (1.12, .65, .76), (-1.67, .24, -.87)
 BEFORE = {"missed": -1.0, "false": -1.6}      # and before looking at all: most suspicions are none
 # Looks a moment apart are no independent witnesses, so each one counts only in part. Noted from this log odds on, after so many looks.
-PART, ENOUGH, LOOKS = .5, 2.8, 3
+PART, LOOKS = .5, 3
+ENOUGH = {"missed": 2.8}      # the only kind that is often wrong; for all others:
+ENOUGH_ELSE = 1.2
 # The look back: if the phone itself shows somebody in this place right after, there was somebody even where the big models were unsure
 # (from FAINT on). That it showed somebody there before has not helped in the measurement.
 FAINT, EARLIER, LATER = .15, 0., 1.5
@@ -132,12 +134,14 @@ class Memory:
     """A suspicion becomes a mistake when enough speaks for it over time (Wald's sequential test, as in the app): one bad picture is no
     mistake, and the big models blink, too."""
 
-    def __init__(self, part=PART, enough=ENOUGH, looks=LOOKS, earlier=EARLIER, later=LATER, looks_false=LOOKS_FALSE):
-        self.real, self.looks_false = {}, looks_false
-        self.open, self.shown, self.part, self.enough, self.looks, self.earlier, self.later = [], [], part, enough, looks, earlier, later
+    def __init__(self, part=PART, enough=None, looks=LOOKS, earlier=EARLIER, later=LATER, looks_false=LOOKS_FALSE):
+        self.real, self.looks_false, self.at, self.gap = {}, looks_false, None, 0.
+        self.open, self.shown, self.part, self.enough, self.looks, self.earlier, self.later = [], [], part, {**ENOUGH, **(enough or {})}, looks, earlier, later
 
     def look(self, suspicions, t, strict=None, items=(), real=()):
         """items: what the phone shows right now, for the look back; real: the ids of those that a big model sees, too."""
+        # A busy graphics card (training) leaves seconds between two looks: then a suspicion has to wait longer, too.
+        self.gap, self.at = min(6., t - self.at) if self.at else 0., t
         self.real = {i: at for i, at in self.real.items() if t - at < 30} | {i: t for i in real}
         suspicions = [s for s in suspicions if s["kind"] != "false" or s.get("id") not in self.real]
         new, phone = [], [(sort_of(i["label"], i["kind"]), i["box"]) for i in items]
@@ -153,22 +157,22 @@ class Memory:
                 self.open.append(old)
             old.update(box=s["box"], t=t, was=s["was"] or old.get("was", ""))
             old["looks"] += 1
-            old["sum"] = min(4., max(-2., old["sum"] + self.part * (s["odds"] - start)))
+            old["sum"] = min(5., max(-2., old["sum"] + self.part * (s["odds"] - start)))
             self.note(old, strict, new)
         for o in self.open:
             if o["t"] != t:
                 if o["kind"] == "missed" and not o.get("back") and showed(phone, sort_of(o["label"]), o["box"]):
                     o["back"] = True                # there they are again
-                    o["sum"] = min(4., o["sum"] + self.later)
+                    o["sum"] = min(5., o["sum"] + self.later)
                     self.note(o, strict, new, late=True)
                 o["sum"] -= .5                      # the phone has it right again, or the big models no longer see it either
-        self.open = [o for o in self.open if (t - o["t"] < QUIET if o["noted"] else t - o["t"] < 1.7)]
+        self.open = [o for o in self.open if (t - o["t"] < QUIET if o["noted"] else t - o["t"] < max(1.7, 1.5 * self.gap))]
         self.shown = [(at, rows) for at, rows in self.shown if t - at < 2.5] + [(t, phone)]
         return new
 
     def note(self, o, strict, new, late=False):
         # Said with half the log odds: about four of five are right in the measurement, not 95 of 100.
-        if not o["noted"] and o["looks"] >= (self.looks_false if o["kind"] == "false" else self.looks) and o["sum"] >= self.enough + 4 * (strict or {}).get(o["kind"], 0):
+        if not o["noted"] and o["looks"] >= (self.looks_false if o["kind"] == "false" else self.looks) and o["sum"] >= self.enough.get(o["kind"], ENOUGH_ELSE) + 4 * (strict or {}).get(o["kind"], 0):
             o["noted"] = True
             new.append({k: o[k] for k in ("kind", "label", "was", "box")} | {"conf": round(1 / (1 + math.exp(-o["sum"] / 2)), 2), "seconds": round(o["t"] - o["since"], 1), "late": late})
 
