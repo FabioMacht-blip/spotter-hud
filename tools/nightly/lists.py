@@ -1,8 +1,8 @@
 """Night training, step 1: which pictures of Open Images V7 can be used for what (annotations CC BY 4.0, pictures CC BY 2.0).
-Usage: lists.py <faces|weapons>  →  lists-<subject>.json.gz.  Reads five gigabytes of official lists, so the result is kept.
+Usage: lists.py <faces|weapons|plates|objects>  →  lists-<subject>.json.gz.  Reads five gigabytes of official lists, so the result is kept.
 
 Everything rests on what people said about the pictures, never on the opinion of another model:
-  pos   somebody drew a box around a face / a weapon
+  pos   somebody drew a box around a face / a weapon / a plate / a person or vehicle
   neg   somebody was asked "is there one?" and said no. A program had suspected one there, so these are the best look-alikes.
 Three parts that never mix: "train" to learn from, "gate" to compare last night's model with the one before, and "test", which
 stays closed (night.py test opens it, and writes down every time it does).
@@ -25,16 +25,30 @@ BOXES = {"train": "v6/oidv6-train-annotations-bbox.csv", "validation": "v5/valid
 SAID = {"train": "v7/oidv7-train-annotations-human-imagelabels.csv", "validation": "v7/oidv7-val-annotations-human-imagelabels.csv",
         "test": "v7/oidv7-test-annotations-human-imagelabels.csv"}
 PEOPLE = ["Person", "Man", "Woman", "Boy", "Girl"]
+CARS = ["Car", "Taxi", "Limousine", "Van", "Ambulance", "Truck", "Bus", "Motorcycle", "Bicycle"]
+# The 80 kinds of things the object finder knows from its first training, in its own order.
+COCO = ("person bicycle car motorcycle airplane bus train truck boat traffic_light fire_hydrant stop_sign parking_meter bench bird cat dog horse sheep "
+        "cow elephant bear zebra giraffe backpack umbrella handbag tie suitcase frisbee skis snowboard sports_ball kite baseball_bat baseball_glove "
+        "skateboard surfboard tennis_racket bottle wine_glass cup fork knife spoon bowl banana apple sandwich orange broccoli carrot hot_dog pizza donut "
+        "cake chair couch potted_plant bed dining_table toilet tv laptop mouse remote keyboard cell_phone microwave oven toaster sink refrigerator book "
+        "clock vase scissors teddy_bear hair_drier toothbrush").replace("_", " ")
+OBJECTS = {"person": PEOPLE, "car": ["Car", "Taxi", "Limousine", "Van", "Ambulance"], "truck": ["Truck"], "bus": ["Bus"], "motorcycle": ["Motorcycle"], "bicycle": ["Bicycle"]}
 SUBJECTS = {
-    # classes: what the model tells apart; targets: the ones that count; asked: a "no" to one of these makes a good look-alike;
-    # never: none of these may be in a picture without a target
-    "faces": {"classes": {"face": ["Human face"]}, "targets": ["face"], "asked": ["Human face"], "never": ["Human face"], "own_gate": False},
-    "weapons": {"classes": THINGS, "targets": ["firearm", "knife"],
-                "asked": ["Handgun", "Rifle", "Shotgun", "Gun", "Firearm", "Revolver", "Assault rifle", "Machine gun", "Weapon", "Knife", "Dagger", "Sword"],
+    # classes: what the model tells apart; targets: the ones that count, each with its own check; asked: a "no" to one of each
+    # group makes a good look-alike; never: none of these may be in a picture without a target
+    "faces": {"classes": {"face": ["Human face"]}, "targets": {"face": ["face"]}, "asked": [["Human face"]], "never": ["Human face"], "own_gate": False},
+    "weapons": {"classes": THINGS, "targets": {"firearm": ["firearm"], "knife": ["knife"]},
+                "asked": [["Handgun", "Rifle", "Shotgun", "Gun", "Firearm", "Revolver", "Assault rifle", "Machine gun", "Weapon", "Knife", "Dagger", "Sword"]],
                 "never": ["Handgun", "Rifle", "Shotgun", "Gun", "Firearm", "Revolver", "Assault rifle", "Machine gun", "Weapon", "Knife", "Kitchen knife",
                           "Dagger", "Sword", "Airsoft gun", "Cannon", "Bow and arrow", "Tank", "Missile"],
                 # One picture in 14 of the train part was never trained on (weapons/data.py): too few weapons in the validation part.
-                "own_gate": True}}
+                "own_gate": True},
+    "plates": {"classes": {"plate": ["Vehicle registration plate"]}, "targets": {"plate": ["plate"]}, "asked": [["Vehicle registration plate"]],
+               "never": ["Vehicle registration plate"], "own_gate": False},
+    # People and vehicles have a specialist each, but both teach the same model: the phone cannot run one model per kind of thing.
+    "objects": {"classes": OBJECTS, "targets": {"person": ["person"], "vehicle": ["car", "truck", "bus"], "two-wheeler": ["motorcycle", "bicycle"]},
+                "asked": [["Person", "Man", "Woman", "Boy", "Girl"], ["Car", "Vehicle", "Land vehicle", "Truck"]],
+                "never": PEOPLE + CARS + ["Human face", "Human head", "Human body", "People", "Crowd", "Vehicle", "Land vehicle"], "own_gate": False}}
 MOST = {"train": 40000, "gate": 1500, "test": 1500}
 
 
@@ -53,19 +67,24 @@ def main(subject):
     boxed = {r[1]: r[0] for r in csv.reader(io.StringIO(urllib.request.urlopen(ROOT + "v5/class-descriptions-boxable.csv").read().decode()))}
     code = {**{v: k for k, v in words.items()}, **boxed}
     known = [n for v in S["classes"].values() for n in v]
-    targets = {n for t in S["targets"] for n in S["classes"][t]}
-    assert not [n for n in known + S["asked"] if n not in code]
+    targets = {n for v in S["targets"].values() for t in v for n in S["classes"][t]}
+    asked = [n for g in S["asked"] for n in g]
+    around = {"weapons": PEOPLE, "plates": CARS}.get(subject, [])        # what the app cuts out before it looks closer
+    assert not [n for n in known + asked if n not in code]
     out = {f"{part}_{kind}": {} for part in MOST for kind in ("pos", "neg")}
     for split in BOXES:
         box = defaultdict(list)
-        for p in lines(BOXES[split], [code[n] for n in dict.fromkeys(known + PEOPLE)]):
+        for p in lines(BOXES[split], [code[n] for n in dict.fromkeys(known + around)]):
             x, y = float(p[4]), float(p[6])
             box[p[0]].append([words[p[2]], round(x, 5), round(y, 5), round(float(p[5]) - x, 5), round(float(p[7]) - y, 5), int(p[10] == "1"), int(p[11] == "1")])
-        no, yes = set(), set()
-        for p in lines(SAID[split], [code[n] for n in dict.fromkeys(S["asked"] + S["never"]) if n in code]):
+        no, yes = [set() for _ in S["asked"]], set()
+        for p in lines(SAID[split], [code[n] for n in dict.fromkeys(asked + S["never"]) if n in code]):
             n = words[p[2]]
-            if float(p[3]) == 0 and n in S["asked"]: no.add(p[0])
+            if float(p[3]) == 0:
+                for g, s in zip(S["asked"], no):
+                    if n in g: s.add(p[0])
             if float(p[3]) == 1 and n in S["never"]: yes.add(p[0])
+        no = set.intersection(*no)
         for i in sorted(set(box) | no):
             mine = [b for b in box.get(i, []) if b[0] in targets]
             part = "test" if split == "test" else "gate" if split == "validation" or S["own_gate"] and int(i[:6], 16) % 14 == 0 else "train"

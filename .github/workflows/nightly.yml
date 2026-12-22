@@ -1,5 +1,5 @@
-# Every night: the finders for faces (only to cover them) and weapons look for their own mistakes on new free pictures and
-# learn from them. See tools/nightly/night.py. The results are files to look at; nothing is put into the app by itself.
+# Every night: a specialist each for weapons, faces, plates (both only to cover them), people and vehicles looks for its own
+# mistakes on new free pictures and learns from them; at the end one report puts everything together. See tools/nightly/night.py. The results are files to look at; nothing is put into the app by itself.
 name: Night training
 on:
   schedule:
@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 340
     strategy:
       fail-fast: false
-      matrix: {subject: [weapons, faces]}
+      matrix: {subject: [weapons, faces, plates, objects]}
     env:
       SUBJECT: ${{ matrix.subject }}
       TRIAL: ${{ github.event_name == 'push' }}
@@ -32,14 +32,14 @@ jobs:
       # branches: anybody may send a change from a copy of the project, and a model file can contain a program.
       - name: Where to go on
         run: |
-          case $SUBJECT in faces) names="nightly-faces face-weights";; weapons) names="nightly-weapons weapon-s-3";; esac
+          case $SUBJECT in faces) names="nightly-faces face-weights";; weapons) names="nightly-weapons weapon-s-3";; *) names="nightly-$SUBJECT";; esac
           [ "$TRIAL" = true ] && names=""
           for n in $names; do
             id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$n&per_page=50" -q '[.artifacts[]|select(.expired==false and .workflow_run.head_repository_id=='$GITHUB_REPOSITORY_ID' and (.workflow_run.head_branch=="main" or .workflow_run.head_branch=="exp/tracker"))]|sort_by(.created_at)|last|.id // empty')
             [ -n "$id" ] && gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > a.zip && unzip -oq a.zip -d state && echo "goes on from $n" && break
           done
           for f in state/faces.pt state/best.pt; do [ -f "$f" ] && [ ! -f state/model.pt ] && mv "$f" state/model.pt; done; rm -f state/last.pt state/done; ls -la state || true
-          if [ "$TRIAL" = true ] || [ -f state/model.pt ]; then echo "GO=true" >> "$GITHUB_ENV"; else echo "### $SUBJECT: noch kein erstes Modell, die Nacht fällt aus" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ "$TRIAL" = true ] || [ -f state/model.pt ] || [ $SUBJECT = plates ] || [ $SUBJECT = objects ]; then echo "GO=true" >> "$GITHUB_ENV"; else echo "### $SUBJECT: das erste Training ist noch nicht fertig, die Nacht fällt aus" >> "$GITHUB_STEP_SUMMARY"; fi
       - if: env.GO == 'true'
         run: |
           pip install -q "torch==2.7.1" "torchvision==0.22.1" --index-url https://download.pytorch.org/whl/cpu
@@ -58,3 +58,17 @@ jobs:
       - if: env.GO == 'true'
         uses: actions/upload-artifact@v4
         with: {name: "${{ env.TRIAL == 'true' && 'trial' || 'nightly' }}-${{ matrix.subject }}", path: state, retention-days: "${{ env.TRIAL == 'true' && 2 || 90 }}"}
+  # Puts the four together: who got better, who is stuck, what is worth a look for the next version of the app.
+  report:
+    needs: night
+    if: always() && !cancelled()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: "${{ github.event_name == 'schedule' && 'exp/tracker' || github.ref }}"}
+      - uses: actions/download-artifact@v4
+        with: {pattern: "${{ github.event_name == 'push' && 'trial' || 'nightly' }}-*", path: all}
+      - run: python3 tools/nightly/report.py all | tee report.md >> "$GITHUB_STEP_SUMMARY"; cat report.md
+      - uses: actions/upload-artifact@v4
+        with: {name: "${{ github.event_name == 'push' && 'trial' || 'morning' }}-report", path: report.md, retention-days: "${{ github.event_name == 'push' && 2 || 90 }}"}
