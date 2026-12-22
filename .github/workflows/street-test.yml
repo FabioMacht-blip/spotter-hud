@@ -50,6 +50,7 @@ jobs:
           cp ios/SpotterHUD/{ObjectTracker,Plausibility,CameraMotion}.swift tools/street/main.swift b/
           sed -i '/^import \(UIKit\|CoreGraphics\|Accelerate\)$/d' b/*.swift
           for f in b/*.swift; do sed -i '1i import Foundation' $f; done
+          echo 'struct CGVector: Equatable { var dx: CGFloat; var dy: CGFloat; init(dx: CGFloat, dy: CGFloat) { self.dx = dx; self.dy = dy }; init(dx: Double, dy: Double) { self.dx = CGFloat(dx); self.dy = CGFloat(dy) }; static let zero = CGVector(dx: CGFloat(0), dy: CGFloat(0)) }' >> b/Models.swift
           swiftc --version; swiftc -O b/*.swift -o b/street
           for d in street/*/; do b/street "$d"; done
           python3 -m venv v && v/bin/pip install -q pillow
