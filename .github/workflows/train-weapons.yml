@@ -1,0 +1,46 @@
+# Trains the app's own weapon finder on freely licensed pictures (Open Images V7): a small model in one job,
+# a better one in three jobs after each other. Results are artifacts; nothing is put into the app by itself.
+name: Train weapon finder
+on:
+  push:
+    branches: ["feat/test-mode"]
+    paths: [".github/workflows/train-weapons.yml"]
+  workflow_dispatch:
+permissions: {contents: read}
+env:
+  PIP: pip install -q "numpy<2.3" ultralytics onnx onnxslim
+  TORCH: pip install -q "torch==2.7.1" "torchvision==0.22.1" --index-url https://download.pytorch.org/whl/cpu
+jobs:
+  data:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: |
+          $TORCH; $PIP fiftyone
+          # The whole way once in small, with an interruption: a mistake must show up now and not after hours.
+          python tools/weapons/data.py mini 0.01
+          (timeout 400 python tools/weapons/train.py yolo11n.pt mini trial 3 & P=$!; until [ -f trial/last.pt ]; do sleep 1; kill -0 $P || exit 1; done; sleep 2; pkill -f tools/weapons/train.py; wait $P || true)
+          python tools/weapons/train.py yolo11n.pt mini trial 3 2>&1 | tail -20
+          python -c "from ultralytics import YOLO; YOLO('trial/best.pt').export(format='onnx', imgsz=[800, 448], simplify=True)" && ls -la trial
+      - run: python tools/weapons/data.py data 1 && du -sh data && tar cf data.tar data
+      - uses: actions/upload-artifact@v4
+        with: {name: weapon-train-data, path: data.tar, retention-days: 7, compression-level: 0}
+  small:
+    needs: data
+    uses: ./.github/workflows/train-weapons-stage.yml
+    with: {base: yolo11n.pt, epochs: 14, stage: 1, name: n}
+  better-1:
+    needs: data
+    uses: ./.github/workflows/train-weapons-stage.yml
+    with: {base: yolo11s.pt, epochs: 15, stage: 1, name: s}
+  better-2:
+    needs: better-1
+    uses: ./.github/workflows/train-weapons-stage.yml
+    with: {base: yolo11s.pt, epochs: 15, stage: 2, name: s}
+  better-3:
+    needs: better-2
+    uses: ./.github/workflows/train-weapons-stage.yml
+    with: {base: yolo11s.pt, epochs: 15, stage: 3, name: s}

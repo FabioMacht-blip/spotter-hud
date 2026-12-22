@@ -1,0 +1,45 @@
+# One stage of train-weapons.yml: goes on where the stage before stopped.
+name: Weapon training stage
+on:
+  workflow_call:
+    inputs:
+      base: {type: string, required: true}
+      name: {type: string, required: true}
+      epochs: {type: number, required: true}
+      stage: {type: number, required: true}
+jobs:
+  train:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 345
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: |
+          pip install -q "torch==2.7.1" "torchvision==0.22.1" --index-url https://download.pytorch.org/whl/cpu
+          pip install -q "numpy<2.3" ultralytics onnx onnxslim
+          echo "BEFORE=$(( ${{ inputs.stage }} - 1 ))" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with: {name: weapon-train-data}
+      - run: tar xf data.tar && rm data.tar
+      - if: inputs.stage > 1
+        uses: actions/download-artifact@v4
+        with: {name: "weapon-${{ inputs.name }}-${{ env.BEFORE }}", path: out}
+      - run: |
+          if [ -f out/done ]; then echo "already finished"; exit 0; fi
+          rm -f out/*.onnx
+          R=0; timeout 300m python tools/weapons/train.py ${{ inputs.base }} data out ${{ inputs.epochs }} || R=$?
+          [ "$R" = 0 ] && touch out/done; [ "$R" = 0 ] || [ "$R" = 124 ]
+          test -f out/last.pt
+      # Saved before the export can go wrong.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: weapon-${{ inputs.name }}-${{ inputs.stage }}
+          path: |
+            out/*.pt
+            out/done
+          retention-days: 14
+      - run: cp out/best.pt weapons.pt && python -c "from ultralytics import YOLO; YOLO('weapons.pt').export(format='onnx', imgsz=[800, 448], simplify=True)"
+      - uses: actions/upload-artifact@v4
+        with: {name: "weapon-${{ inputs.name }}-${{ inputs.stage }}-onnx", path: weapons.onnx, retention-days: 14}

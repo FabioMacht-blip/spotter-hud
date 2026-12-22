@@ -1,9 +1,10 @@
-# Measures Apple's face, body and hand detectors on Open Images V7, to choose the rules against false faces and hands.
+# Measures Apple's face detector on Open Images V7 (pictures made by tools/vision/pictures.py), to choose the masking rules.
 name: Vision benchmark
 on:
   push:
-    paths: ["tools/vision/**", ".github/workflows/vision-bench.yml"]
+    paths: ["tools/vision/faces.swift", ".github/workflows/vision-bench.yml"]
   workflow_dispatch:
+permissions: {actions: read, contents: read}
 jobs:
   pictures:
     runs-on: ubuntu-24.04
@@ -12,8 +13,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.11"}
-      - run: pip install -q "numpy<2.3" fiftyone pillow
-      - run: python tools/vision/pictures.py pics 80
+      - run: pip install -q "numpy<2.3" fiftyone pillow && python tools/vision/pictures.py pics 110
       - uses: actions/upload-artifact@v4
         with: {name: vision-pictures, path: pics, retention-days: 7}
   vision:
@@ -24,6 +24,6 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: {name: vision-pictures, path: pics}
-      - run: swiftc -O tools/vision/main.swift -o vision && ./vision pics
+      - run: swiftc -O tools/vision/faces.swift -o faces && ./faces pics
       - uses: actions/upload-artifact@v4
-        with: {name: vision-result, path: pics/vision.json, retention-days: 14}
+        with: {name: face-result, path: pics/faces.json, retention-days: 14}
