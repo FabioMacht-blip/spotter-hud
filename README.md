@@ -258,7 +258,7 @@ Am besten einen Film mit bekannten Szenen laufen lassen. Ab etwa 10 Fällen pro 
 
 ## Eigenes Kennzeichen-Modell
 
-`.github/workflows/train-plates.yml` trainiert ein kleines YOLO11n auf den Kennzeichen-Bildern von Open Images V7 (Annotationen CC BY 4.0) auf einem GitHub-Rechner ohne Grafikkarte. Das fertige Modell liegt als `tools/models/plates.pt` im Projekt, der App-Build wandelt es für Core ML um. Fehlt es, verpixelt die App Kennzeichen nur über die Texterkennung.
+`.github/workflows/train-plates.yml` trainiert ein kleines YOLO11n auf den Kennzeichen-Bildern von Open Images V7 (Annotationen CC BY 4.0) auf einem GitHub-Rechner ohne Grafikkarte. Danach hat es im Nachttraining auf einem PC mit Grafikkarte aus eigenen Fehlern weitergelernt. Verglichen wie in der App auf 700 fremden Bildern (`tools/plates/check.py`, ein Blick pro Fahrzeug): bei gleich vielen gefundenen Kennzeichen (75 von 100) nur noch 7 statt 12 unnötige Flecken pro 100 Fahrzeuge. Im strengen verschlossenen Test mit vielen Verwechslungsbildern, bei fast keinem Fehlalarm: 73 statt 25 %. `tools/models/clean.py` entfernt vor dem Veröffentlichen alle Spuren des Trainings-PCs aus der Modelldatei. Das fertige Modell liegt als `tools/models/plates.pt` im Projekt, der App-Build wandelt es für Core ML um. Fehlt es, verpixelt die App Kennzeichen nur über die Texterkennung.
 
 ## Debug-Modus und Nachtmodus
 

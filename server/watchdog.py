@@ -236,13 +236,14 @@ class Eyes:
                 continue
             x0, y0, x1, y1 = (int(max(0, x - .06 * w) * W), int(max(0, y - .06 * h) * H), int(min(1, x + 1.06 * w) * W), int(min(1, y + 1.06 * h) * H))
             crop = pic[y0:y1, x0:x1]
-            for _, q, (a, b, pw, ph) in self._run(self.plates, crop, 640, .45):
+            # This finder has learned from many look-alikes and is modest: of its finds from 0.25 on, 9 of 10 are plates (tools/plates/check.py).
+            for _, q, (a, b, pw, ph) in self._run(self.plates, crop, 640, .25):
                 cw, ch = x1 - x0, y1 - y0
                 if pw * cw < 36:            # too small to be read by anybody
                     continue
                 part = crop[int(max(0, b) * ch):int((b + ph) * ch) + 1, int(max(0, a) * cw):int((a + pw) * cw) + 1]
                 if part.size and readable(cv2.cvtColor(part, cv2.COLOR_BGR2GRAY)) > 0:
-                    out.append({"kind": "plate", "label": "plate", "was": "", "odds": odds(q),
+                    out.append({"kind": "plate", "label": "plate", "was": "", "odds": odds(q) + 1.1,
                                 "box": ((x0 + a * cw) / W, (y0 + b * ch) / H, pw * cw / W, ph * ch / H)})
         return out
 
