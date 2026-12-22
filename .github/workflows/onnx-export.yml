@@ -1,0 +1,19 @@
+# Object finders in a form that runs on any PC, to try them on private pictures without uploading those.
+name: Models for the PC
+on:
+  push:
+    paths: [".github/workflows/onnx-export.yml"]
+  workflow_dispatch:
+jobs:
+  export:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: |
+          pip install -q "torch==2.7.1" "torchvision==0.22.1" --index-url https://download.pytorch.org/whl/cpu
+          pip install -q "numpy<2.3" ultralytics onnx onnxslim
+          for m in yolo11m yolo26m yolo26l yolo11s yolo26s; do python -c "from ultralytics import YOLO; YOLO('$m.pt').export(format='onnx', imgsz=[1024, 576], simplify=True)" | grep -E "output shape|success"; done
+      - uses: actions/upload-artifact@v4
+        with: {name: onnx, path: "*.onnx", retention-days: 7}
