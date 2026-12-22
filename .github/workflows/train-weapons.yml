@@ -3,8 +3,8 @@
 name: Train weapon finder
 on:
   push:
-    branches: ["feat/test-mode"]
-    paths: [".github/workflows/train-weapons.yml"]
+    branches: ["feat/test-mode", "exp/tracker"]
+    paths: [".github/workflows/train-weapons.yml", "tools/weapons/data.py", "tools/weapons/train.py"]
   workflow_dispatch:
 permissions: {contents: read}
 env:
@@ -13,13 +13,13 @@ env:
 jobs:
   data:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.11"}
       - run: |
-          eval "$TORCH"; eval "$PIP fiftyone"
+          eval "$TORCH"; eval "$PIP"
           # The whole way once in small, with an interruption: a mistake must show up now and not after hours.
           python tools/weapons/data.py mini 0.01
           (timeout 400 python tools/weapons/train.py yolo11n.pt mini trial 3 & P=$!; until [ -f trial/last.pt ]; do sleep 1; kill -0 $P || exit 1; done; sleep 2; pkill -f tools/weapons/train.py; wait $P || true)

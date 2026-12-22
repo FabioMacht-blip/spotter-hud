@@ -1,7 +1,7 @@
 """Tries tracker settings (TURNS=2) on the recorded detections of a street test. One line per setting; the score is the mean
 of the F1 values of people and vehicles. Usage: tune.py <tracker program> <folder with the videos> [people]
 With "people": every combination of the rules for unsure people, and a check against overfitting (choose on all videos
-but one, measure on that one)."""
+but one, measure on that one). With "compare": the settings of version 285cfdc against the ones now in the app."""
 import json
 import os
 import subprocess
@@ -64,6 +64,17 @@ def run(cfg):
     print(f"{100 * sum(f1) / 2:5.1f}  {'  '.join(txt)}  short {short}/{all_}  {cfg}", flush=True)
     return sum(f1) / 2
 
+
+OLD = {"scaled": 0, "colours": 0, "firstConf": 0, "confNoise": 0, "keepShown": 2, "keepStill": 3, "sizeCoast": .5, "slowdown": .8, "agility": .4, "posNoise": .06,
+       "sizeNoise": .1, "minHits": 4, "showScale": 1, "personStart": .22, "steadyShow": .28, "steadyHits": 10, "steadyRatio": .4, "keepLost": 2, "sameLook": .8}
+if sys.argv[3:4] == ["compare"]:
+    print(root, len(videos), "videos: before, now" + ("" if "only" in sys.argv else ", then one change each"))
+    run(OLD); run({})
+    if "only" not in sys.argv:
+        for c in ({"keepShown": 2, "keepStill": 3}, {"minHits": 4}, {"showScale": 1}, {"steadyRatio": .4}, {"steadyShow": .28}, {"personStart": .26}, {"personStart": .3},
+                  {"firstConf": 0}, {"confNoise": 1.5}, {"agility": .4}, {"slowdown": .9}):
+            run(c)
+    sys.exit()
 
 grid = {"keepStill": [2, 4, 8, 12], "sizeCoast": [.5, .8], "keepShown": [1, 3], "slowdown": [.6, .9], "agility": [.4, 2], "posNoise": [.04, .08],
         "sizeNoise": [.04, .1], "showScale": [.95, 1.05]}

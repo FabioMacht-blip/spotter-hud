@@ -6,6 +6,7 @@ let a = CommandLine.arguments
 var m = RangeModel()
 m.frame = CGSize(width: Double(a[1])!, height: Double(a[2])!)
 m.focalPx = Double(a[3])!
+if a.count > 6 { RangeModel.angleError = Double(a[5])!; RangeModel.edgeError = Double(a[6])! }
 let tilt = Double(a[4])!            // radians, positive = camera looks down
 m.gravity = (0, -cos(tilt), -sin(tilt))
 while let line = readLine() {

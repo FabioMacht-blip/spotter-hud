@@ -15,6 +15,10 @@ struct RangeModel {
     /// Things that stand on the ground.
     static let grounded: Set<String> = ["car", "truck", "bus", "motorcycle", "bicycle", "person", "dog", "fire hydrant"]
 
+    /// Uncertainty of the angle below the horizon (tilt sensor, ground that is not flat) in radians, and of the lower edge of a
+    /// box as a share of its height.
+    static var angleError = 0.006, edgeError = 0.02
+
     /// Direction of gravity in phone coordinates (x right, y up, z towards the user), nil = not known.
     var gravity: (x: Double, y: Double, z: Double)?
     var focalPx = 1000.0
@@ -56,7 +60,7 @@ struct RangeModel {
         let d = cam.height / down
         guard d < 150 else { return bySize }
         // Tilt sensor and lower edge of the box: together about a third of a degree, more for big boxes.
-        let angle = (0.006 * 0.006 + pow(0.02 * hpx / focalPx, 2)).squareRoot()
+        let angle = (Self.angleError * Self.angleError + pow(Self.edgeError * hpx / focalPx, 2)).squareRoot()
         let sd = d * (pow(angle / down, 2) + pow(cam.sd / cam.height, 2)).squareRoot()
         guard let s = bySize else { return sd < d * 0.35 ? (d, sd) : nil }
         let gap = d - s.d, both = (sd * sd + s.sd * s.sd).squareRoot()

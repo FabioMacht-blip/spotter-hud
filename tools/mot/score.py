@@ -127,32 +127,24 @@ def line(name, res):
     print(f"{name:34s} {t}", flush=True)
 
 
-OLD = {"wholeInTile": 0, "scaled": 0, "reupdate": 0, "recover": 0, "direction": 0, "colours": 0, "firstConf": 0, "optimal": 0, "confNoise": 0}
+OLD = {"scaled": 0, "colours": 0, "firstConf": 0, "confNoise": 0, "keepShown": 2, "keepStill": 3, "sizeCoast": .5, "slowdown": .8, "agility": .4, "posNoise": .06,
+       "sizeNoise": .1, "minHits": 4, "showScale": 1, "personStart": .22, "steadyShow": .28, "steadyHits": 10, "steadyRatio": .4, "keepLost": 2, "sameLook": .8}
 print(f"{'':34s} TUNE {TUNE}{'':28s}  |  CHECK {CHECK}", flush=True)
 print(f"{'':34s} " + "  |  ".join([" ".join(f"{k:>6s}" for k in KEYS)] * 2), flush=True)
 if mode == "ablation":
-    tests = (("+ whole box in tile", {"wholeInTile": 1}), ("+ noise by box size", {"scaled": 1}), ("+ re-update after gap", {"reupdate": 3}),
-                    ("+ last place seen", {"recover": 1}), ("+ direction 0.2", {"direction": .2}), ("+ colours 0.3", {"colours": .3}),
-                    ("+ sure finds first 0.5", {"firstConf": .5}), ("+ best assignment", {"optimal": 1}), ("+ unsure moves less", {"confNoise": 1}))
+    tests = (("+ noise by box size", {"scaled": 1}), ("+ colours 0.3", {"colours": .3}), ("+ sure finds first 0.5", {"firstConf": .5}),
+             ("+ unsure moves less", {"confNoise": 1}))
     names = ["before"] + [n for n, _ in tests] + ["all defaults of the app"]
     for name, r in zip(names, runs([OLD] + [{**OLD, **c} for _, c in tests] + [{}])):
         line(name, r)
 elif mode == "compare":
-    M = {"agility": .2, "colours": .3, "confNoise": 3, "direction": 0, "firstConf": .4, "keepLost": 1, "keepShown": 1, "keepStill": 2, "minHits": 3, "posNoise": .08,
-         "recover": 0, "reupdate": 0, "sameLook": .9, "scaled": 1, "showScale": 1.1, "sizeCoast": .8, "sizeNoise": .05, "slowdown": 1, "steadyHits": 10,
-         "steadyRatio": .6, "steadyShow": .24, "wholeInTile": 0, "optimal": 0}
-    tests = [("before", OLD), ("middle, no direction", M)] + [
-        (f"shown {a}, still {b}, lost {c}", {**M, "keepShown": a, "keepStill": b, "keepLost": c})
-        for a, b, c in ((1, 3, 2), (2, 2, 1), (2, 3, 1), (2, 3, 2), (3, 3, 2), (3, 5, 2), (4, 5, 2))] + [
-        ("shown 2, still 3, 4 finds", {**M, "keepShown": 2, "keepStill": 3, "minHits": 4}), ("shown 2, still 3, not scaled", {**M, "keepShown": 2, "keepStill": 3, "scaled": 0, "posNoise": .06}),
-        ("shown 2, still 3, slowdown .9", {**M, "keepShown": 2, "keepStill": 3, "slowdown": .9}), ("shown 2, still 3, agility .4", {**M, "keepShown": 2, "keepStill": 3, "agility": .4}),
-        ("shown 2, still 3, showScale 1", {**M, "keepShown": 2, "keepStill": 3, "showScale": 1}), ("shown 2, still 3, all at once", {**M, "keepShown": 2, "keepStill": 3, "firstConf": 0}),
-        ("shown 2, still 3, confNoise 1.5", {**M, "keepShown": 2, "keepStill": 3, "confNoise": 1.5})]
+    tests = [("before", OLD), ("app now", {}), ("shown 2, still 3", {"keepShown": 2, "keepStill": 3}), ("personStart .26", {"personStart": .26}),
+             ("personStart .3", {"personStart": .3}), ("4 finds", {"minHits": 4})]
     for (name, _), r in zip(tests, runs([c for _, c in tests])):
         line(name, r)
 else:
-    grid = {"wholeInTile": [0, 1], "scaled": [0, 1], "agility": [.05, .1, .2, .4, .8, 1.6], "posNoise": [.03, .045, .06, .08, .11, .15], "sizeNoise": [.05, .1, .16, .22],
-            "reupdate": [0, 2, 3, 5], "recover": [0, 1], "direction": [0, .1, .2, .3], "colours": [0, .1, .2, .3, .5], "firstConf": [0, .4, .5, .6],
+    grid = {"scaled": [0, 1], "agility": [.05, .1, .2, .4, .8, 1.6], "posNoise": [.03, .045, .06, .08, .11, .15], "sizeNoise": [.05, .1, .16, .22],
+            "colours": [0, .1, .2, .3, .5], "firstConf": [0, .4, .5, .6],
             "confNoise": [0, .5, 1, 1.5, 2, 3], "keepLost": [1, 2, 3, 5], "sameLook": [.7, .75, .8, .85, .9], "keepShown": [1, 2, 3, 4],
             "keepStill": [2, 3, 5, 8], "slowdown": [.6, .8, .9, 1], "sizeCoast": [.3, .5, .8], "minHits": [3, 4, 5, 6], "showScale": [.8, .9, 1, 1.1],
             "personStart": [.22, .26, .3, .35], "steadyShow": [.24, .28, .32, .36, .4], "steadyHits": [6, 10, 16], "steadyRatio": [.3, .4, .5, .6]}
@@ -167,8 +159,7 @@ else:
     if mode == "search":
         number, until = int(sys.argv[4]), time.time() + 60 * float(sys.argv[5])
         rnd = random.Random(number)
-        best = {**OLD, "scaled": 1, "confNoise": 1, "reupdate": 3, "wholeInTile": number % 2}
-        best.pop("optimal")
+        best = {**OLD, "scaled": 1, "confNoise": 1}
         for k in rnd.sample(sorted(grid), 5):
             best[k] = rnd.choice(grid[k])
         seqs_all = seqs

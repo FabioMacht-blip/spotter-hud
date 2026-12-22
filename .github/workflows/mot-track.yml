@@ -15,13 +15,8 @@ jobs:
         with: {pattern: "mot-*", path: mot, run-id: "${{ env.MOT_RUN }}", github-token: "${{ github.token }}"}
       - name: Compile the app's tracker
         run: |
-          mkdir -p b && for d in mot/mot-*; do find $d -name in.json -printf '%h\n' | while read x; do mkdir -p seq; mv "$x" "seq/${d#mot/mot-}"; done; done; ls seq
-          sed '/^struct FrameOutput/,$d' ios/SpotterHUD/Models.swift > b/Models.swift
-          cp ios/SpotterHUD/{ObjectTracker,RangeModel,Plausibility,CameraMotion,SecurityEngine,WeaponEvidence}.swift tools/street/main.swift b/
-          sed -i '/^import \(UIKit\|CoreGraphics\|Accelerate\)$/d' b/*.swift
-          for f in b/*.swift; do sed -i '1i import Foundation' $f; done
-          echo 'struct CGVector: Equatable { var dx: CGFloat; var dy: CGFloat; init(dx: CGFloat, dy: CGFloat) { self.dx = dx; self.dy = dy }; init(dx: Double, dy: Double) { self.dx = CGFloat(dx); self.dy = CGFloat(dy) }; static let zero = CGVector(dx: CGFloat(0), dy: CGFloat(0)) }' >> b/Models.swift
-          swiftc -O -static-stdlib b/*.swift -o street
+          for d in mot/mot-*; do find $d -name in.json -printf '%h\n' | while read x; do mkdir -p seq; mv "$x" "seq/${d#mot/mot-}"; done; done; ls seq
+          bash tools/street/build.sh street
       - name: Each part alone
         run: |
           python3 -m venv v && v/bin/pip install -q numpy scipy

@@ -13,14 +13,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Compile the app's tracker and try it on a made-up car
         run: |
-          mkdir -p b
-          # Linux has the geometry types in Foundation; of Models.swift the tracker needs only the part before FrameOutput.
-          sed '/^struct FrameOutput/,$d' ios/SpotterHUD/Models.swift > b/Models.swift
-          cp ios/SpotterHUD/{ObjectTracker,RangeModel,Plausibility,CameraMotion,SecurityEngine,WeaponEvidence}.swift tools/street/main.swift b/
-          sed -i '/^import \(UIKit\|CoreGraphics\|Accelerate\)$/d' b/*.swift
-          for f in b/*.swift; do sed -i '1i import Foundation' $f; done
-          echo 'struct CGVector: Equatable { var dx: CGFloat; var dy: CGFloat; init(dx: CGFloat, dy: CGFloat) { self.dx = dx; self.dy = dy }; init(dx: Double, dy: Double) { self.dx = CGFloat(dx); self.dy = CGFloat(dy) }; static let zero = CGVector(dx: CGFloat(0), dy: CGFloat(0)) }' >> b/Models.swift
-          swiftc --version; swiftc -O b/*.swift -o b/street
+          mkdir -p b && bash tools/street/build.sh b/street
           python3 - <<'PY'
           import json, os
           os.makedirs("try", exist_ok=True)

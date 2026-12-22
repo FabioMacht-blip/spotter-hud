@@ -16,5 +16,5 @@ last = out / "last.pt"; m = YOLO(str(last if last.exists() else base)); m.add_ca
 if last.exists(): m.train(resume=True, data=str(data / "data.yaml"), device="cpu")
 else:
     # Strong changes of size, brightness and colour: the app sees weapons near and far, by day and in dark rooms.
-    m.train(data=str(data / "data.yaml"), epochs=epochs, fraction=fraction, imgsz=448, batch=32, device="cpu", workers=4, scale=.7, degrees=15,
+    m.train(data=str(data / "data.yaml"), epochs=epochs, fraction=fraction, imgsz=512, batch=32, device="cpu", workers=4, scale=.7, degrees=15,
             perspective=.0003, hsv_v=.6, hsv_s=.7, mosaic=1.0, close_mosaic=3, cache=False, project=str(out / "runs"), name="w", exist_ok=True, plots=False)

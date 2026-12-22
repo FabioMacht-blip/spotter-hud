@@ -2,7 +2,6 @@
 validation = for choosing settings, test = only for checking them. Annotations CC BY 4.0, pictures CC BY 2.0."""
 import json, sys
 from pathlib import Path
-import fiftyone.zoo as foz
 from PIL import Image
 
 LONG, SHORT = {"Rifle", "Shotgun"}, {"Handgun"}
@@ -24,6 +23,7 @@ def roi(b, W, H, aspect=448 / 800):
     return x, y, x2 - x, y2 - y
 
 def build(split, out, guns, others):
+    import fiftyone.zoo as foz
     out = Path(out); out.mkdir(parents=True, exist_ok=True); rows = []
     jobs = [("gun", ["Rifle", "Shotgun", "Handgun"], guns), ("blade", ["Knife", "Sword", "Dagger"], guns // 3)] + \
            [("other", [c], others) for c in LOOKALIKE]

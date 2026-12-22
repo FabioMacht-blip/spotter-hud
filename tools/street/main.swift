@@ -12,8 +12,8 @@ func set(_ key: String, _ path: WritableKeyPath<ObjectTracker.Tuning, Double>) {
 set("keepShown", \.keepShown); set("keepStill", \.keepStill); set("sizeCoast", \.sizeCoast); set("slowdown", \.slowdown); set("agility", \.agility); set("posNoise", \.posNoise)
 set("sizeNoise", \.sizeNoise); set("minHits", \.minHits); set("showScale", \.showScale); set("recent", \.recent)
 set("personStart", \.personStart); set("steadyShow", \.steadyShow); set("steadyHits", \.steadyHits); set("steadyRatio", \.steadyRatio)
-set("wholeInTile", \.wholeInTile); set("scaled", \.scaled); set("firstConf", \.firstConf); set("direction", \.direction); set("colours", \.colours)
-set("reupdate", \.reupdate); set("recover", \.recover); set("optimal", \.optimal); set("confNoise", \.confNoise); set("keepLost", \.keepLost); set("sameLook", \.sameLook)
+set("scaled", \.scaled); set("firstConf", \.firstConf); set("colours", \.colours)
+set("confNoise", \.confNoise); set("keepLost", \.keepLost); set("sameLook", \.sameLook)
 var before = 0.0
 let tracker = ObjectTracker()
 // Trial scenes only: a watch zone, and people that Apple's check has not confirmed.
