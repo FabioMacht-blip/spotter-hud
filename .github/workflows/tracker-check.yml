@@ -4,7 +4,7 @@ name: Tracker check
 on:
   push:
     branches-ignore: ["feat/**"]     # already checked on the branch where the work is done
-    paths: ["tools/mot/score.py", "tools/street/main.swift", "tools/street/build.sh", ".github/workflows/tracker-check.yml", "ios/SpotterHUD/ObjectTracker.swift",
+    paths: ["tools/mot/score.py", "tools/street/main.swift", "tools/street/build.sh", "tools/street/rules.py", ".github/workflows/tracker-check.yml", "ios/SpotterHUD/ObjectTracker.swift",
             "ios/SpotterHUD/RangeModel.swift", "ios/SpotterHUD/Plausibility.swift", "ios/SpotterHUD/CameraMotion.swift", "ios/SpotterHUD/SecurityEngine.swift", "ios/SpotterHUD/WeaponEvidence.swift"]
   workflow_dispatch:
 concurrency: {group: "tracker-check-${{ github.ref }}", cancel-in-progress: true}
@@ -29,4 +29,5 @@ jobs:
           for p in mot street holdout; do mkdir -p data/$p; for d in raw/$p/*; do n=$(basename "$d"); find "$d" -name in.json -printf '%h\n' | while read x; do mv "$x" "data/$p/${n#*-}"; done; done; done; ls data/*
       - run: |
           bash tools/street/build.sh "$PWD/tracker" & python3 -m venv v && v/bin/pip install -q numpy scipy; wait
+          python3 tools/street/rules.py ./tracker
           v/bin/python tools/mot/score.py ./tracker data compare | tee "$GITHUB_STEP_SUMMARY"

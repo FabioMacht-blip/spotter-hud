@@ -1,0 +1,107 @@
+# Which object finder should the app use? Every candidate sees the same pictures at the app's input size:
+#   coco     upright pictures with objects drawn in by people (unseen by all models)
+#   mot      MOT17, every person drawn in by people, through the app's tracker as well
+#   street   free street videos, two bigger models of different families as referees
+# The recorded detections (artifacts "seen-...") are what tracker-check.yml and tracker-search.yml work on.
+name: Detector comparison
+on:
+  push:
+    paths: ["tools/bench/**", "tools/mot/detect.py", "tools/street/detect.py", ".github/workflows/detector-bench.yml"]
+  workflow_dispatch:
+concurrency: {group: "detector-bench-${{ github.ref }}", cancel-in-progress: true}
+env:
+  MODELS: "yolo11m yolo26m yolo26l"
+jobs:
+  coco:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [yolo11m, yolo26m, yolo26l, yolo11s, yolo26s]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - name: Install
+        run: |
+          (curl -sfLO http://images.cocodataset.org/annotations/annotations_trainval2017.zip && unzip -q annotations_trainval2017.zip annotations/instances_val2017.json) &
+          (curl -sfLO http://images.cocodataset.org/zips/val2017.zip && unzip -q val2017.zip) &
+          pip install -q "torch==2.7.1" "torchvision==0.22.1" --index-url https://download.pytorch.org/whl/cpu
+          pip install -q "numpy<2.3" ultralytics pycocotools
+          wait
+      - run: python tools/bench/coco.py annotations/instances_val2017.json val2017 ${{ matrix.model }} 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+  mot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        seq: ["02", "04", "05", "09", "10", "11", "13"]
+        centre: ["0.3", "0.7"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - name: Install
+        run: |
+          pip install -q "torch==2.7.1" "torchvision==0.22.1" --index-url https://download.pytorch.org/whl/cpu
+          pip install -q "numpy<2.3" ultralytics remotezip
+      - run: python tools/mot/detect.py ${{ matrix.seq }} ${{ matrix.centre }} out $MODELS
+      - uses: actions/upload-artifact@v4
+        with: {name: "seen-mot-${{ matrix.seq }}-${{ matrix.centre }}", path: out, retention-days: 60}
+  street:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {set: street, id: tokyo, start: 5, file: "Shibuya Crossing, Tokyo, Japan (video).webm"}
+          - {set: street, id: toronto, start: 10, file: "DiagonalCrosswalkYongeDundas.webm"}
+          - {set: street, id: singapore, start: 1, file: "Scramble Crossing at Robinson Road in Singapore - September 2022.webm"}
+          - {set: street, id: cebu, start: 5, file: "Traffic situation in Mango Avenue Cebu City.webm"}
+          - {set: street, id: tyumen-winter, start: 5, file: "Strato Odesskaja (Tjumeno) 2020-12-01.webm"}
+          - {set: street, id: tyumen-fog, start: 5, file: "Aŭtuna nebulo en strato Melnikaite (Tjumeno).webm"}
+          - {set: street, id: tyumen-crossing, start: 5, file: "Kruciĝo de stratoj Respubliko kaj Orĝonikidze (Tjumeno).webm"}
+          # Never used to choose settings, only to see whether a gain is real.
+          - {set: holdout, id: mexico, start: 5, file: "Cruce peatonal de Eje Central Lázaro Cárdenas y Avenida Madero, Ciudad de México.webm"}
+          - {set: holdout, id: anaheim, start: 20, file: "3 min pedestrian crossing Katella Avenue (Harbor Boulevard) Anaheim, California July 2022.webm"}
+          - {set: holdout, id: vienna, start: 2, file: "92A Kaisermühlen-VIC.webm"}
+          - {set: holdout, id: hedemora, start: 0, file: "Farthinder Brunnsjögatan Hedemora 20201124.webm"}
+          - {set: holdout, id: roncesvalles, start: 0, file: "Roncesvalles Ave crossing at Galley Ave, PXO Type A lights flashing, July 2026.webm"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - name: Install
+        run: |
+          pip install -q "torch==2.7.1" "torchvision==0.22.1" --index-url https://download.pytorch.org/whl/cpu
+          pip install -q "numpy<2.3" ultralytics
+      - env: {FILE: "${{ matrix.file }}"}
+        run: python tools/street/detect.py "$FILE" ${{ matrix.start }} 0.5 out ${{ matrix.id }} $MODELS
+      - uses: actions/upload-artifact@v4
+        with: {name: "seen-${{ matrix.set }}-${{ matrix.id }}", path: out, retention-days: 60}
+  score:
+    needs: [mot, street]
+    if: always() && !cancelled()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {pattern: "seen-*", path: seen}
+      - run: |
+          for a in seen/seen-*; do s=$(basename "$a" | cut -d- -f2); for m in $MODELS; do [ -d "$a/$m" ] && mkdir -p "data-$m/$s" && mv "$a/$m"/* "data-$m/$s/"; done; done
+          bash tools/street/build.sh "$PWD/tracker" & python3 -m venv v && v/bin/pip install -q numpy scipy pillow; wait
+          for m in $MODELS; do echo "##### $m"; v/bin/python tools/mot/score.py ./tracker data-$m compare; done | tee "$GITHUB_STEP_SUMMARY"
+      - name: Pictures of what the app would show
+        run: |
+          for m in $MODELS; do mkdir -p pics/$m; for d in data-$m/street/* data-$m/holdout/*; do i=$(basename $d); cp -r $d pics/$m/; cp seen/*-$i/pictures/$i/*.jpg pics/$m/$i/; ./tracker pics/$m/$i; done; echo "##### $m"; v/bin/python tools/street/report.py pics/$m; done | tee pics/report.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: street-report
+          path: |
+            pics/*/*.jpg
+            pics/report.txt
+          retention-days: 14

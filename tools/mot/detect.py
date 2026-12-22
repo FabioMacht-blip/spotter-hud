@@ -2,7 +2,8 @@
 
 MOT17 (motchallenge.net, CC BY-NC-SA 3.0; Milan et al., arXiv 1603.00831) has every person drawn in by people, with
 a number that stays the same. Only the pictures needed are read out of the archive; nothing but boxes and a tiny grey
-copy for the camera movement is kept. Usage: detect.py <sequence, e.g. 02> <crop centre 0..1> <out dir>
+copy for the camera movement is kept. Usage: detect.py <sequence, e.g. 02> <crop centre 0..1> <out dir> <model>...
+Writes <out dir>/<model>/<sequence>-<centre>.
 """
 import configparser
 import json
@@ -15,13 +16,11 @@ import numpy as np
 from remotezip import RemoteZip
 from ultralytics import YOLO
 
-seq, centre, out = sys.argv[1], float(sys.argv[2]), Path(sys.argv[3])
+seq, centre, out, names = sys.argv[1], float(sys.argv[2]), Path(sys.argv[3]), sys.argv[4:]
 URL, FRAMES, TILE = "https://motchallenge.net/data/MOT17.zip", 420, (0.2, 0.22, 0.6, 0.6)
 base = f"MOT17/train/MOT17-{seq}-FRCNN/"
-out.mkdir(parents=True)
 with RemoteZip(URL) as z:
-    names = z.namelist()
-    base = next(n for n in names if f"MOT17-{seq}-FRCNN/seqinfo.ini" in n).rsplit("/", 1)[0] + "/"
+    base = next(n for n in z.namelist() if f"MOT17-{seq}-FRCNN/seqinfo.ini" in n).rsplit("/", 1)[0] + "/"
     ini = configparser.ConfigParser()
     ini.read_string(z.read(base + "seqinfo.ini").decode())
     gt = [l.split(",") for l in z.read(base + "gt/gt.txt").decode().split()]
@@ -40,10 +39,10 @@ with ThreadPoolExecutor(8) as ex:
     raw = dict(x for part in ex.map(fetch, [numbers[i::8] for i in range(8)]) for x in part)
 cw = round(H * 9 / 16)                          # upright part, like the phone sees it
 x0 = int(min(max(centre * W - cw / 2, 0), W - cw))
-app = YOLO("yolo11m.pt")
+models = {n: YOLO(n + ".pt") for n in names}
 
 
-def boxes(img, part=(0, 0, 1, 1)):
+def boxes(app, img, part=(0, 0, 1, 1)):
     r = app.predict(img, imgsz=(1024, 576), conf=.22, iou=.5, verbose=False)[0]
     h, w = img.shape[:2]
     res = []
@@ -77,19 +76,23 @@ for f, i, x, y, w, h, use, cls, vis in ((float(v) for v in l[:9]) for l in gt):
     # nor wrong (people on vehicles, sitting people, reflections, posters, almost hidden ones).
     truth.setdefault(int(f), []).append({"id": int(i), "rect": rect, "count": use == 1 and cls == 1 and vis >= .25 and rect[3] >= .03,
                                          "person": cls in (1, 2, 7, 8, 12), "vis": round(vis, 2)})
-frames, gray = [], []
+frames, gray = {m: [] for m in models}, []
 for n, k in enumerate(numbers):
     img = cv2.imdecode(np.frombuffer(raw[k], np.uint8), 1)[:, x0:x0 + cw]
     img = cv2.resize(img, (720, 1280), interpolation=cv2.INTER_AREA if H > 1280 else cv2.INTER_LINEAR)
-    f = {"t": n * step / rate, "full": n % 2 == 0}
     a, b, c, d = TILE
-    f["dets"] = boxes(img) if f["full"] else boxes(img[int(b * 1280):int((b + d) * 1280), int(a * 720):int((a + c) * 720)], TILE)
-    for x in f["dets"]:
-        if x["label"] == "person":
-            x["look"] = look(img, x["rect"])
-    f["gt"] = [{**g, "look": look(img, g["rect"])} if g["count"] else g for g in truth.get(k, []) if g["person"]]
-    frames.append(f)
+    people = [{**g, "look": look(img, g["rect"])} if g["count"] else g for g in truth.get(k, []) if g["person"]]
+    for m, net in models.items():
+        f = {"t": n * step / rate, "full": n % 2 == 0, "gt": people}
+        f["dets"] = boxes(net, img) if f["full"] else boxes(net, img[int(b * 1280):int((b + d) * 1280), int(a * 720):int((a + c) * 720)], TILE)
+        for x in f["dets"]:
+            if x["label"] == "person":
+                x["look"] = look(img, x["rect"])
+        frames[m].append(f)
     gray.append(cv2.resize(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), (108, 192), interpolation=cv2.INTER_AREA))
-np.stack(gray).astype(np.uint8).tofile(out / "gray.bin")
-(out / "in.json").write_text(json.dumps({"name": f"MOT17-{seq}", "license": "CC BY-NC-SA 3.0", "url": "https://motchallenge.net/data/MOT17/", "frames": frames}))
-print(seq, len(frames), "pictures,", sum(len(f["dets"]) for f in frames), "detections,", sum(g["count"] for f in frames for g in f["gt"]), "people drawn in")
+for m, fs in frames.items():
+    o = out / m / f"{seq}-{centre}"
+    o.mkdir(parents=True)
+    np.stack(gray).astype(np.uint8).tofile(o / "gray.bin")
+    (o / "in.json").write_text(json.dumps({"name": f"MOT17-{seq}", "license": "CC BY-NC-SA 3.0", "url": "https://motchallenge.net/data/MOT17/", "frames": fs}))
+    print(m, seq, len(fs), "pictures,", sum(len(f["dets"]) for f in fs), "detections,", sum(g["count"] for f in fs for g in f["gt"]), "people drawn in")

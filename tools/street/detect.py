@@ -1,7 +1,9 @@
-"""Street test, step 1: a freely licensed video from Wikimedia Commons through the app's detector.
+"""Street test, step 1: a freely licensed video from Wikimedia Commons through one or more detectors.
 
-Same settings as the app: portrait picture, YOLO11m at 1024x576, every other frame the zoom tile. A much bigger model
-(YOLO11x, 1280) looks at every 8th frame as a referee. Usage: detect.py "<Commons file name>" <start s> <crop centre 0..1> <out dir>
+Same settings as the app: portrait picture, 1024x576, every other frame the zoom tile. Two much bigger models (YOLO11x and
+YOLO26x, 1280) look at every 8th frame as referees. Somebody has to be found only when both agree, and a box is only wrong
+when neither saw anything there; with one referee its own family would have an advantage.
+Usage: detect.py "<Commons file name>" <start s> <crop centre 0..1> <out dir> <id> <model>...   Writes <out dir>/<model>/<id>.
 """
 import json
 import sys
@@ -14,9 +16,9 @@ import cv2
 import numpy as np
 from ultralytics import YOLO
 
-name, start, centre, out = sys.argv[1], float(sys.argv[2]), float(sys.argv[3]), Path(sys.argv[4])
+name, start, centre, out, ident, names = sys.argv[1], float(sys.argv[2]), float(sys.argv[3]), Path(sys.argv[4]), sys.argv[5], sys.argv[6:]
 SECONDS, FPS, TILE = 20, 15, (0.2, 0.22, 0.6, 0.6)
-out.mkdir(parents=True)
+(out / "pictures" / ident).mkdir(parents=True)
 head = {"User-Agent": "spotter-street-test/1.0"}
 q = "https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode(
     {"action": "query", "titles": "File:" + name, "prop": "imageinfo", "iiprop": "url|extmetadata", "format": "json",
@@ -37,7 +39,7 @@ Path("video.bin").write_bytes(data)
 cap = cv2.VideoCapture("video.bin")
 src = cap.get(cv2.CAP_PROP_FPS) or 30
 src = src if 5 < src < 121 else 30
-app, referee = YOLO("yolo11m.pt"), YOLO("yolo11x.pt")
+models, referees = {n: YOLO(n + ".pt") for n in names}, [YOLO("yolo11x.pt"), YOLO("yolo26x.pt")]
 
 
 def boxes(model, img, size, conf, part=(0, 0, 1, 1)):
@@ -53,7 +55,28 @@ def boxes(model, img, size, conf, part=(0, 0, 1, 1)):
     return res
 
 
-frames, gray, n, k = [], [], 0, 0
+def overlap(a, b):
+    w = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])
+    h = min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
+    i = max(0, w) * max(0, h)
+    return i / (a[2] * a[3] + b[2] * b[3] - i)
+
+
+def judge(img):
+    one, two = (boxes(m, img, 1280, .15) for m in referees)
+    kind = lambda x: "vehicle" if x["label"] in ("car", "truck", "bus") else x["label"]
+    res = []
+    for mine, other in ((one, two), (two, one)):
+        for x in mine:
+            m = max((y for y in other if kind(y) == kind(x)), key=lambda y: overlap(x["rect"], y["rect"]), default=None)
+            same = m is not None and overlap(x["rect"], m["rect"]) >= .6
+            if same and mine is two:
+                continue                        # already there from the first referee
+            res.append({**x, "conf": min(x["conf"], m["conf"]) if same else min(x["conf"], .49)})
+    return res
+
+
+frames, gray, n, k = {m: [] for m in models}, [], 0, 0
 while n < SECONDS * FPS:
     ok, img = cap.read()
     if not ok:
@@ -68,18 +91,22 @@ while n < SECONDS * FPS:
         x = int(min(max(centre * w - cw / 2, 0), w - cw))
         img = img[:, x:x + cw]
     img = cv2.resize(img, (720, 1280), interpolation=cv2.INTER_AREA if img.shape[0] > 1280 else cv2.INTER_LINEAR)
-    f = {"t": n / FPS, "full": n % 2 == 0}
-    if f["full"]:
-        f["dets"] = boxes(app, img, (1024, 576), .22)
-    else:
-        a, b, c, d = TILE
-        f["dets"] = boxes(app, img[int(b * 1280):int((b + d) * 1280), int(a * 720):int((a + c) * 720)], (1024, 576), .22, TILE)
-    if n % 8 == 0:
-        f["ref"] = boxes(referee, img, 1280, .15)
-        cv2.imwrite(str(out / f"{n:04d}.jpg"), cv2.resize(img, (360, 640), interpolation=cv2.INTER_AREA), [cv2.IMWRITE_JPEG_QUALITY, 80])
-    frames.append(f)
+    a, b, c, d = TILE
+    ref = judge(img) if n % 8 == 0 else None
+    for m, net in models.items():
+        f = {"t": n / FPS, "full": n % 2 == 0}
+        f["dets"] = boxes(net, img, (1024, 576), .22) if f["full"] else boxes(
+            net, img[int(b * 1280):int((b + d) * 1280), int(a * 720):int((a + c) * 720)], (1024, 576), .22, TILE)
+        if ref is not None:
+            f["ref"] = ref
+        frames[m].append(f)
+    if ref is not None:
+        cv2.imwrite(str(out / "pictures" / ident / f"{n:04d}.jpg"), cv2.resize(img, (360, 640), interpolation=cv2.INTER_AREA), [cv2.IMWRITE_JPEG_QUALITY, 80])
     gray.append(cv2.resize(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), (108, 192), interpolation=cv2.INTER_AREA))
     n += 1
-np.stack(gray).astype(np.uint8).tofile(out / "gray.bin")
-(out / "in.json").write_text(json.dumps({"name": name, "license": lic, "url": info["descriptionurl"], "frames": frames}))
-print(n, "frames,", sum(len(f["dets"]) for f in frames), "detections")
+for m, fs in frames.items():
+    o = out / m / ident
+    o.mkdir(parents=True)
+    np.stack(gray).astype(np.uint8).tofile(o / "gray.bin")
+    (o / "in.json").write_text(json.dumps({"name": name, "license": lic, "url": info["descriptionurl"], "frames": fs}))
+    print(m, n, "frames,", sum(len(f["dets"]) for f in fs), "detections")
