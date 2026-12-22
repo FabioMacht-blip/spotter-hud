@@ -12,3 +12,7 @@ ios/Models/*.mlpackage/
 ios/Models/*.pt
 .DS_Store
 ios/Models/Extra/*.mlmodelc/
+house/out/
+house/my_*.json
+house/private/
+.claude/

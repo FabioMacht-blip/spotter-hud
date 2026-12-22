@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Haus-Lagebild (Simulation)</title>
+<style>
+:root{--bg:#0b1016;--panel:#121a23;--line:#263443;--text:#e4ecf3;--dim:#8fa3b5;--cyan:#56c8e8;--amber:#f2b84b;--red:#ff5d52}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 "Segoe UI",system-ui,sans-serif;height:100vh;display:grid;grid-template:auto 1fr auto/1fr 310px}
+header{grid-column:1/3;display:flex;gap:16px;align-items:center;padding:12px 18px;border-bottom:1px solid var(--line)}h1{font-size:17px;font-weight:600;margin:0}
+.tag{color:var(--dim);font-size:13px}#level{margin-left:auto;padding:6px 14px;border-radius:6px;font-weight:600;background:var(--panel)}
+#level.yellow{background:var(--amber);color:#241800}#level.red{background:var(--red);color:#2a0300}
+#stage{position:relative;min-width:0;min-height:0}canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+aside{border-left:1px solid var(--line);background:var(--panel);padding:16px;overflow:auto}h2{font-size:13px;color:var(--dim);font-weight:600;margin:0 0 8px}section{margin-bottom:22px}
+.row{display:grid;grid-template-columns:104px 1fr 42px;gap:8px;align-items:center;margin:5px 0;font-size:14px}.row b{font-weight:400;text-align:right;font-variant-numeric:tabular-nums}
+.bar{height:8px;background:#1d2935;border-radius:4px;overflow:hidden;position:relative}.bar i{display:block;height:100%;background:var(--cyan)}
+#ev{height:14px}#ev u{position:absolute;top:0;bottom:0;width:2px;background:var(--amber)}
+.sen{font-size:14px;color:var(--dim);padding:2px 0}.sen.on{color:var(--text)}.sen::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px;background:#33475a}.sen.on::before{background:var(--cyan)}
+footer{grid-column:1/3;display:flex;gap:14px;align-items:center;padding:10px 18px;border-top:1px solid var(--line)}button{background:#1d2935;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:7px 14px;font:inherit;cursor:pointer}input[type=range]{flex:1;min-width:60px;accent-color:var(--cyan)}label{font-size:14px;color:var(--dim);white-space:nowrap}
+@media(max-width:760px){body{grid-template:auto 45vh auto auto/1fr;height:auto}header,footer{grid-column:1;flex-wrap:wrap}aside{border-left:0}}
+</style></head><body>
+<header><h1>Haus-Lagebild</h1><span class="tag">Simulation mit erfundenem Haus</span><span id="level"></span></header>
+<div id="stage"><canvas id="c" aria-label="Haus in 3D, zum Drehen ziehen"></canvas></div>
+<aside><section><h2>Beweise für „jemand ist da“</h2><div class="bar" id="ev"><i></i><u></u></div></section>
+<section><h2>Wo ist die Person?</h2><div id="rooms"></div></section><section><h2>Sensoren</h2><div id="sensors"></div></section></aside>
+<footer><button id="play">Pause</button><input id="time" type="range" min="0" value="0" aria-label="Zeit"><span id="clock"></span><label><input type="checkbox" id="truth" checked> echte Position (nur Simulation)</label></footer>
+<script>
+const D=/*DATA*/null,$=i=>document.getElementById(i),names=Object.keys(D.rooms),cv=$("c"),g=cv.getContext("2d"),H=1.1;
+let k=0,play=true,yaw=-.6,tilt=.62,last=0,scale,ox,oy;
+$("time").max=D.frames.length-1;
+names.forEach(n=>$("rooms").insertAdjacentHTML("beforeend",`<div class="row"><span>${n}</span><div class="bar"><i></i></div><b></b></div>`));
+D.sensors.forEach(s=>{const e=document.createElement("div");e.className="sen";e.textContent=({radar:"Radar",pir:"Bewegung",wifi:"WLAN",contact:"Tür"})[s.kind]+" "+s.name.replace(/^\w+ /,"");$("sensors").append(e)});
+$("ev").querySelector("u").style.left=100*D.yellow/D.red+"%";
+function P(x,y,z=0){x-=D.size[0]/2;y-=D.size[1]/2;const c=Math.cos(yaw),s=Math.sin(yaw),a=x*c-y*s,b=x*s+y*c;return[ox+a*scale,oy-b*Math.sin(tilt)*scale-z*Math.cos(tilt)*scale,b]}
+function poly(p,fill,stroke){g.beginPath();p.forEach((q,i)=>i?g.lineTo(q[0],q[1]):g.moveTo(q[0],q[1]));g.closePath();if(fill){g.fillStyle=fill;g.fill()}if(stroke){g.strokeStyle=stroke;g.stroke()}}
+const walls=[];{const seen=new Set(),cut=[...D.doors];for(const r of Object.values(D.rooms)){const[a,b,c,d]=r;for(const[x0,y0,x1,y1]of[[a,b,c,b],[a,d,c,d],[a,b,a,d],[c,b,c,d]]){const n=Math.round(Math.hypot(x1-x0,y1-y0)/.1);let s=null;for(let i=0;i<=n;i++){const x=x0+(x1-x0)*i/n,y=y0+(y1-y0)*i/n,key=x.toFixed(1)+","+y.toFixed(1)+(x0==x1?"v":"h"),gap=cut.some(q=>Math.hypot(q[0]-x,q[1]-y)<.45)||seen.has(key);seen.add(key);if(!gap&&s===null)s=[x,y];if((gap||i==n||i%10==0)&&s){if(Math.hypot(x-s[0],y-s[1])>.05)walls.push([s[0],s[1],x,y]);s=gap?null:[x,y]}}}}}
+function draw(){const r=cv.getBoundingClientRect(),q=devicePixelRatio||1;if(cv.width!=Math.round(r.width*q)||cv.height!=Math.round(r.height*q)){cv.width=r.width*q;cv.height=r.height*q}
+g.setTransform(q,0,0,q,0,0);g.clearRect(0,0,r.width,r.height);const R=Math.hypot(...D.size);scale=Math.min(r.width/R*.95,r.height/(R*Math.sin(tilt)+H*2)*.98);ox=r.width/2;oy=r.height/2+scale*.4;
+const f=D.frames[k],col=f.level=="red"?"255,93,82":f.level=="yellow"?"242,184,75":"86,200,232";
+g.lineWidth=1;names.forEach((n,i)=>{const[a,b,c,d]=D.rooms[n],p=f.evidence>2?f.rooms[i]:0;poly([P(a,b),P(c,b),P(c,d),P(a,d)],"#17222d");poly([P(a,b),P(c,b),P(c,d),P(a,d)],`rgba(${col},${p*.38})`)});
+const items=walls.map(w=>({z:P((w[0]+w[2])/2,(w[1]+w[3])/2)[2],f(){poly([P(w[0],w[1]),P(w[2],w[3]),P(w[2],w[3],H),P(w[0],w[1],H)],"rgba(92,120,146,.30)");g.strokeStyle="rgba(170,196,220,.6)";const a=P(w[0],w[1],H),b=P(w[2],w[3],H);g.beginPath();g.moveTo(a[0],a[1]);g.lineTo(b[0],b[1]);g.stroke()}}));
+if(f.evidence>2){g.fillStyle=`rgba(${col},.5)`;f.cloud.forEach(p=>{const a=P(p[0],p[1],.03);g.fillRect(a[0]-1.2,a[1]-1.2,2.4,2.4)});
+g.lineWidth=2;for(let i=Math.max(1,k-40);i<=k;i++){const u=D.frames[i-1],v=D.frames[i];if(u.evidence<=2||v.evidence<=2)continue;const a=P(...u.xy,.02),b=P(...v.xy,.02);g.strokeStyle=`rgba(${col},${.7*(1-(k-i)/40)})`;g.beginPath();g.moveTo(a[0],a[1]);g.lineTo(b[0],b[1]);g.stroke()}
+items.push({z:P(...f.xy)[2],f(){const a=P(...f.xy),b=P(...f.xy,1.25),w=scale*.2;g.save();g.shadowColor=`rgb(${col})`;g.shadowBlur=22;g.fillStyle=`rgb(${col})`;g.beginPath();g.roundRect(a[0]-w,b[1],2*w,a[1]-b[1],w);g.fill();g.beginPath();g.arc(b[0],b[1]-w*1.1,w*.85,0,7);g.fill();g.restore()}})}
+if(f.true&&$("truth").checked)items.push({z:P(...f.true)[2]-.01,f(){const a=P(...f.true,.02);g.strokeStyle="#fff";g.lineWidth=2;g.beginPath();g.ellipse(a[0],a[1],scale*.28,scale*.28*Math.sin(tilt),0,0,7);g.stroke()}});
+D.sensors.forEach((s,i)=>items.push({z:P(...s.pos)[2]-.02,f(){const a=P(...s.pos,H),on=f.on.includes(i);g.fillStyle=on?"#56c8e8":"#5b7085";g.beginPath();g.arc(a[0],a[1],on?7:4,0,7);g.fill()}}));
+items.sort((a,b)=>b.z-a.z).forEach(o=>{g.lineWidth=1;o.f()});
+g.font='13px "Segoe UI",sans-serif';g.textAlign="center";g.fillStyle="#b9cad9";names.forEach(n=>{const[a,b,c,d]=D.rooms[n],p=P((a+c)/2,(b+d)/2,0);g.fillText(n,p[0],p[1])});
+const L=$("level");L.className=f.level;L.textContent={quiet:"Alles ruhig",yellow:"Hinweis: vielleicht jemand da",red:"Alarm: Person im Haus",home:"Jemand ist zu Hause"}[f.level];
+$("ev").querySelector("i").style.cssText=`width:${Math.min(100,100*f.evidence/D.red)}%;background:rgb(${col})`;
+[...$("rooms").children].forEach((e,i)=>{const p=f.evidence>2?f.rooms[i]:0;e.querySelector("i").style.width=100*p+"%";e.querySelector("b").textContent=f.evidence>2?Math.round(100*p)+" %":"–"});
+[...$("sensors").children].forEach((e,i)=>e.classList.toggle("on",f.on.includes(i)));$("time").value=k;$("clock").textContent=(k*D.dt).toFixed(1).replace(".",",")+" s"}
+function loop(t){if(play&&t-last>250){last=t;k=(k+1)%D.frames.length;draw()}requestAnimationFrame(loop)}
+$("play").onclick=()=>{play=!play;$("play").textContent=play?"Pause":"Abspielen"};$("time").oninput=e=>{k=+e.target.value;play=false;$("play").textContent="Abspielen";draw()};$("truth").onchange=draw;
+let drag;cv.onpointerdown=e=>{drag=[e.clientX,e.clientY,yaw,tilt];cv.setPointerCapture(e.pointerId)};cv.onpointermove=e=>{if(!drag)return;yaw=drag[2]+(e.clientX-drag[0])*.008;tilt=Math.min(1.4,Math.max(.3,drag[3]+(e.clientY-drag[1])*.005));draw()};cv.onpointerup=()=>drag=null;
+onresize=draw;draw();requestAnimationFrame(loop);
+</script></body></html>

@@ -1,0 +1,10 @@
+{
+  "name": "Made-up example house",
+  "size": [10, 8],
+  "rooms": {
+    "Flur": [4, 0, 5.6, 8], "Wohnzimmer": [0, 0, 4, 4.5], "Küche": [0, 4.5, 4, 8],
+    "Schlafzimmer": [5.6, 0, 10, 3.5], "Bad": [5.6, 3.5, 10, 5.2], "Büro": [5.6, 5.2, 10, 8]
+  },
+  "doors": [[4, 2.2], [4, 6], [5.6, 1.8], [5.6, 4.4], [5.6, 6.6], [2, 4.5]],
+  "entrances": {"Haustür": [4.8, 0], "Terrassentür": [0, 2], "Fenster Schlafzimmer": [10, 1.8], "Fenster Büro": [10, 6.6], "Fenster Küche": [0, 6.3]}
+}

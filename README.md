@@ -35,7 +35,7 @@ GPS, Tempo, Kompass, Akku, Temperatur          ├─ Wetter, Ort, Sonne, Tempol
 
 ## Rechtliches und Datenschutz (fest eingebaut)
 
-- **Kennzeichen werden nie ausgelesen oder gespeichert.** Text auf Fahrzeugen wird auf dem Handy erkannt und verpixelt, bevor irgendetwas angezeigt, gesendet oder gespeichert wird.
+- **Kennzeichen werden nie ausgelesen oder gespeichert.** Ein eigenes kleines Kennzeichen-Modell sucht auf dem Handy reihum auf jedem Fahrzeug nach dem Schild, dazu kommt Apples Texterkennung. Nur das Schild selbst wird verpixelt, bevor etwas angezeigt, gesendet oder gespeichert wird. Ein Fahrzeugbild geht erst an den PC, wenn das Fahrzeug mindestens zweimal nach einem Schild abgesucht wurde. Einzelne Schilder können trotzdem verfehlt werden.
 - **Keine Gesichtserkennung.** Gesichter und Köpfe von Personen werden verpixelt: eng um das erkannte Gesicht, sonst um den geschätzten Kopf. Der Rest des Bildes bleibt scharf. Einzelne Köpfe können verfehlt werden. Personen werden nur live beschrieben (Kleidungsfarben, Haltung). Alter, Geschlecht oder Identität werden nicht geschätzt. Der Server nimmt für Personen keine Bilder an und sucht nicht nach ihnen.
 - Die Websuche recherchiert nur den Fahrzeug- oder Objekttyp, nie Halter, Fahrer, Kennzeichen oder Standort.
 - Claude bekommt nur die bereits verpixelten Ausschnitte und die Anweisung, keine Kennzeichen und keine Personen zu beschreiben.
@@ -193,6 +193,21 @@ Mit `tools/train_weapons.ipynb` lässt sich in Google Colab kostenlos ein eigene
 `https://colab.research.google.com/github/FabioMacht-blip/spotter-hud/blob/main/tools/train_weapons.ipynb`.
 Die fertige `weapons.pt` als Release mit dem Tag `weapon-model` hochladen und den Build neu starten; dann steht unten rechts `+WPN`. Daten: Open Images V7, Annotationen CC BY 4.0.
 
+## Testmodus: wie zuverlässig sind die Alarme?
+
+In den Einstellungen **Testmodus: Alarme bewerten** einschalten. Unten erscheint eine Leiste:
+
+- Jeder neue Alarm steht dort mit **✓** (richtig) und **✗** (Fehlalarm).
+- **VERPASST …** trägt ein, was die App übersehen hat: Sturz, Waffe, Zone usw., aber auch „Kennzeichen offen“, „Gesicht offen“ und „Objekt ohne Rahmen“.
+- **RAHMEN FALSCH**, dann auf den Rahmen tippen: zählt eine Fehlerkennung.
+- **AUSWERTUNG** zeigt pro Alarmart, wie viel Prozent erkannt wurden und wie hoch der Anteil der Fehlalarme ist. Das Ergebnis lässt sich kopieren; „Neuer Test“ fängt von vorn an.
+
+Am besten einen Film mit bekannten Szenen laufen lassen. Ab etwa 10 Fällen pro Art sind die Zahlen aussagekräftig. Die Einträge bleiben auf dem Handy.
+
+## Eigenes Kennzeichen-Modell
+
+`.github/workflows/train-plates.yml` trainiert ein kleines YOLO11n auf den Kennzeichen-Bildern von Open Images V7 (Annotationen CC BY 4.0) auf einem GitHub-Rechner ohne Grafikkarte. Das fertige Modell liegt als `tools/models/plates.pt` im Projekt, der App-Build wandelt es für Core ML um. Fehlt es, verpixelt die App Kennzeichen nur über die Texterkennung.
+
 ## Debug-Modus und Nachtmodus
 
 - **Debug** (Einstellungen): graue Boxen zeigen Treffer, die noch nicht angezeigt werden, mit Klasse, Sicherheit, Anzahl Bilder (H), Trefferquote (R) und Grund (WAIT, LOWCONF, CHECK, FAILED, LOST). Die cyanfarbene Box ist die Zoom-Kachel.
@@ -207,8 +222,18 @@ Die fertige `weapons.pt` als Release mit dem Tag `weapon-model` hochladen und de
 ## Ideen für später
 
 - Eigene Aufnahme direkt in der App (Video mit HUD, ohne Statusleiste)
-- Ein besseres Modell für Kennzeichen-Bereiche, um noch zuverlässiger zu verpixeln
 - Karte der Fahrten in der Leitstelle
 - Erkennung von Verkehrsschildern
 - Spotter-Sammelalbum mit Seltenheitsstufen
 - Bordcomputer-Daten über einen OBD2-Bluetooth-Adapter
+
+## House model (simulation, `house/`)
+
+Preparation for indoor sensors (radar, WiFi sensing, motion and door sensors). So far everything is simulated in a made-up house; no real sensor is connected.
+
+- `tracker.py`: a particle filter that respects the walls estimates the room of **one** person. A sequential test collects evidence until an alarm is justified; red needs a second sensor. It learns from empty hours what is normal (fans, curtains).
+- `placement.py [plan.json] [budget]`: which few sensors catch the most simulated break-ins.
+- `evaluate.py`: made-up intruders and empty nights, learning and testing on separate runs.
+- `demo.py [plan.json]`: writes `house/out/demo.html`, a 3D replay for the browser.
+
+Needs only `numpy`. Keep your own floor plan in `house/private/` or as `house/my_….json`: both are ignored by git. Only for your own rooms, with everybody who lives there informed.
