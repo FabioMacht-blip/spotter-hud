@@ -3,21 +3,27 @@
 # Decided before the results were known: a finder that needs no more computing than YOLO11m (YOLO26m) is taken if it has more
 # points on the parts for choosing; one that needs a quarter more (YOLO26l) only with at least one point more. Neither may be
 # worse on the scenes that are only checked.
+# Result (run 51123452538, middle of the good settings): YOLO26l 228.18 points, YOLO11m 225.20, YOLO26m 222.89; YOLO26l is also
+# ahead on the scenes only checked. So YOLO26l is taken.
+# Round 2, decided before its results were known: YOLO26s (a quarter of YOLO26l's computing) becomes the fast finder in any case,
+# as it beat YOLO11s with the same settings (222.23 to 218.07). It becomes the only finder if it has at least 227.18 points here
+# (one less than YOLO26l) and is at most one point behind it on the scenes only checked: then the battery decides.
 name: Tracker search
 on:
   push:
+    branches: ["exp/tracker"]
     paths: [".github/workflows/tracker-search.yml"]
   workflow_dispatch:
 concurrency: {group: "tracker-search-${{ github.ref }}", cancel-in-progress: true}
 env:
-  SEEN_RUN: "51114016632"             # detections recorded by detector-bench.yml
+  SEEN_RUN: "51122986935"             # detections recorded by detector-bench.yml
 jobs:
   prepare:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions: {actions: read, contents: read}
     strategy:
-      matrix: {model: [yolo11m, yolo26m, yolo26l]}
+      matrix: {model: [yolo26s]}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -33,7 +39,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      matrix: {model: [yolo11m, yolo26m, yolo26l], n: [1, 2, 3, 4, 5, 6]}
+      matrix: {model: [yolo26s], n: [1, 2, 3, 4, 5, 6]}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -49,7 +55,7 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      matrix: {model: [yolo11m, yolo26m, yolo26l]}
+      matrix: {model: [yolo26s]}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
