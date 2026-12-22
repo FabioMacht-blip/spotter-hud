@@ -1,24 +1,21 @@
-# One more model on the pictures of an earlier weapon benchmark run.
-name: Weapon benchmark (one model)
+# Is the weapon finder without its mask part (needed for the iPhone) still the same, and can it be exported?
+name: Weapon model check
 on:
   push:
-    paths: [".github/workflows/weapon-bench-extra.yml"]
+    paths: [".github/workflows/weapon-bench-extra.yml", "tools/weapons/export.py"]
   workflow_dispatch:
 permissions: {actions: read, contents: read}
-env: {MODEL: yolo11s.pt, WORDS: coco, CROPS_RUN: "51065679566"}
 jobs:
   run:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.11"}
       - run: |
           pip install -q "torch==2.7.1" "torchvision==0.22.1" --index-url https://download.pytorch.org/whl/cpu
-          pip install -q "numpy<2.3" ultralytics onnx onnxslim "git+https://github.com/ultralytics/CLIP.git"
+          pip install -q "numpy<2.3" "coremltools==9.0" ultralytics "git+https://github.com/ultralytics/CLIP.git"
       - uses: actions/download-artifact@v4
-        with: {name: weapon-crops, path: crops, run-id: "${{ env.CROPS_RUN }}", github-token: "${{ github.token }}"}
-      - run: python tools/weapons/bench.py "$MODEL" "$WORDS" crops out
-      - uses: actions/upload-artifact@v4
-        with: {name: weapon-extra, path: out, retention-days: 14}
+        with: {name: weapon-crops, path: crops, run-id: "51065679566", github-token: "${{ github.token }}"}
+      - run: python tools/weapons/export.py check crops && du -sh handheld.mlpackage
