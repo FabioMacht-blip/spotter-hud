@@ -5,6 +5,9 @@ import UIKit
 final class Sensors: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
     private(set) var current = Telemetry()
+    private var check = SpeedCheck()
+    private var fixAt = 0.0
+    private var timer: Timer?
     /// Called on the main thread.
     var onUpdate: ((Telemetry) -> Void)?
 
@@ -19,6 +22,12 @@ final class Sensors: NSObject, CLLocationManagerDelegate {
         manager.requestWhenInUseAuthorization()
         UIDevice.current.isBatteryMonitoringEnabled = true
         startUpdates()
+        // Standing still can mean no new place at all: then the last speed must not stay on the screen.
+        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            guard let self, (self.current.speed ?? 0) > 0, ProcessInfo.processInfo.systemUptime - self.fixAt > SpeedCheck.stale else { return }
+            self.current.speed = SpeedCheck.old(self.current.speed)
+            self.emit()
+        }
     }
 
     private func startUpdates() {
@@ -44,7 +53,9 @@ final class Sensors: NSObject, CLLocationManagerDelegate {
         current.lat = l.coordinate.latitude
         current.lon = l.coordinate.longitude
         current.acc = l.horizontalAccuracy >= 0 ? l.horizontalAccuracy : nil
-        current.speed = l.speed >= 0 ? l.speed : nil
+        fixAt = ProcessInfo.processInfo.systemUptime
+        current.speed = check.update(time: l.timestamp.timeIntervalSince1970, lat: l.coordinate.latitude, lon: l.coordinate.longitude,
+                                     speed: l.speed, speedError: l.speedAccuracy, placeError: l.horizontalAccuracy)
         current.course = l.course >= 0 ? l.course : nil
         current.alt = l.verticalAccuracy >= 0 ? l.altitude : nil
         emit()

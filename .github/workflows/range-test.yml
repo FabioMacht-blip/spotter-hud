@@ -3,7 +3,7 @@ name: Range test
 on:
   push:
     branches-ignore: ["feat/**"]     # already checked on the branch where the work is done
-    paths: ["tools/range/**", "tools/lage/**", ".github/workflows/range-test.yml", "ios/SpotterHUD/RangeModel.swift", "ios/SpotterHUD/Lage.swift"]
+    paths: ["tools/range/**", "tools/lage/**", ".github/workflows/range-test.yml", "ios/SpotterHUD/RangeModel.swift", "ios/SpotterHUD/Lage.swift", "ios/SpotterHUD/SpeedCheck.swift"]
   workflow_dispatch:
 jobs:
   range:
@@ -16,7 +16,7 @@ jobs:
           mkdir r l
           cp ios/SpotterHUD/RangeModel.swift tools/range/main.swift r/
           sed '/^struct FrameOutput/,$d' ios/SpotterHUD/Models.swift > l/Models.swift
-          cp ios/SpotterHUD/Lage.swift tools/lage/main.swift l/
+          cp ios/SpotterHUD/{Lage,SpeedCheck}.swift tools/lage/main.swift l/
           sed -i '/^import \(UIKit\|CoreGraphics\)$/d' r/*.swift l/*.swift
           for f in r/*.swift l/*.swift; do sed -i '1i import Foundation' $f; done
           swiftc -O r/*.swift -o range & swiftc -O l/*.swift -o lage & wait

@@ -229,6 +229,8 @@ struct FrameOutput {
     var night = false
     var debug: [DebugBox] = []
     var weaponModel = false
+    /// Numbers of what belongs to a scene that is over (SceneCut): the plan forgets them at once.
+    var gone: Set<Int> = []
 }
 
 /// Camera look (applied after the privacy masking).
@@ -379,6 +381,7 @@ final class SharedFlags {
     private let lock = NSLock()
     private var _ego: Double?
     private var _gravity: (x: Double, y: Double, z: Double)?
+    private var _turnRate = 0.0
     private var _hostScan = false
     private var _sendCrops = true
     private var _sirenUntil: Double = 0
@@ -400,6 +403,11 @@ final class SharedFlags {
     var gravity: (x: Double, y: Double, z: Double)? {
         get { lock.lock(); defer { lock.unlock() }; return _gravity }
         set { lock.lock(); _gravity = newValue; lock.unlock() }
+    }
+    /// How fast the phone itself turns, in radians per second.
+    var turnRate: Double {
+        get { lock.lock(); defer { lock.unlock() }; return _turnRate }
+        set { lock.lock(); _turnRate = newValue; lock.unlock() }
     }
     var hostScan: Bool {
         get { lock.lock(); defer { lock.unlock() }; return _hostScan }

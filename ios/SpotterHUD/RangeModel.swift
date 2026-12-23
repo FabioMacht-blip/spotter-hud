@@ -38,6 +38,17 @@ struct RangeModel {
         return (u * g.x - v * g.y - g.z) / n
     }
 
+    /// How high above the ground the phone would be if this thing had its usual size: 1 to 2 m on the street, 30 m for a
+    /// bottle cap on the desk that is taken for a car. nil = cannot be told.
+    func impliedHeight(label: String, rect r: CGRect) -> Double? {
+        let hpx = Double(r.height * frame.height)
+        guard Self.grounded.contains(label), let s = Self.size[label], hpx > 6, r.minY > 0.015, r.maxY < 0.985,
+              let down = drop(CGPoint(x: r.midX, y: r.maxY)), down > 0.03 else { return nil }
+        return s.height * focalPx / hpx * down
+    }
+    /// Higher than a window on the fourth floor. A tilt sensor that is off by 1° makes at most 4 m for the smallest box.
+    static let highest = 15.0
+
     /// Distance and its standard deviation in metres for a box (normalized, top-left origin). `id` = track number.
     /// `whole`: the box shows all of it from top to bottom (not a portrait, not cut off by the edge).
     mutating func measure(id: Int, label: String, rect r: CGRect, whole: Bool, time: Double) -> (d: Double, sd: Double)? {
