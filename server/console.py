@@ -6,6 +6,7 @@ Privacy rules built in here:
 - The watchdog (watch.py) is off until it is switched on here. It looks at the same masked picture and notes the phone's mistakes as
   text. Pictures of mistakes are only kept if that is switched on, too: masked again, a few days, on this PC.
 - The street test (roads.py) looks at public traffic cameras, needs the user's own key for London and keeps numbers only, no pictures.
+- The page "Agents" (crew.py) shows what the trainings, the watchdog and the street test look at; it only passes on what they show.
 - The search covers vehicles and objects of one single day. People are only counted.
 - Every access that matters (login, live view, alarm handling, export, deletion) goes into a hash-chained log.
 """
@@ -25,6 +26,7 @@ from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisco
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 import config
+import crew
 import quality
 import roads
 import watch
@@ -308,7 +310,7 @@ def make_router(hub: Hub) -> APIRouter:
 
     @r.get("/console/{name}")
     async def asset(name: str):
-        types = {"app.js": "text/javascript", "app.css": "text/css", "icon.svg": "image/svg+xml"}
+        types = {"app.js": "text/javascript", "agents.js": "text/javascript", "app.css": "text/css", "icon.svg": "image/svg+xml"}
         if name not in types:
             raise HTTPException(404)
         return FileResponse(STATIC / name, media_type=types[name], headers=HEADERS)
@@ -485,6 +487,26 @@ def make_router(hub: Hub) -> APIRouter:
             db.audit(who(req), "Fehlerbilder " + ("werden behalten" if pictures else "werden nicht behalten"), f"{watch.PICTURE_DAYS} Tage" if pictures else "")
         await hub.sync_live()
         return hub.watch.info()
+
+    # what the agents are doing ----------------------------------------------------
+    opened = {"t": 0.}
+
+    @r.get("/api/agents")
+    def agents(req: Request):
+        need(req)
+        return crew.view(hub)
+
+    @r.get("/api/agents/moment")
+    def agent_moment(req: Request, agent: str, kept: int | None = None):
+        need(req)
+        m = crew.moment(hub, agent, kept)
+        if not m:
+            raise HTTPException(404, "Noch kein Bild")
+        if agent == "watch":                # that is the live picture of the phone
+            if time.time() - opened["t"] > 60:
+                db.audit(who(req), "Livebild beim Wächter angesehen", "")
+            opened["t"] = time.time()
+        return m
 
     # street test ----------------------------------------------------------------
     @r.get("/api/roads")

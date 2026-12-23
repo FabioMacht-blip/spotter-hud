@@ -5,8 +5,6 @@
 Only reads: the logs and results of the night training, and the notes of the watchdog. Close it at any time, nothing stops.
 """
 import argparse
-import csv
-import io
 import json
 import re
 import shutil
@@ -26,6 +24,7 @@ from rich.text import Text
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "server"))
+import crew
 
 GOLD, GREEN, BLUE, RED, DIM, INK = "#e0c24a", "#4cc38a", "#80c8ff", "#ff7a5c", "grey54", "grey93"
 AGENTS = [  # name, subject, kinds it is checked for, what it is there for
@@ -137,10 +136,7 @@ def specialist(root, name, subject, kinds, job, width, tick, busy=False):
     rows = [Text(job, style=DIM, no_wrap=True, overflow="ellipsis"), Text(text, style=INK, no_wrap=True, overflow="ellipsis")]
     rows.append(bar(p, max(6, width - 12)) if p is not None else Text("─" * max(6, width - 5) if state != "work" else "".join("━" if (i - tick) % 9 < 3 else "─" for i in range(max(6, width - 5))), style="grey27" if state != "work" else GREEN))
     if h:
-        level = {k: [x["each"][k][0] for x in h[:1]] for k in kinds}
-        for x in h:
-            for k in kinds:
-                level[k].append(x["each"][k][1] if x["taken"] else level[k][-1])
+        level = crew.levels(h, kinds)
         for k in kinds:
             v = level[k]
             rows.append(Text.assemble(("Prüfer ", DIM), (f"{KIND[k]} ", INK), (f"{v[0]:.0f} → {v[-1]:.0f} %", f"bold {GOLD}"), ("  " + spark(v, 12) if len(v) > 2 else "", GOLD), no_wrap=True, overflow="ellipsis"))
@@ -208,14 +204,6 @@ def streets(data, width, tick):
     return card("TESTSTRASSEN", "work" if on else "fail" if live.get("state") == "error" else "wait", out, tick, 8)
 
 
-def next_night():
-    if sys.platform != "win32":
-        return ""
-    r = subprocess.run(["schtasks", "/query", "/tn", "Spotter Nachttraining", "/fo", "csv", "/nh"], capture_output=True, timeout=8)
-    row = next(csv.reader(io.StringIO(r.stdout.decode("cp850", "replace"))), [])
-    return row[1][:16].rstrip(":") if len(row) > 1 else ""
-
-
 def picture(root, data, width, tick):
     columns = 3 if width >= 108 else 2 if width >= 72 else 1
     w = width // columns - 1
@@ -239,7 +227,7 @@ def picture(root, data, width, tick):
 
     # everything comes together here
     better = [n for n, s, *_ in AGENTS if any(x["taken"] for x in history(root, s))]
-    start = cached("next", 300, next_night)
+    start = cached("next", 300, crew.next_training)
     arrow = Align.center(Text("▼ " * 5 + " geprüfte Verbesserungen " + " ▼" * 5, style=GOLD if work and tick % 4 < 2 else "grey42"))
     joined = Table.grid(expand=True, padding=(0, 1))
     joined.add_column(ratio=1)

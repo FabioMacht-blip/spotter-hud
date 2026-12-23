@@ -85,6 +85,7 @@ class Watch:
         self.counted = 0                    # minutes put into the database, so that an open page knows when to look again
         self.minute: dict | None = None     # the hit rate of the running minute, until it goes into the database
         self.recent: deque = deque()        # the same for every picture of the last minute, to be seen while filming
+        self.view: dict | None = None       # the newest checked picture for the page "Agents", in memory only
 
     # state -------------------------------------------------------------------------
     @property
@@ -180,6 +181,8 @@ class Watch:
                     answer = json.loads(self.proc.stdout.readline())
                     self.checked, self.ms, self.last, fails = self.checked + 1, answer["ms"], time.time(), 0
                     self.count(session, t, answer, how)
+                    if answer.get("size"):
+                        self.view = {"t": t, "jpeg": jpeg, "w": answer["size"][0], "h": answer["size"][1], "items": items, "big": answer["big"], "found": [{k: v for k, v in f.items() if k != "jpeg"} for f in answer["found"]]}
                     for f in answer["found"]:
                         self.keep(uid, session, t, f)
                 except (OSError, ValueError, RuntimeError, AttributeError) as e:
@@ -194,6 +197,7 @@ class Watch:
             time.sleep(MIN_GAP)
         self.stop()
         self.save()
+        self.view = None
         if self.state != "error":
             self.state = "wait"
         self.note(force=True)

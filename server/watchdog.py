@@ -324,7 +324,8 @@ def main():
         last[job["uid"]] = (pic, judges, plates)    # in memory only
         # The boxes of older apps belong to a moment before or after the picture: nothing to count there.
         count = quality.look(job["items"], judges, W, H) if job["exact"] else None
-        say({"uid": job["uid"], "found": found, "ms": round((time.time() - start) * 1000), "doubts": len(doubts), "count": count, "light": round(float(pic.mean()) / 255, 2)})
+        say({"uid": job["uid"], "found": found, "ms": round((time.time() - start) * 1000), "doubts": len(doubts), "count": count, "light": round(float(pic.mean()) / 255, 2), "size": [W, H],
+             "big": [[label, round(q, 2), *(round(v, 3) for v in box)] for label, q, box in judges[0] if q >= .5 and (label == "person" or label in VEHICLES)][:40]})        # for the page "Agents"
 
 
 if __name__ == "__main__":

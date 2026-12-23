@@ -188,9 +188,19 @@ Jede Minute prüft der PC Bilder von öffentlichen Straßenkameras. Das schnelle
 - **Rahmen:** grün hat das iPhone-Modell gefunden, orange gestrichelt hat es wahrscheinlich übersehen, fein gepunktet ist nur eine Vermutung.
 - **Prüfen:** `python tools/roads/cases.py` testet Ablauf, Pausen, beide Quellen und den Umgang mit dem Schlüssel ohne Netz und ohne Grafikkarte.
 
-### Anzeige der Agenten
+### Agents: die Kamera für das Training
 
-`agenten.cmd` doppelklicken: Ein Fenster zeigt, welcher Spezialist gerade lernt, wie weit er ist, was der Prüfer gemessen hat, was der Wächter gefunden hat und wie die Teststraßen laufen. Es liest nur mit; Schließen beendet nichts.
+Der Bereich „Agents“ zeigt für jeden, der auf dem PC lernt, prüft oder testet, einen kleinen Bildschirm, und für den ausgewählten einen großen. Wer gerade arbeitet, kommt von allein nach vorn.
+
+- **Woran er arbeitet:** das Bild, mit dem er in diesem Moment beschäftigt ist, mit dem Schritt (neue Bilder holen, eigene Fehler suchen, Bilder absichtlich verschlechtern, üben, Prüfung) und wie weit er ist. In der Prüfung stehen das bisherige und das neue Modell nebeneinander, beim Lernen mit Lehrer das scharfe Bild des Lehrers neben dem schlechten des Schülers.
+- **Worauf er achtet:** Mit „Blick zeigen“ leuchten die Stellen gelb, die bei seiner Entscheidung am meisten gezählt haben (Verfahren: LayerCAM, Jiang u. a. 2021). Das erklärt diese eine Entscheidung und ist kein Beweis, dass er immer dorthin schaut.
+- **Womit er übt:** wie viele neue Bilder, wie viele eigene Fehler, was darauf zu sehen ist, die Übungsnote nach jeder Runde und das Ergebnis der Prüfungen.
+- **Aufzeichnung:** Alle paar Minuten bleibt ein Moment aufbewahrt (höchstens 60 je Agent). Mit „Abspielen“ siehst du später, was tagsüber lief. Beim nächsten Training desselben Agents werden sie gelöscht.
+- **Kostet das Training fast nichts:** Neue Bilder gibt es alle drei Sekunden, solange die Seite offen ist, sonst einmal in der Minute; jedes hält das Training höchstens rund 0,1 Sekunden auf (gemessen auf dem Prozessor, der Wert steht im Protokoll jedes Laufs). Der Blick wird auf dem Prozessor mit einer Kopie des Modells ausgerechnet. Dafür braucht er rund 2 GB Arbeitsspeicher; sind weniger als 6 GB frei, gibt es Bilder ohne Blick. Geht etwas schief, läuft das Training ohne Bilder weiter. Mit und ohne Kamera kommt genau dasselbe Modell heraus (nachgeprüft auf dem Prozessor, alle Gewichte gleich).
+- **Datenschutz:** Zu sehen sind freie Fotos aus der Sammlung Open Images, nie eigene Aufnahmen; bei den Agents für Gesichter und Kennzeichen sind diese verpixelt. Beim Wächter erscheint das verpixelte Livebild vom iPhone. Es kommt nur aus dem Arbeitsspeicher, und das Ansehen steht im Protokoll.
+- **Prüfen:** `python tools/agents_cases.py` testet die Anzeige mit erfundenen Zuständen.
+
+Dasselbe kurz im Terminal: `agenten.cmd` doppelklicken. Ein Fenster zeigt, welcher Spezialist gerade lernt, wie weit er ist, was der Prüfer gemessen hat, was der Wächter gefunden hat und wie die Teststraßen laufen. Es liest nur mit; Schließen beendet nichts.
 
 ## 5. App benutzen
 

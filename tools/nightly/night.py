@@ -44,6 +44,7 @@ from ultralytics import YOLO
 from lists import CARS, COCO, PEOPLE, SUBJECTS
 from crops import roi                       # weapons/crops.py: cut the way the app looks at a person (path set in lists.py)
 from rough import rough
+from show import Show
 
 mode, subject, state = sys.argv[1], sys.argv[2], Path(sys.argv[3])
 hours = float(sys.argv[4]) if mode == "run" else 1
@@ -77,6 +78,7 @@ STORE = os.environ.get("PICTURES")          # keeps the pictures for checking, w
 if not small: FRESH, KEEP, CHECK = FRESH * MORE, KEEP * MORE, CHECK * min(MORE, 2)
 APART = .2 if subject == "objects" else .5  # this share of the new pictures are look-alikes
 SURE, TINY = .25, 8                         # counts as found; smaller faces (points in the picture) are not worth arguing about
+show = Show(os.environ.get("SHOW") if mode == "run" else None, subject, NAMES, KIND, small)              # for the page "Agents" of the control room
 
 
 def vehicle(b, W, H):
@@ -103,6 +105,12 @@ def prepare(ids, boxes, folder, negative, keep=False):
     folder.mkdir(parents=True, exist_ok=True)
 
     def one(key):
+        res = load(key)
+        show.count()
+        if res and show.due(): show.put({"pic": res[-1]["file"], "real": res[-1]["items"], "only": True, "title": "Hier ist sicher nichts dabei" if negative else "Von Menschen markiert"})
+        return res
+
+    def load(key):
         for _ in range(3):
             try:
                 kept = Path(STORE or ".") / f"{key}.jpg"
@@ -150,6 +158,8 @@ def spoil(rows, folder):
     def one(r):
         f = folder / Path(r["file"]).name
         rough(Image.open(r["file"]), r["id"], [i[1:] for i in r["items"] if KIND.get(i[0]) in ("vehicle", "two-wheeler")] if subject in ("objects", "plates") else None).save(f, quality=90)
+        show.count()
+        if show.due(): show.put({"pic": r["file"], "real": r["items"], "only": True, "title": "Das Bild"}, {"pic": f, "real": r["items"], "only": True, "title": "So sieht es ein wackelndes Handy"})
         return {**r, "file": str(f)}
     with ThreadPoolExecutor(8) as pool:
         return list(pool.map(one, rows))
@@ -193,16 +203,21 @@ def room():
     while busy():
         if since:
             print(f"waits, something fills the screen ({time.strftime('%H:%M')})", flush=True)
+            show.hold("Macht Pause, weil ein Spiel oder eine Präsentation den Bildschirm füllt")
             torch.cuda.empty_cache()        # its memory is of use to a game
             since = 0
         if not learned and time.time() > END:
+            show.step("done", "Heute nichts gelernt, der Bildschirm war bis zum Ende belegt")
             sys.exit("the screen was in use until the end, so nothing was learned; tomorrow it goes on")
         time.sleep(3)
+    if not since: show.hold()
 
 
-def look(model, rows):
-    """What the model says to each picture: per real thing its kind and how sure the model was (0 = missed), and the same for wrong finds."""
-    out = []
+def look(model, rows, title="", old=None):
+    """What the model says to each picture: per real thing its kind and how sure the model was (0 = missed), and the same for wrong finds.
+    Only for the page "Agents": title, and old: what the model before said to the same pictures."""
+    out, name = [], "new" if old else "old"
+    show.eye(name, model.model)
     for k in range(0, len(rows), 16):
         room()
         part = rows[k:k + 16]
@@ -217,7 +232,13 @@ def look(model, rows):
             # In most pictures not everything is marked; there only the pictures without a target tell what is wrong.
             count = r["neg"] or subject == "faces"
             wrong = [(KIND[c], q) for c, q, b in det if c in KIND and not any(overlap(b, i[1:]) >= .3 for i in real)] if count else []
-            out.append({"found": found, "wrong": wrong, "count": count, "sure": [(c, q, b) for c, q, b in det if q >= .5 and not (r["neg"] and c in KIND)]})
+            out.append({"found": found, "wrong": wrong, "count": count, "sure": [(c, q, b) for c, q, b in det if q >= .5 and not (r["neg"] and c in KIND)], "det": [d for d in det if d[1] >= SURE]})
+        show.count(len(part))
+        if show.due():                      # rather one with something to see: a mistake while it hunts for them, else a real thing
+            tell = lambda x: any(q < SURE for _, q in x["found"]) or any(q >= SURE for _, q in x["wrong"]) if title == "" else bool(x["found"])
+            j = show.dice.choice([j for j in range(len(part)) if tell(out[k + j])] or range(len(part)))
+            both = {"pic": part[j]["file"], "real": part[j]["items"], "all": out[k + j]["count"]}
+            show.put(*([{**both, "finds": old[k + j]["det"], "eye": "old", "title": "Bisheriges Modell"}] if old else []), {**both, "finds": out[k + j]["det"], "eye": name, "title": title or "So sieht er es"})
     return out
 
 
@@ -266,6 +287,7 @@ night, work = len(history), Path("work")
 shutil.rmtree(work, ignore_errors=True)
 today = datetime.date.today()
 if mode == "run" and not small and len(history) >= 10 and not any(h["taken"] for h in history[-10:]) and today.weekday() != 6:
+    show.step("done", "Macht heute frei: zehn Tage ohne Fortschritt, ab jetzt nur noch sonntags")
     say(f"### {title}\nZehn Nächte ohne Fortschritt: ab jetzt nur noch sonntags. Mehr vom Gleichen hilft nicht, es braucht andere Bilder oder ein größeres Modell.")
     sys.exit()
 with gzip.open(f"lists-{subject}.json.gz", "rt") as f:
@@ -284,17 +306,22 @@ if mode == "test":
 def complete(rows):
     """Counts the model's mistakes and adds things of a kind nobody marked in a picture: better the model's own opinion there
     than teaching "nothing there". What people did mark or deny stays as they said."""
-    for r, s in zip(rows, look(YOLO(pupil), rows)):
+    show.step("search", "Sucht in den Bildern nach eigenen Fehlern", len(rows))
+    said = look(YOLO(pupil), rows)
+    for r, s in zip(rows, said):
         r["errors"] = sum(q < SURE for _, q in s["found"]) + 2 * sum(q >= SURE for _, q in s["wrong"])
         have = {i[0] for i in r["items"]} | {c for c, t in KIND.items() if t in {KIND.get(i[0]) for i in r["items"]}}
         r["items"] = r["items"] + [[c, *b] for c, q, b in s["sure"] if c not in have]
+    return {t: [sum(k == t and q < SURE for s in said for k, q in s["found"]), sum(k == t for s in said for k, _ in s["found"]), sum(k == t and q >= SURE for s in said for k, q in s["wrong"])] for t in S["targets"]}
 
 
 # 1. New pictures: every night other ones, and look for mistakes.
 start = time.time()
 order = {k: random.Random(3).sample(sorted(lists[f"train_{k}"]), len(lists[f"train_{k}"])) for k in ("pos", "neg")}
 turn = lambda ids, n: [ids[(night * n + j) % len(ids)] for j in range(min(n, len(ids)))]
-rows = [r for k in ("pos", "neg") for r in prepare(turn(order[k], int(FRESH * (APART if k == "neg" else 1 - APART))), lists[f"train_{k}"], work / "fresh", k == "neg")]
+todo = {k: turn(order[k], int(FRESH * (APART if k == "neg" else 1 - APART))) for k in ("pos", "neg")}
+show.step("fetch", "Holt neue Bilder, die er noch nie gesehen hat", sum(map(len, todo.values())))
+rows = [r for k in ("pos", "neg") for r in prepare(todo[k], lists[f"train_{k}"], work / "fresh", k == "neg")]
 model = state / "model.pt"
 if START and not model.exists(): shutil.copy(START, model)
 first = not model.exists()
@@ -303,19 +330,23 @@ pupil = trail if trail.exists() else model
 if first:
     print("no model yet: starts from", BASE); bad, good = rows, []
 else:
-    complete(rows)
+    show.facts(missed=complete(rows))       # of every kind: overlooked, really there, reported wrongly
     bad, good = [r for r in rows if r["errors"]], [r for r in rows if not r["errors"]]
 print(f"{len(rows)} new pictures ({sum(r['neg'] for r in rows)} look-alikes), mistakes in {len(bad)}, {time.time() - start:.0f} s", flush=True)
 
 # 2. Learn: tonight's mistakes, those of the nights before, and many more ordinary pictures, so that nothing is forgotten.
 bad.sort(key=lambda r: -r.get("errors", 0))
 old = [h for h in hard if h not in {r["id"] for r in bad}][-KEEP // 3:]
+if old: show.step("fetch", "Holt Bilder, an denen er früher gescheitert ist", len(old))
 again = [r for k in ("pos", "neg") for r in prepare([h for h in old if h in lists[f"train_{k}"]], lists[f"train_{k}"], work / "again", k == "neg")]
 if again: complete(again)
 learn = (bad[:KEEP // 3] + again)[:KEEP // 2]
 learn += random.Random(night).sample(good, min(len(good), max(KEEP // 10, 3 * len(learn)), KEEP - len(learn)))
 random.Random(night).shuffle(learn)
 sharp = learn
+show.facts(new=len(rows), without=sum(r["neg"] for r in rows), mistakes=len(bad), learn=len(learn), own=sum(bool(r.get("errors")) for r in learn), again=len(again), checked=0,
+           things={t: sum(KIND.get(i[0]) == t for r in learn for i in r["items"]) for t in S["targets"]})
+show.step("spoil", "Macht die Hälfte der Bilder absichtlich schlecht: verwackelt, dunkel, weit weg", len(learn) // 2)
 learn = [r for r in learn if zlib.crc32(f"{night} {r['id']}".encode()) % 2] + spoil([r for r in learn if not zlib.crc32(f"{night} {r['id']}".encode()) % 2], work / "rough")
 
 
@@ -332,8 +363,12 @@ def lay(rows, data):
     return data
 
 
+HOW = {"plain": "normal gelernt", "teacher": "mit Lehrer gelernt"}
+
+
 def teach(way):
     """One way of learning, for its share of the hours; returns the file of the new model."""
+    show.step("learn", "Lernt aus seinen Fehlern" if len(WAYS) == 1 else "Lernt auf dem normalen Weg" if way == "plain" else "Lernt mit einem großen Modell als Lehrer")
     # The teacher's pupil gets all pictures sharp and spoils half of them itself, because the teacher needs the sharp ones.
     data, share = lay(sharp if way == "teacher" else learn, work / f"data-{way}"), hours / len(WAYS)
     net, began = YOLO(BASE if first else pupil), time.time()
@@ -343,10 +378,15 @@ def teach(way):
     if not small and not first: net.add_callback("on_train_epoch_end", enough)
     net.add_callback("on_train_batch_start", lambda trainer: room())
     net.add_callback("on_val_batch_start", lambda validator: room())
+    show.lesson(net, way)
     if QUIET:                               # a rest after every step, so that the graphics card stays cooler and its fans slower
         step = [0.]
         net.add_callback("on_train_batch_start", lambda trainer: step.__setitem__(0, time.time()))
-        net.add_callback("on_train_batch_end", lambda trainer: time.sleep(min(5, QUIET * (time.time() - step[0]))))
+
+        def rest(trainer):
+            shown = show.rest()
+            time.sleep(max(0, min(5, QUIET * (time.time() - step[0] - shown)) - shown))
+        net.add_callback("on_train_batch_end", rest)
     # Small groups, for 3 GB. It adds them up to 64 pictures before every change anyway, whatever their size.
     extra, batch = {}, {"objects": 8, "weapons": 12, "plates": 20, "faces": 12}[subject]
     if way == "teacher":
@@ -359,7 +399,9 @@ def teach(way):
     net.train(data=str(data / "data.yaml"), **({"epochs": 1} if small else {"time": share}), imgsz=SIZE, batch=batch, device=DEVICE, workers=4, optimizer="SGD",
               lr0=.01 if first else .002, warmup_epochs=.5, warmup_bias_lr=.1 if first else 0, scale=.8, degrees=10, hsv_v=.6, mosaic=.6, close_mosaic=1, cache=False,
               project=str((work / "runs").resolve()), name=way, exist_ok=True, plots=False, **extra)
-    print(f"{way}: {net.trainer.epoch + 1} rounds in {(time.time() - began) / 60:.0f} minutes", flush=True)
+    show.rest()
+    print(f"{way}: {net.trainer.epoch + 1} rounds in {(time.time() - began) / 60:.0f} minutes" + (f", {show.shown} pictures for the control room took {show.cost:.1f} s of it" if show.on else ""), flush=True)
+    show.cost = show.shown = 0
     learned = True
     best = Path(net.trainer.best)
     del net                                 # room on the graphics card for the next way
@@ -388,17 +430,24 @@ def middle(a, b, out):
     return out
 
 # 3. Is it really better? On pictures that neither of the two has learned from.
+show.step("fetch", "Holt die Prüfbilder, aus denen er nie lernt", sum(min(CHECK, len(lists[f"gate_{k}"])) for k in ("pos", "neg")))
 gate = [r for k in ("pos", "neg") for r in prepare(list(lists[f"gate_{k}"])[:CHECK], lists[f"gate_{k}"], work / "gate", k == "neg", keep=True)]
+show.step("spoil", "Macht von jedem Prüfbild eine schlechte Kopie", len(gate))
 shaky = spoil(gate, work / "gate-rough")
+show.facts(checked=len(gate) + len(shaky))
 if first:
-    checked = [look(YOLO(new), gate + shaky)] * 2
+    show.step("check", "Prüfung: Wie viel findet das erste Modell?", len(gate + shaky))
+    checked = [look(YOLO(new), gate + shaky, "Erstes Modell")] * 2
     sure, taken = None, True
     shutil.copy(new, state / "first.pt")
 else:
-    before, tried = look(YOLO(model), gate + shaky), {}
+    show.step("check", "Prüfung: Was findet das bisherige Modell?", len(gate + shaky))
+    before, tried = look(YOLO(model), gate + shaky, "Bisheriges Modell"), {}
     for w, m in pupils.items():
         for way, m in ((w, m), (f"{w}, middle", middle(model, m, work / f"middle-{w}.pt"))):
-            checked = [before, look(YOLO(m), gate + shaky)]
+            half = way.endswith("middle")
+            show.step("check", f"Prüfung: {'Mitte aus altem und neuem Modell' if half else 'neues Modell'} gegen das bisherige" + (f" ({HOW[w]})" if len(pupils) > 1 else ""), len(gate + shaky))
+            checked = [before, look(YOLO(m), gate + shaky, "Mitte aus alt und neu" if half else "Neues Modell", before)]
             tried[way] = (*compare(checked, copies=2, doubt=.025 / 2 / len(pupils)), checked, m)          # several chances, so less doubt for each
             print(way, tried[way][:2], flush=True)
     way = max(tried, key=lambda w: tried[w][0][1])
@@ -431,4 +480,6 @@ say(f"### {title}: Nacht {night + 1}\n"
     + f"**{now[1]:.1f} %**" + ("" if first else f" (Unterschied mit den verwackelten Bildern zu 95 % zwischen {sure[0]:+.1f} und {sure[1]:+.1f}" + ("; die Mitte aus altem und neuem Modell war besser als das neue" if way.endswith("middle") else "") + "). " + ("**Übernommen** als neuer Vorschlag." if taken else "**Nicht übernommen**, das alte Modell bleibt" + (f", weil schlechter bei: {', '.join(worse)}." if worse else ". Der neue Stand lernt morgen weiter." if goes_on else "."))))
 say("\n| Prüfer für | vorher | neu |\n|---|---|---|\n" + "\n".join(f"| {t} | {a:.1f} % | {b:.1f} % |" for t, (a, b) in [*((GERMAN[t], x) for t, x in each.items()), ("alles auf schlechten Bildern (unscharf, dunkel, verwackelt)", phone), *((GERMAN[t] + " auf schlechten Bildern", x) for t, x in each_shaky.items() if len(each) > 1)]))
 say("\n| Nacht | vorher | neu | übernommen |\n|---|---|---|---|\n" + "\n".join(f"| {h['date']} | {h['before']:.1f} % | {h['after']:.1f} % | {'ja' if h['taken'] else 'nein'} |" for h in history[-14:]))
+show.facts(before=now[0], after=now[1], poor=phone, taken=bool(taken))
+show.step("done", "Fertig: " + ("erstes Modell" if first else "besser geworden, wird übernommen" if taken else "nicht besser, das bisherige Modell bleibt"))
 print(f"RESULT done in {(time.time() - start) / 60:.0f} minutes")

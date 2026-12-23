@@ -23,6 +23,7 @@
     <div class="brand"><img src="/console/icon.svg" alt="" width="28" height="28"><span>Spotter</span></div>
     <button data-view="live">Live</button>
     <button data-view="alarms">Alarme <b id="badge" hidden></b></button>
+    <button data-view="agents">Agents</button>
     <button data-view="mistakes">Fehler</button>
     <button data-view="roads">Teststraßen</button>
     <button data-view="search">Suche</button>
@@ -65,6 +66,21 @@
       <div class="split">
         <section class="panel"><div id="alarmList" class="rows"></div></section>
         <section class="panel" id="alarmDetail"></section>
+      </div>
+    </section>
+
+    <section id="agents" hidden>
+      <p class="hint" id="crewNext"></p>
+      <div id="crew"></div>
+      <div class="split" id="camera">
+        <section class="panel">
+          <h2 id="camName"></h2><p id="camLive" class="live"></p>
+          <div id="camScreen"></div>
+          <div class="legendRow" id="camLegend"></div>
+          <p class="hint" id="camHint"></p>
+          <div id="camTape" hidden><button id="tapePlay">Abspielen</button><input id="tapeAt" type="range" min="0" value="0" aria-label="Moment des Trainings"><button id="tapeNow" hidden></button><p class="hint" id="tapeWhen"></p></div>
+        </section>
+        <section class="panel" id="camFacts"></section>
       </div>
     </section>
 
@@ -155,5 +171,6 @@
 <div id="tip" hidden></div>
 <div id="toast" role="status" hidden></div>
 <script src="/console/app.js"></script>
+<script src="/console/agents.js"></script>
 </body>
 </html>

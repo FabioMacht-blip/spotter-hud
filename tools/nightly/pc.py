@@ -5,6 +5,7 @@ With the setting QUIET=1 the graphics card rests as long as it works: about half
 So that the PC stays smooth meanwhile, it takes only GB=3 of the graphics memory, and it waits while a game fills the screen (not for videos).
 
 <folder> keeps the weights and the pictures for checking; the pictures that were learned from are deleted after every specialist.
+What the specialist is doing at the moment lies in <folder>/show, for the page "Agents" of the control room (show.py).
 Nothing leaves this PC. The lists of pictures and the first models come from this
 project's own runs on GitHub (needs the program `gh`, signed in, and GH_REPO=owner/name outside of a checkout); only files made by
 its own branches, because a model file can contain a program. Night.py runs inside this small file so that Windows can load pictures in several processes at once.
@@ -54,6 +55,16 @@ def plan(left, subjects):
     return left / many - AROUND if many else None
 
 
+def stopped(f):
+    """Whoever did not come to an end shall not look as if it still worked."""
+    try:
+        d = json.loads(f.read_text())
+        if d["step"] != "done":
+            f.write_text(json.dumps({**d, "step": "failed", "text": "Mit einem Fehler abgebrochen"}))
+    except (OSError, ValueError, KeyError):
+        pass
+
+
 def night(subject, folder, hours, latest=None):
     state = folder / f"nightly-{subject}"
     if not (folder / f"lists-{subject}.json.gz").exists() and not fetch(f"lists-{subject}", folder):
@@ -69,10 +80,12 @@ def night(subject, folder, hours, latest=None):
     try:
         with open(folder / f"{subject}.log", "w", encoding="utf-8") as log:
             r = subprocess.run([sys.executable, __file__, "one", subject, str(state), str(hours)], cwd=folder, stdout=log, stderr=subprocess.STDOUT, timeout=latest and latest[0],
-                               env={**os.environ, "DEVICE": "0", "MORE": "3", "GB": os.environ.get("GB", "3"), "END": str(latest[1]) if latest else "", "PICTURES": str(folder / "pictures"), "PYTHONUTF8": "1", "MIOPEN_LOG_LEVEL": "2"},
+                               env={**os.environ, "DEVICE": "0", "MORE": "3", "GB": os.environ.get("GB", "3"), "END": str(latest[1]) if latest else "", "SHOW": str(folder / "show"), "PICTURES": str(folder / "pictures"), "PYTHONUTF8": "1", "MIOPEN_LOG_LEVEL": "2",
+                                    "OPENBLAS_NUM_THREADS": "1"},          # else each of its five processes sets 0.3 GB aside for nothing
                                creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))        # whoever uses the PC goes first
     finally:
         shutil.rmtree(folder / "work", ignore_errors=True)        # tonight's pictures: the next night takes other ones
+        stopped(folder / f"show/{subject}.json")
     print(f"{subject}: {'done' if r.returncode == 0 else 'FAILED, see ' + log.name}", flush=True)
 
 

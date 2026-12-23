@@ -812,8 +812,8 @@ async function askRetention(hours, now) {
 }
 
 // ---- app frame -------------------------------------------------------------------------------
-const TITLES = {live: "Live", alarms: "Alarme", mistakes: "Fehler", roads: "Teststraßen", search: "Suche", stats: "Auswertung", system: "System"};
-const LOAD = {live: loadLive, alarms: guard(loadAlarms), mistakes: guard(loadMistakes), roads: guard(loadRoads), search: guard(loadSearch), stats: guard(loadStats), system: guard(loadSystem)};
+const TITLES = {live: "Live", alarms: "Alarme", agents: "Agents", mistakes: "Fehler", roads: "Teststraßen", search: "Suche", stats: "Auswertung", system: "System"};
+const LOAD = {live: loadLive, alarms: guard(loadAlarms), agents: guard(() => loadAgents()), mistakes: guard(loadMistakes), roads: guard(loadRoads), search: guard(loadSearch), stats: guard(loadStats), system: guard(loadSystem)};
 const navButtons = document.querySelectorAll("nav [data-view]");
 function show(view) {
   S.view = view;
@@ -821,7 +821,7 @@ function show(view) {
   for (const v of Object.keys(TITLES)) $(v).hidden = v !== view;
   for (const b of navButtons) if (b.dataset.view === view) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   $("title").textContent = TITLES[view];
-  $("dayPick").hidden = ["live", "system", "roads"].includes(view);
+  $("dayPick").hidden = ["live", "system", "roads", "agents"].includes(view);
   watch();
   LOAD[view]();
 }
