@@ -33,8 +33,7 @@ jobs:
         working-directory: ios
         run: |
           mkdir -p Models/detector.mlmodelc Models/detector_fast.mlmodelc Models/Extra
-          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install xcodegen
-          xcodegen generate
+          "$(bash ../tools/build/xcodegen.sh)" generate
 
       - name: Test
         working-directory: ios

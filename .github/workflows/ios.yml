@@ -55,7 +55,11 @@ jobs:
         with:
           name: models
           path: m
-      - run: tar xf m/packages.tar -C m && bash tools/build/ipa.sh m/packages
+      # In parts, each with its own limit: an Intel Mac once hung for 45 minutes, and nobody could see where.
+      - {name: Models, timeout-minutes: 10, run: "tar xf m/packages.tar -C m && bash tools/build/ipa.sh m/packages models"}
+      - {name: Project, timeout-minutes: 5, run: "bash tools/build/ipa.sh m/packages project"}
+      - {name: App, timeout-minutes: 20, run: "bash tools/build/ipa.sh m/packages app"}
+      - {name: Pack, timeout-minutes: 5, run: "bash tools/build/ipa.sh m/packages pack"}
 
       - uses: actions/upload-artifact@v4
         with:
