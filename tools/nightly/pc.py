@@ -1,5 +1,6 @@
 """The night training on a PC with a graphics card: one specialist after the other, then the report.
   pc.py <folder> <hours per specialist> [subject ...]      0 hours = rehearsal in a few minutes
+With the setting QUIET=1 the graphics card rests as long as it works: about half as much learned per hour, but less heat and noise.
 
 <folder> keeps the weights and the pictures for checking; the pictures that were learned from are deleted after every specialist.
 Nothing leaves this PC. The lists of pictures and the first models come from this

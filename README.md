@@ -240,13 +240,13 @@ Ideen aus öffentlichen Arbeiten: [ByteTrack](https://arxiv.org/abs/2110.06864),
 
 1. **Sammeln:** neue freie Bilder von Open Images V7 (Bilder CC BY 2.0, Angaben CC BY 4.0), jede Nacht andere. Die Hälfte sind Verwechslungs-Kandidaten, bei denen Menschen bestätigt haben: „keine Waffe“ oder „kein Gesicht“. Ein Drittel der Bilder wird absichtlich verwackelt, abgedunkelt oder so verändert, als wäre es von einem Bildschirm abgefilmt (`tools/weapons/rough.py`): Freie Bilder sind fast alle scharf, Handyvideos nicht.
 2. **Fehler suchen:** Was wurde übersehen, was fälschlich gemeldet? Maßstab sind immer die Angaben von Menschen, nie die Meinung eines anderen Modells.
-3. **Lernen:** aus diesen Fehlern, denen der letzten Nächte und genauso vielen gewöhnlichen Bildern, damit nichts vergessen wird.
+3. **Lernen:** aus diesen Fehlern, denen der letzten Nächte und dreimal so vielen gewöhnlichen Bildern, höchstens zehn Runden. (In der ersten Nacht waren es wenige schwere Bilder über 30-mal: Zwei Spezialisten wurden dadurch schlechter und nicht übernommen.) Geprüft wird auch die Mitte aus altem und neuem Modell, die weniger vergisst.
 4. **Prüfen:** Das neue Modell ersetzt das alte nur, wenn es auf eigenen Prüfbildern mindestens einen halben Punkt und eindeutig besser ist und in keinem Bereich mehr als einen Punkt schlechter (nach der Idee der [„Ladder“](https://arxiv.org/abs/1502.04585) gegen Zufallstreffer durch ständiges Messen). Ein zweiter Test bleibt verschlossen; jedes Öffnen wird notiert.
 5. **Morgenbericht:** Eine Übersicht zeigt, wer besser geworden ist und wer feststeckt.
 
 Nach zehn Nächten ohne Fortschritt läuft er nur noch sonntags. Ergebnisse stehen auf GitHub unter **Actions → Night training**; das Modell liegt dort als Datei. In die App kommt nichts von allein.
 
-Mit einer passenden Grafikkarte geht dasselbe auf dem eigenen PC rund 20-mal so schnell wie auf dessen Prozessor: `python tools/nightly/pc.py <Ordner> <Stunden je Spezialist>` (gemessen mit einer Radeon RX 6600 unter Windows und PyTorch von [AMD](https://github.com/ROCm/TheRock)).
+Mit einer passenden Grafikkarte geht dasselbe auf dem eigenen PC rund 20-mal so schnell wie auf dessen Prozessor: `python tools/nightly/pc.py <Ordner> <Stunden je Spezialist>` (gemessen mit einer Radeon RX 6600 unter Windows und PyTorch von [AMD](https://github.com/ROCm/TheRock)). Mit `QUIET=1` macht die Grafikkarte nach jedem Schritt gleich lange Pause: weniger Hitze und Lärm, dafür etwa halb so viel gelernt pro Stunde.
 
 ## Testmodus: wie zuverlässig sind die Alarme?
 
