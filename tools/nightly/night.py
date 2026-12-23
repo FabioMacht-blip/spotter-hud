@@ -161,6 +161,9 @@ def overlap(a, b):
     return i / max(1e-9, a[2] * a[3] + b[2] * b[3] - i)
 
 
+learned, END = False, float(os.environ.get("END") or 9e18)       # END: when the PC should be quiet again
+
+
 def room():
     """Lets whoever sits at the PC go first: waits as long as a game, a film or a presentation fills the screen (Windows itself says so)."""
     state, since = ctypes.c_int(), time.time()
@@ -169,6 +172,8 @@ def room():
             print(f"waits, something fills the screen ({time.strftime('%H:%M')})", flush=True)
             torch.cuda.empty_cache()        # its memory is of use to a game
             since = 0
+        if not learned and time.time() > END:
+            sys.exit("the screen was in use until the end, so nothing was learned; tomorrow it goes on")
         time.sleep(3)
 
 
@@ -332,6 +337,7 @@ def teach(way):
               lr0=.01 if first else .002, warmup_epochs=.5, warmup_bias_lr=.1 if first else 0, scale=.8, degrees=10, hsv_v=.6, mosaic=.6, close_mosaic=1, cache=False,
               project=str((work / "runs").resolve()), name=way, exist_ok=True, plots=False, **extra)
     print(f"{way}: {net.trainer.epoch + 1} rounds in {(time.time() - began) / 60:.0f} minutes", flush=True)
+    learned = True
     best = Path(net.trainer.best)
     del net                                 # room on the graphics card for the next way
     gc.collect(); torch.cuda.empty_cache()

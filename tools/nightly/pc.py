@@ -66,11 +66,13 @@ def night(subject, folder, hours, latest=None):
         if not (state / "model.pt").exists() and subject == "faces":
             return print(f"{subject}: its first training is not finished yet")
     (folder / "pictures").mkdir(exist_ok=True)
-    with open(folder / f"{subject}.log", "w", encoding="utf-8") as log:
-        r = subprocess.run([sys.executable, __file__, "one", subject, str(state), str(hours)], cwd=folder, stdout=log, stderr=subprocess.STDOUT, timeout=latest,
-                           env={**os.environ, "DEVICE": "0", "MORE": "3", "GB": os.environ.get("GB", "3"), "PICTURES": str(folder / "pictures"), "PYTHONUTF8": "1", "MIOPEN_LOG_LEVEL": "2"},
-                           creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))        # whoever uses the PC goes first
-    shutil.rmtree(folder / "work", ignore_errors=True)        # tonight's pictures: the next night takes other ones
+    try:
+        with open(folder / f"{subject}.log", "w", encoding="utf-8") as log:
+            r = subprocess.run([sys.executable, __file__, "one", subject, str(state), str(hours)], cwd=folder, stdout=log, stderr=subprocess.STDOUT, timeout=latest and latest[0],
+                               env={**os.environ, "DEVICE": "0", "MORE": "3", "GB": os.environ.get("GB", "3"), "END": str(latest[1]) if latest else "", "PICTURES": str(folder / "pictures"), "PYTHONUTF8": "1", "MIOPEN_LOG_LEVEL": "2"},
+                               creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))        # whoever uses the PC goes first
+    finally:
+        shutil.rmtree(folder / "work", ignore_errors=True)        # tonight's pictures: the next night takes other ones
     print(f"{subject}: {'done' if r.returncode == 0 else 'FAILED, see ' + log.name}", flush=True)
 
 
@@ -113,7 +115,7 @@ if __name__ == "__main__":
                 continue
             print(f"{s}: {datetime.datetime.now():%H:%M}, learns for {hours:.1f} h", flush=True)
             try:
-                night(s, root, hours, (left() + .5) * 3600 if end else None)
+                night(s, root, hours, ((left() + .5) * 3600, end.timestamp()) if end else None)
             except Exception as e:       # one of them must not cost the others their night
                 print(f"{s}: FAILED, {e}", flush=True)
         report = subprocess.run([sys.executable, HERE / "report.py", root], capture_output=True, text=True, encoding="utf-8", env={**os.environ, "PYTHONUTF8": "1"})
