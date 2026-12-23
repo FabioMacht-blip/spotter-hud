@@ -6,12 +6,12 @@
 name: Detector comparison
 on:
   push:
-    branches: ["exp/tracker"]
+    branches: ["draft/opinions"]
     paths: ["tools/bench/**", "tools/mot/detect.py", "tools/street/detect.py", ".github/workflows/detector-bench.yml"]
   workflow_dispatch:
 concurrency: {group: "detector-bench-${{ github.ref }}", cancel-in-progress: true}
 env:
-  MODELS: "yolo26l yolo26s"          # both finders of the app; this round: where should they look? (before: which finder)
+  MODELS: "objects23"          # both finders of the app; this round: where should they look? (before: which finder)
 jobs:
   coco:
     if: github.event_name == 'workflow_dispatch'
@@ -49,6 +49,7 @@ jobs:
         run: |
           pip install -q "torch==2.7.1" "torchvision==0.22.1" --index-url https://download.pytorch.org/whl/cpu
           pip install -q "numpy<2.3" ultralytics remotezip
+      - run: cp tools/models/objects-new.pt objects23.pt
       - run: python tools/mot/detect.py ${{ matrix.seq }} ${{ matrix.centre }} out $MODELS
       - uses: actions/upload-artifact@v4
         with: {name: "seen-mot-${{ matrix.seq }}-${{ matrix.centre }}", path: out, retention-days: 60}
@@ -80,6 +81,7 @@ jobs:
         run: |
           pip install -q "torch==2.7.1" "torchvision==0.22.1" --index-url https://download.pytorch.org/whl/cpu
           pip install -q "numpy<2.3" ultralytics
+      - run: cp tools/models/objects-new.pt objects23.pt
       - env: {FILE: "${{ matrix.file }}"}
         run: python tools/street/detect.py "$FILE" ${{ matrix.start }} 0.5 out ${{ matrix.id }} $MODELS
       - uses: actions/upload-artifact@v4
@@ -88,23 +90,17 @@ jobs:
     needs: [mot, street]
     if: always() && !cancelled()
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 30
+    permissions: {actions: read, contents: read}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: {pattern: "seen-*", path: seen}
+        with: {pattern: "seen-*", path: new}
+      - uses: actions/download-artifact@v4
+        with: {pattern: "seen-*", path: old, run-id: "51157124847", github-token: "${{ github.token }}"}
       - run: |
-          for a in seen/seen-*; do s=$(basename "$a" | cut -d- -f2); for m in $MODELS; do [ -d "$a/$m" ] && mkdir -p "data-$m/$s" && mv "$a/$m"/* "data-$m/$s/"; done; done
-          bash tools/street/build.sh "$PWD/tracker" & python3 -m venv v && v/bin/pip install -q numpy scipy pillow; wait
-          for m in $MODELS; do echo "##### $m"; model=$([ $m = yolo26s ] && echo fast || echo accurate) v/bin/python tools/mot/score.py ./tracker data-$m beats; done | tee "$GITHUB_STEP_SUMMARY"
-      - name: Pictures of what the app would show
-        run: |
-          mkdir -p pics
-          for m in $MODELS; do mkdir -p pics/$m; for d in data-$m/street/* data-$m/holdout/*; do i=$(basename $d); cp -r $d pics/$m/; cp seen/*-$i/pictures/$i/*.jpg pics/$m/$i/; ./tracker pics/$m/$i; done; echo "##### $m"; v/bin/python tools/street/report.py pics/$m; done | tee pics/report.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: street-report
-          path: |
-            pics/*/*.jpg
-            pics/report.txt
-          retention-days: 14
+          for a in new/seen-*; do s=$(basename "$a" | cut -d- -f2); mkdir -p objects23/$s && mv "$a/objects23"/* objects23/$s/; done
+          for a in old/seen-*; do s=$(basename "$a" | cut -d- -f2); mkdir -p yolo26s/$s && mv "$a/yolo26s"/* yolo26s/$s/; done
+          bash tools/street/build.sh "$PWD/tracker" & python3 -m venv v && v/bin/pip install -q numpy scipy; wait
+          for m in yolo26s objects23; do echo "#### $m"; model=fast v/bin/python tools/mot/score.py ./tracker $m compare; done | tee -a "$GITHUB_STEP_SUMMARY"
+          for m in objects23; do echo "#### $m power"; model=fast v/bin/python tools/mot/score.py ./tracker $m power; done | tee -a "$GITHUB_STEP_SUMMARY"
