@@ -1,5 +1,5 @@
 """How good is the watchdog on videos in which every person was drawn in by people (MOT17, motchallenge.net, CC BY-NC-SA 3.0)?
-  video.py fetch <folder>   the pictures it would look at (one every 0.4 s, 960 points, JPEG 55) and the human boxes
+  video.py fetch <folder> [scenes]   the pictures it would look at (one every 0.4 s, 960 points, JPEG 55) and the human boxes
   video.py look <folder> <models>     both big models look at them (graphics card)
   video.py score <folder>   what the app showed (shown.json of the workflow "Tracker check", unpacked as yolo26l/mot/<scene>/) against both
 Borders are chosen on the scenes of TUNE, the others only tell whether that holds."""
@@ -103,7 +103,7 @@ def score(model="yolo26l", names=None, **change):
 if mode == "fetch":
     import urllib3.util.connection as net
     net.HAS_IPV6 = False                    # the server's address of the new kind does not answer
-    with ThreadPoolExecutor(7) as ex: list(ex.map(fetch, SEQ))
+    with ThreadPoolExecutor(7) as ex: list(ex.map(fetch, sys.argv[3:] or SEQ))
 elif mode == "look":
     look()
 else:

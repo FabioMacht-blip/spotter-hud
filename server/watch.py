@@ -18,6 +18,8 @@ from datetime import datetime
 from pathlib import Path
 
 import config
+import quality
+from quality import light
 
 log = logging.getLogger("spotter")
 HERE = Path(__file__).resolve().parent
@@ -219,10 +221,6 @@ def describe(row: dict) -> dict:
 def size(m) -> str:
     h = m["px"][1]
     return "klein (weit weg)" if h < 80 else "mittel" if h < 220 else "groß (nah)"
-
-
-def light(m) -> str:
-    return "dunkel" if m["light"] < .22 else "dämmrig" if m["light"] < .35 else "hell"
 
 
 def report(rows: list[dict]) -> str:

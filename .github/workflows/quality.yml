@@ -1,0 +1,50 @@
+# Is the hit rate of the control room (server/quality.py) honest? Both big models look at videos and photos marked by people.
+name: Hit rate check
+on:
+  push:
+    branches: ["exp/tracker"]
+    paths: ["tools/watch/quality.py", ".github/workflows/quality.yml"]
+  workflow_dispatch:
+concurrency: {group: "quality-${{ github.ref }}", cancel-in-progress: true}
+permissions: {actions: read, contents: read}
+env:
+  SHOWN_RUN: "51407129608"             # "Tracker check": what the app shows in the videos
+  LISTS_RUN: "51382095592"             # "Night training": which photos are marked (its part "gate", never learned from)
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: {what: ["02", "04", "05", "09", "10", "11", "13", p0, p1, p2, p3, p4, p5, p6, p7, p8, p9]}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: |
+          pip install -q "torch==2.7.1" "torchvision==0.22.1" --index-url https://download.pytorch.org/whl/cpu
+          pip install -q "numpy<2.3" ultralytics remotezip
+          mkdir m && cd m && python -c "from ultralytics import RTDETR, YOLO; [YOLO(x + '.pt') for x in ('yolo26x', 'yolo26l', 'yolo26s')]; RTDETR('rtdetr-x.pt')"
+      - if: startsWith(matrix.what, 'p')
+        uses: actions/download-artifact@v4
+        with: {name: lists-objects, path: lists, run-id: "${{ env.LISTS_RUN }}", github-token: "${{ github.token }}"}
+      - run: |
+          case ${{ matrix.what }} in
+            p*) w=${{ matrix.what }}; python tools/watch/quality.py photos out lists/lists-objects.json.gz m ${w#p} 10;;
+            *) python tools/watch/video.py fetch out ${{ matrix.what }}; python tools/watch/video.py look out m; find out -name "*.jpg" -delete;;
+          esac
+      - uses: actions/upload-artifact@v4
+        with: {name: "marked-${{ matrix.what }}", path: out, retention-days: 30}
+  fit:
+    needs: look
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {pattern: "marked-*", path: all, merge-multiple: true}
+      - uses: actions/download-artifact@v4
+        with: {name: shown, path: all, run-id: "${{ env.SHOWN_RUN }}", github-token: "${{ github.token }}"}
+      - run: |
+          tar xzf all/shown.tgz -C all && python3 -m venv v && v/bin/pip install -q numpy pillow
+          v/bin/python tools/watch/quality.py fit all | tee -a "$GITHUB_STEP_SUMMARY"
