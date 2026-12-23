@@ -20,7 +20,7 @@ project() {
 # Build first, then start the simulator and wait until it is really ready: on a slow Mac the tests get killed otherwise.
 app() {
   xcodebuild build-for-testing -project SpotterHUD.xcodeproj -scheme SpotterHUD -configuration Debug \
-    -destination "id=$ID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO | grep -vE "$FILTER"
+    -destination "id=$ID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO | grep --line-buffered -vE "$FILTER"
   xcrun simctl bootstatus "$ID" -b | tail -3
 }
 
@@ -29,7 +29,7 @@ tap() {
   for try in 1 2 3; do
     rm -rf result.xcresult
     if xcodebuild test-without-building -project SpotterHUD.xcodeproj -scheme SpotterHUD -configuration Debug \
-      -destination "id=$ID" -derivedDataPath build -resultBundlePath result.xcresult 2>&1 | tee test.log | grep -vE "$FILTER"; then return 0; fi
+      -destination "id=$ID" -derivedDataPath build -resultBundlePath result.xcresult 2>&1 | tee test.log | grep --line-buffered -vE "$FILTER"; then return 0; fi
     # Only a runner that never got to the first test is tried again; a failed test stays failed.
     if grep -q "Test Case.*started" test.log || ! grep -qE "never finished bootstrapping|before starting test execution" test.log; then return 1; fi
     echo "the test runner did not start, try $try"
