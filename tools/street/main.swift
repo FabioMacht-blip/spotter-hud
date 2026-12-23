@@ -14,7 +14,7 @@ set("keepShown", \.keepShown); set("keepStill", \.keepStill); set("sizeCoast", \
 set("sizeNoise", \.sizeNoise); set("minHits", \.minHits); set("showScale", \.showScale); set("recent", \.recent)
 set("personStart", \.personStart); set("steadyShow", \.steadyShow); set("steadyHits", \.steadyHits); set("steadyRatio", \.steadyRatio)
 set("scaled", \.scaled); set("firstConf", \.firstConf); set("colours", \.colours)
-set("confNoise", \.confNoise); set("keepLost", \.keepLost); set("sameLook", \.sameLook); set("confPower", \.confPower)
+set("confNoise", \.confNoise); set("keepLost", \.keepLost); set("sameLook", \.sameLook); set("cutLook", \.cutLook); set("cutOverlap", \.cutOverlap); set("confPower", \.confPower)
 // In which order the phone looks at the whole picture (f), an enlarged part (l, c, r) or at something else (-), if all were recorded.
 // This is the order of the app (CameraPipeline.tiles) while people are in the picture.
 let beat = Array(env["beat"] ?? "fcf-fff-flf-fff-fcf-fff-frf-fff-")

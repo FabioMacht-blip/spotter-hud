@@ -87,6 +87,8 @@ final class ObjectTracker {
         var confNoise = 2.0       // unsure finds move the box less
         var keepLost = 1.0        // seconds a hidden track lives on unseen
         var sameLook = 0.9        // likeness needed to get the old number back
+        var cutLook = 0.9         // the same for something from before a cut that is found again at its place,
+        var cutOverlap = 0.5      // and how well the boxes have to fit
         var confPower = 1.0       // how sure the object finder really is: its confidence to this power (1 = as it says)
     }
     static let accurate = Tuning()
@@ -441,7 +443,7 @@ final class ObjectTracker {
             let p = t.rect
             if t.doubted {
                 // Something else at about the same place must not get the number, the checks and the alarms of the old one.
-                guard ObjectTracker.iou(p, d.rect) > 0.5, let a = t.appearance, let b = d.look, Double(a.similarity(b)) >= k.sameLook else { return nil }
+                guard Double(ObjectTracker.iou(p, d.rect)) > k.cutOverlap, let a = t.appearance, let b = d.look, Double(a.similarity(b)) >= k.cutLook else { return nil }
             }
             var bonus: CGFloat = t.published ? 0.02 : 0
             if k.colours > 0, let a = t.appearance, let b = d.look { bonus += CGFloat(k.colours) * CGFloat(a.similarity(b) - 0.8) }

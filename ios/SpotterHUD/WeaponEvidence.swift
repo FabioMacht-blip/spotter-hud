@@ -40,8 +40,8 @@ struct WeaponEvidence {
         return nil
     }
 
-    static let alarm = 4.0          // about 1 : 55 against a false alarm from the looks alone
-    static let strictAlarm = 5.0
+    static let alarm = 4.5          // about 1 : 90 against a false alarm from the looks alone
+    static let strictAlarm = 5.4
     static let keep = 1.5           // shown until the evidence has dropped to this
     static let cap = 6.0            // so that it fades within a few looks when the weapon is gone
     static let halfLife = 4.0       // seconds
@@ -49,18 +49,19 @@ struct WeaponEvidence {
     /// Evidence of one look for a confidence (0 = nothing found): logarithm of "how often with" ÷ "how often without".
     /// Measured on 53 + 368 pictures, checked on 198 + 620 others; the pictures without a weapon show people with
     /// tripods, guitars, umbrellas and other look-alikes. For knives there were few pictures: careful guesses.
-    /// Two finders in turn instead of one, within 8 seconds: 89 instead of 77 % of the armed people, wrong alarms at 1.4
-    /// instead of 2.7 % of the others; on shaky copies of the pictures 55 instead of 56 %, wrong alarms 1.3 instead of 5.4 %.
+    /// Two finders in turn, within 8 seconds, on 198 + 620 pictures not used for the weights: 83 % of the armed people, wrong alarms at
+    /// 1.1 % of the others; on shaky copies of the pictures 75 % and 1.2 %. With the own finder from before the training of
+    /// 23 December 2026 it was 89 % and 1.3 %, on shaky ones 54 % and 1.2 %.
     static func weight(_ g: Group, model: String, conf: Double) -> Double {
         // The normal detector knows no firearms and takes rifles for bats: it may support an alarm, never raise one.
         if model == "c" { return g == .firearm ? 0 : conf >= 0.5 ? 1 : conf >= 0.3 ? 0.4 : -0.2 }
         let steps: [Double]
         switch (g, model) {
-        // The own finder, measured on sharp pictures and on shaky copies of them (tools/weapons/rough.py): on shaky ones it
-        // misses half of the firearms, so an empty look says little.
-        case (.firearm, "w"): steps = [-1.2, 0.5, 2.1, 2.4, 3.9, 5.2]
+        // The own finder, measured on sharp pictures and on shaky copies of them (tools/weapons/rough.py), the mean of both.
+        case (.firearm, "w"): steps = [-2.1, 0.2, 1.1, 2.2, 4.3, 5.2]
         case (.blade, "w"): steps = [-0.2, 0.2, 1.3, 1.8, 2.8, 3.5]
-        case (.tool, "w"): steps = [-1.2, 0.5, 1.5, 2.5, 3.5, 3.5]
+        // Since that training it sees only every third bat: an empty look says little.
+        case (.tool, "w"): steps = [-0.8, 0.5, 1.5, 2.5, 3.5, 3.5]
         case (.firearm, _): steps = [-1.6, 0.0, 2.2, 2.8, 4.2, 4.2]
         case (.blade, _): steps = [-0.6, 0.3, 1.0, 2.0, 3.0, 3.0]
         case (.tool, _): steps = [-1.7, 0.0, 0.9, 1.0, 3.6, 3.6]

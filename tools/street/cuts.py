@@ -55,10 +55,10 @@ def scene(n):
 jobs = [scene(n) for n in range(160)]
 
 
-def run(job, cut):
+def run(job, name, env):
     d, _ = job
-    out = f"out-{cut}.json"
-    subprocess.run([prog, str(d), out], env={**os.environ, "cut": cut}, check=True)
+    out = f"out-{name}.json"
+    subprocess.run([prog, str(d), out], env={**os.environ, **env}, check=True)
     r, f = json.loads((d / out).read_text()), json.loads((d / "in.json").read_text())["frames"]
     old, new, found, there, seen = 0, 0, 0, 0, any(x["cut"] for x in r[BEFORE:BEFORE + 2])
     for i in range(BEFORE, BEFORE + AFTER):
@@ -68,17 +68,18 @@ def run(job, cut):
         if i >= BEFORE + 6:
             sure = [y for y in f[i]["dets"] if y["conf"] >= .7 and y["label"] in ("person", "car")]
             there += len(sure); found += sum(any(overlap(x["rect"], y["rect"]) >= .5 for x in r[i]["shown"]) for y in sure)
+    usual = [sum(not any(y["conf"] >= .1 and overlap(x["rect"], y["rect"]) >= .3 for y in f[i]["dets"]) for x in r[i]["shown"]) for i in range(BEFORE - AFTER, BEFORE)]
     calm = sum(bool(x["cut"]) for x in r[4:BEFORE])
     # A number of the old scene that goes on in the new one: somebody else would inherit its alarms.
     same = {x["id"] for x in r[BEFORE - 1]["shown"]} & {x["id"] for x in r[-1]["shown"]}
-    return old, new, found, there, seen, calm, len(same)
+    return old, new, found, there, seen, calm, len(same), sum(usual)
 
 
 with ThreadPoolExecutor(os.cpu_count()) as pool:
     for kind in (False, True):
-        for cut in ("0", "1"):
+        for name, env in (("without", {"cut": "0"}), ("cuts noticed", {}), ("look .8", {"cutLook": ".8"}), ("look .8 fit .3", {"cutLook": ".8", "cutOverlap": ".3"}), ("look .7 fit .3", {"cutLook": ".7", "cutOverlap": ".3"})):
             part = [j for j in jobs if j[1] == kind]
-            v = np.array(list(pool.map(lambda j: run(j, cut), part)), float).sum(0)
-            print(f"{'on a screen' if kind else 'whole picture'}, {'cuts noticed' if cut == '1' else 'without':12}: boxes on nothing in the second after a cut {v[0] / len(part):5.1f} per cut"
+            v = np.array(list(pool.map(lambda j: run(j, name.replace(" ", "-"), env), part)), float).sum(0)
+            print(f"{'on a screen' if kind else 'whole picture'}, {name:14}: boxes on nothing in the second after a cut {v[0] / len(part):5.1f} per cut, before it {v[7] / len(part):.1f}"
                   f" ({100 * v[0] / max(1, v[0] + v[1]):4.1f} % of all shown), sure things found again {100 * v[2] / max(1, v[3]):4.1f} %, numbers kept by mistake {v[6] / len(part):.2f} per cut,"
                   f" cuts seen {100 * v[4] / len(part):3.0f} %, by mistake {v[5]:.0f} in {len(part) * (BEFORE - 4)} pictures", flush=True)

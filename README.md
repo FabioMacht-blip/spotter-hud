@@ -225,7 +225,11 @@ Ein Treffer wird erst angezeigt, wenn er mehrere Bilder lang stabil ist und best
 - Große Fahrzeuge und Objekte: Apples Bildklassifizierung muss im Ausschnitt etwas Passendes sehen (z. B. Auto, Reifen, Straße). Sonst bleibt der Treffer verborgen.
 - Große Personen: Apples Personen- oder Skeletterkennung muss zustimmen. Eine Hand oder ein Arm allein reicht nicht.
 - Kleine, weit entfernte Objekte: Hier funktionieren Apples Prüfungen nicht zuverlässig. Sie werden deshalb angezeigt, wenn sie in den meisten Bildern mit guter Sicherheit gefunden werden (Personen zusätzlich nur aufrecht).
-- Seltene Klassen wie Zug brauchen eine deutlich höhere Sicherheit.
+- Seltene Klassen wie Zug brauchen eine deutlich höhere Sicherheit, und das zweite Modell muss beim vergrößerten Hinsehen zustimmen. Lange Häuser hält manchmal eines der beiden für einen Zug, auf 536 Bildern von Häusern, Kirchen, Schreibtischen und Landschaften aber nie beide (`tools/opinions`).
+- **Bildwechsel:** Springt ein Film auf einem Bildschirm zur nächsten Szene, verschwinden Rahmen, Masken, Alarme und Kartenpunkte der alten Szene sofort, und das neue Bild wird im selben Moment ganz abgesucht (`SceneCut.swift`, geprüft mit `tools/street/cuts.py`).
+- **Größe und Blickwinkel:** Ein „Auto“, für das das Handy über 15 m hoch hängen müsste, ist ein Spielzeug oder ein Flaschendeckel und bleibt verborgen, außer mehrere Fahrzeuge zeigen dieselbe Höhe (Blick vom Turm).
+- **Eigenes Tempo:** GPS meldet auch am Schreibtisch oft 3 bis 8 km/h. Ein Tempo zählt nur, wenn es deutlich über der eigenen Ungenauigkeit liegt und die Orte der letzten Sekunden dazu passen. Die Warnung vor kreuzenden Fußgängern gibt es erst ab 11 km/h.
+- Eine Schusswaffe ohne Person meldet die App nur, wenn beide Waffenmodelle sie gesehen haben.
 - Sagt Claude später „kein Fahrzeug“, verschwindet die Box.
 - Sicherheits-Alarme brauchen den Wachmodus (Handy steht still) und müssen mehrere Sekunden bestehen. Mit „Strenge Alarm-Prüfung“ (Standard: an) dauert jede Bestätigung etwa 1,5-mal so lange.
 - Waffen: Jede bestätigte Person wird zusätzlich vergrößert untersucht, mit einem eigenen Modell mit mehreren Namen je Waffe. Jeder Blick zählt als Hinweis dafür oder dagegen, je nachdem, wie oft so ein Ergebnis mit und ohne Waffe vorkommt (sequenzieller Test nach Wald, gemessen auf freien Bildern mit `tools/weapons`). Erst wenn mehrere Blicke zusammen reichen, bekommt die Person ein rotes Gefahrenfeld mit „THREAT // POSSIBLE …“, und das Handy vibriert. Das ist immer ein Hinweis zum Hinschauen, keine Feststellung.
@@ -238,7 +242,8 @@ Die App schaut abwechselnd mit zwei verschiedenen Modellen nach Waffen: eines su
 
 - **Gelernt** hat es in vier Stunden auf einer Radeon RX 6600 (`tools/weapons/data.py` und `train_pc.py`): YOLO26s, 14 000 Bilder von Open Images V7 (Annotationen CC BY 4.0) mit Pistolen, Gewehren, Messern und harmlosen Verwechslungs-Kandidaten wie Handys, Stativen und Gitarren.
 - **Gemessen** auf 818 fremden Ausschnitten, 8 Sekunden wie in der App (nachgerechnet, nicht am Handy): Bewaffnete erkannt 77 → 89 %, falscher Alarm bei Unbewaffneten 2,7 → 1,4 %. Mit künstlich verwackelten Bildern: erkannt 56 → 55 %, falscher Alarm 5,4 → 1,3 %.
-- **Schwäche:** auf verwackelten Bildern findet es nur halb so viel. Ein leerer Blick zählt bei ihm deshalb wenig, und das Nachttraining übt genau solche Bilder.
+- **Nachgelernt** am 23. Dezember 2026 aus den eigenen Fehlern, vor allem mit schlechten Bildern. Dieselbe Rechnung mit dem Modell davor und jetzt: auf verwackelten Bildern Bewaffnete erkannt 54 → 75 %, auf scharfen 89 → 83 %; falscher Alarm 1,2 → 1,2 % und 1,3 → 1,1 %.
+- **Schwäche:** Baseballschläger erkennt es seitdem viel seltener (die hatte das Training nicht als Ziel). Die suchen weiter das Wort-Modell und das normale Modell.
 - `+WPN` unten rechts heißt: Das Modell ist im Build enthalten. Fehlt es, arbeitet die App nur mit dem anderen.
 
 ## Gemessen statt geschätzt

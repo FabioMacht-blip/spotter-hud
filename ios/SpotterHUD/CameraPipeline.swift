@@ -833,7 +833,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     }
 
     /// The other object finder looks at the place from close up. Measured on 368 pictures of houses, churches, desks and landscapes and
-    /// on 53 real trains (tools/bench/opinions.py): it agrees with 96 to 100 % of the real ones and with none of the false ones.
+    /// on 53 real trains (tools/opinions/look.py): it agrees with 96 to 100 % of the real ones and with none of the false ones.
     private func secondOpinion(_ t: ObjectTracker.Track, by req: VNCoreMLRequest, handler: VNImageRequestHandler, size: CGSize) -> Bool {
         let w = min(1, max(t.rect.width, t.rect.height) * 1.3)             // same share of width and height: the shape of the model's picture
         let a = CGRect(x: min(1 - w, max(0, t.rect.midX - w / 2)), y: min(1 - w, max(0, t.rect.midY - w / 2)), width: w, height: w)
