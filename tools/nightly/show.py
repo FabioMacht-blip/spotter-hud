@@ -195,7 +195,7 @@ class Show:
         """views: {pic: file or picture, real: [[class, x, y, w, h]], finds: [(class, sure, box)] or None = ask the eye, eye, title, all: is everything marked}"""
         with self.lock:
             if self.job: return
-            self.last, self.job = time.time(), views
+            self.last, self.job = time.time(), (views, [self.now["step"], self.now["text"]])
         self.wake.set()
 
     def work(self):
@@ -203,11 +203,12 @@ class Show:
         while True:
             self.wake.wait(); self.wake.clear()
             try:
-                views = [self.view(**v) for v in self.job]
-                with self.lock:
-                    self.now["views"], self.now["seen"] = views, time.time()
-                keep = time.time() - self.kept >= self.pace[2]
-                if keep: self.kept = time.time()
+                views, part = self.job
+                views = [self.view(**v) for v in views]
+                with self.lock:             # the work may have gone on meanwhile: the picture belongs to the part it comes from
+                    self.now["views"], self.now["part"], self.now["seen"] = views, part, time.time()
+                    keep = time.time() - self.kept >= self.pace[2]
+                    if keep and part[1] == self.now["text"]: self.kept = time.time()
                 self.write(keep)
             except Exception as e:
                 self.fail(e)

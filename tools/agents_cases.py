@@ -34,6 +34,8 @@ check("unknown names and moments give nothing", crew.moment(hub, "../weapons") i
 (crew.SHOW / "faces.json").write_text("{half"); check("a half-written file does no harm", crew.learner("faces")["state"] == "sleep")
 hub.watch.view = {"t": 9., "jpeg": b"\xff\xd8", "w": 540, "h": 960, "items": [{"label": "person", "conf": .8, "box": [0, 0, .1, .2]}], "big": [["car", .9, .1, .1, .2, .2]],
                   "found": [{"kind": "missed", "label": "car", "was": "", "conf": .9, "box": [.1, .1, .2, .2]}]}
+(crew.SHOW / "faces.json").write_text(json.dumps({"seen": 5, "step": "learn", "text": "B", "views": [], "part": ["search", "A"]})); m = crew.moment(hub, "faces")
+check("a picture keeps the part of the work it comes from", (m["step"], m["text"]) == ("search", "A"))
 m = crew.moment(hub, "watch"); check("watchdog", [b[0] for b in m["views"][0]["boxes"]] == ["mark", "right", "missed"] and m["views"][0]["boxes"][2][1] == "Pkw nicht erkannt" and json.dumps(m))
 W.update(on=True, last=time.time(), state="watch", ms=90); check("watchdog works", crew.guard(hub)["state"] == "work")
 W.update(last=0, state="wait"); check("watchdog waits", crew.guard(hub)["state"] == "sleep" and "Wartet" in crew.guard(hub)["text"])

@@ -126,7 +126,7 @@ def moment(hub, who: str, kept: int | None = None) -> dict | None:
     """The pictures of one agent: now, or a kept moment of today."""
     if who in LEARNERS:
         d = read(SHOW / f"{who}.json") if kept is None else read(SHOW / who / f"{int(kept)}.json")
-        return d and {k: d.get(k) for k in ("seen", "text", "step", "views", "trial")}
+        return d and {k: d.get(k) for k in ("seen", "text", "step", "views", "trial")} | (dict(zip(("step", "text"), d["part"])) if d.get("part") else {})
     if who == "watch" and hub.watch.view:
         v = hub.watch.view
         boxes = [["mark", i.get("label") or "", i.get("conf") or 0, *i["box"]] for i in v["items"]] + [["right", *b] for b in v["big"]] + [["missed", watch.sentence(f), f["conf"], *f["box"]] for f in v["found"]]
