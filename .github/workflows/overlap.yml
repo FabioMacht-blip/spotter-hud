@@ -1,0 +1,9 @@
+name: Weapon and person overlap
+on: {push: {branches: ["draft/opinions"], paths: ["tools/opinions/overlap.py", ".github/workflows/overlap.yml"]}}
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/opinions/overlap.py
