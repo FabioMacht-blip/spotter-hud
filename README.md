@@ -277,6 +277,8 @@ Ideen aus öffentlichen Arbeiten: [ByteTrack](https://arxiv.org/abs/2110.06864),
 4. **Prüfen:** Das neue Modell ersetzt das alte nur, wenn es auf eigenen Prüfbildern mindestens einen halben Punkt und eindeutig besser ist und in keinem Bereich mehr als einen Punkt schlechter (nach der Idee der [„Ladder“](https://arxiv.org/abs/1502.04585) gegen Zufallstreffer durch ständiges Messen). Ein zweiter Test bleibt verschlossen; jedes Öffnen wird notiert.
 5. **Morgenbericht:** Eine Übersicht zeigt, wer besser geworden ist und wer feststeckt.
 
+**Verlernen:** Wer nur Personen und Fahrzeuge übt, vergisst anderes. Das Modell vom 23. Dezember 2026 fand auf den Kontrollvideos mehr Personen (78 → 87 %), erkannte aber Lastwagen, Messer und Taschen schlechter und kam deshalb nicht in die App. `tools/opinions/forget.py` prüft das vor jeder Übernahme auf 5000 Bildern mit allen 80 Arten von Dingen.
+
 Nach zehn Nächten ohne Fortschritt läuft er nur noch sonntags. Ergebnisse stehen auf GitHub unter **Actions → Night training**; das Modell liegt dort als Datei. In die App kommt nichts von allein.
 
 Mit einer passenden Grafikkarte geht dasselbe auf dem eigenen PC rund 20-mal so schnell wie auf dessen Prozessor: `python tools/nightly/pc.py <Ordner> <Stunden je Spezialist>` oder mit einer Endzeit wie `16:00`, dann teilt es sich die Zeit bis dahin selbst ein (gemessen mit einer Radeon RX 6600 unter Windows und PyTorch von [AMD](https://github.com/ROCm/TheRock)). Mit `QUIET=1` macht die Grafikkarte nach jedem Schritt gleich lange Pause: weniger Hitze und Lärm, dafür etwa halb so viel gelernt pro Stunde.
