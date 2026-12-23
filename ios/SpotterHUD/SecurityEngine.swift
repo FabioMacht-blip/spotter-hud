@@ -308,8 +308,8 @@ final class SecurityEngine {
     }
 
     /// Look at the whole scene: firearms only (a knife on a kitchen table is nothing special).
-    /// `both`: two finders are there, and an alarm needs both. On 501 pictures without a firearm the finder that searches by words saw one
-    /// in 0.8 % (columns, tools), the own one agreed with none of them, but with four of five real ones (tools/opinions/look.py).
+    /// `both`: two finders are there, and an alarm needs both. On 830 pictures without a firearm the finder that searches by words saw one
+    /// in 0.6 % (columns, tools), the own one agreed with none of them, but with nine of ten real ones (tools/opinions/look.py).
     private func weighScene(_ look: HandLook, people: [ObjectTracker.Track], time: Double, strict: Bool, both: Bool,
                             out: inout SecurityFrame) {
         var found = look.dets.filter { WeaponEvidence.group($0.label) == .firearm && $0.rect.width * $0.rect.height < 0.5 }
