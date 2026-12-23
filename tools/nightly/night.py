@@ -294,9 +294,9 @@ if first:
     sure, taken = None, True
     shutil.copy(new, state / "first.pt")
 else:
-    old, tried = look(YOLO(model), gate + shaky), {}
+    before, tried = look(YOLO(model), gate + shaky), {}
     for way, m in (("new", new), ("middle", middle(model, new, work / "middle.pt"))):
-        checked = [old, look(YOLO(m), gate + shaky)]
+        checked = [before, look(YOLO(m), gate + shaky)]
         tried[way] = (*compare(checked, copies=2, doubt=.0125), checked, m)          # two chances, so half the doubt for each
         print(way, tried[way][:2], flush=True)
     way = max(tried, key=lambda w: tried[w][0][1])

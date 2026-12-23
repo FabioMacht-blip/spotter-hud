@@ -7,7 +7,7 @@ NAME = {"weapons": "Waffen", "faces": "Gesichter (Verpixeln)", "plates": "Kennze
 PART = {"face": "Gesicht", "firearm": "Schusswaffe", "knife": "Messer", "plate": "Kennzeichen", "person": "Personen", "vehicle": "Autos, Lkw, Busse", "two-wheeler": "Zweiräder"}
 root = Path(sys.argv[1])
 states = {n: json.loads(p.read_text()) for n in NAME for p in root.glob(f"*-{n}/history.json")}
-print("## Morgenbericht\n\n| Spezialist | Prüfer für | am Anfang | jetzt | Nächte | davon besser |\n|---|---|---|---|---|---|")
+print("## Morgenbericht\n\n| Spezialist | Prüfer für | am Anfang | jetzt | Läufe | davon besser |\n|---|---|---|---|---|---|")
 for n, h in states.items():
     best = next((x["each"] for x in reversed(h) if x["taken"]), None)
     for k, (t, (a, _)) in enumerate(h[0]["each"].items()):
@@ -17,14 +17,14 @@ print("\nAnteil der gefundenen Dinge, während Fehlalarme selten bleiben, auf Bi
 for n in NAME:
     h = states.get(n)
     if not h:
-        print(f"- **{NAME[n]}:** in dieser Nacht nicht gelaufen (erstes Training noch nicht fertig oder Fehler).")
+        print(f"- **{NAME[n]}:** noch nicht gelaufen (erstes Training noch nicht fertig oder Fehler).")
     elif h[-1]["taken"]:
-        print(f"- **{NAME[n]}:** heute Nacht besser geworden. Vor dem Einbau in die App: verschlossenen Test öffnen.")
+        print(f"- **{NAME[n]}:** im letzten Lauf besser geworden. Vor dem Einbau in die App: verschlossenen Test öffnen.")
     else:
         stuck = next((k for k, x in enumerate(reversed(h)) if x["taken"]), len(h))
-        print(f"- **{NAME[n]}:** heute Nacht kein Fortschritt" + (f", seit {stuck} Nächten nicht mehr. Braucht andere Bilder oder ein größeres Modell." if stuck >= 5 else "."))
+        print(f"- **{NAME[n]}:** im letzten Lauf kein Fortschritt" + (f", seit {stuck} Läufen nicht mehr. Braucht andere Bilder oder ein größeres Modell." if stuck >= 5 else "."))
 # How much a night still brings: the user wants to go on until it is next to nothing.
-print("\n| Spezialist | Gewinn pro Nacht (Schnitt der letzten 7) | Stand |\n|---|---|---|")
+print("\n| Spezialist | Gewinn pro Lauf (Schnitt der letzten 7) | Stand |\n|---|---|---|")
 for n, h in states.items():
     level = [h[0]["before"]]
     for x in h:

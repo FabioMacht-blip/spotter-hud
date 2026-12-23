@@ -1,5 +1,6 @@
-"""The night training on a PC with a graphics card: one specialist after the other, then the report.
+"""The training on a PC with a graphics card: one specialist after the other, then the report.
   pc.py <folder> <hours per specialist> [subject ...]      0 hours = rehearsal in a few minutes
+  pc.py <folder> <end, like 16:00> [subject ...]           shares the time until then; whoever has waited longest comes first
 With the setting QUIET=1 the graphics card rests as long as it works: about half as much learned per hour, but less heat and noise.
 
 <folder> keeps the weights and the pictures for checking; the pictures that were learned from are deleted after every specialist.
@@ -8,17 +9,20 @@ project's own runs on GitHub (needs the program `gh`, signed in, and GH_REPO=own
 its own branches, because a model file can contain a program. Night.py runs inside this small file so that Windows can load pictures in several processes at once.
 """
 import ctypes
+import datetime
 import json
 import os
 import runpy
 import shutil
 import subprocess
 import sys
+import time
 import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 FIRST = {"weapons": [], "faces": ["nightly-faces", "face-weights"], "plates": ["nightly-plates"], "objects": ["nightly-objects"]}
+AROUND, LEAST = .5, .5          # hours a specialist needs besides learning (fetching and checking pictures), and how long learning is worth it
 
 
 def gh(path, raw=False):
@@ -43,7 +47,13 @@ def fetch(name, folder):
     return True
 
 
-def night(subject, folder, hours):
+def plan(left, subjects):
+    """How long the next specialist may learn when `left` hours remain for all of them, or None when there is no time for anybody."""
+    many = min(len(subjects), int(max(0, left) / (AROUND + LEAST)))
+    return left / many - AROUND if many else None
+
+
+def night(subject, folder, hours, latest=None):
     state = folder / f"nightly-{subject}"
     if not (folder / f"lists-{subject}.json.gz").exists() and not fetch(f"lists-{subject}", folder):
         return print(f"{subject}: no list of pictures yet")
@@ -56,7 +66,7 @@ def night(subject, folder, hours):
             return print(f"{subject}: its first training is not finished yet")
     (folder / "pictures").mkdir(exist_ok=True)
     with open(folder / f"{subject}.log", "w", encoding="utf-8") as log:
-        r = subprocess.run([sys.executable, __file__, "one", subject, str(state), str(hours)], cwd=folder, stdout=log, stderr=subprocess.STDOUT,
+        r = subprocess.run([sys.executable, __file__, "one", subject, str(state), str(hours)], cwd=folder, stdout=log, stderr=subprocess.STDOUT, timeout=latest,
                            env={**os.environ, "DEVICE": "0", "MORE": "3", "PICTURES": str(folder / "pictures"), "PYTHONUTF8": "1", "MIOPEN_LOG_LEVEL": "2"},
                            creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))        # whoever uses the PC goes first
     shutil.rmtree(folder / "work", ignore_errors=True)        # tonight's pictures: the next night takes other ones
@@ -72,18 +82,37 @@ if __name__ == "__main__":
             torch.batch_norm = lambda *a, _old=torch.batch_norm: torch.native_batch_norm(*a[:-1])[0] if a[0].is_cuda else _old(*a)
         runpy.run_path(sys.argv[0], run_name="night")
     else:
-        root, length = Path(sys.argv[1]).resolve(), float(sys.argv[2])
+        root, end = Path(sys.argv[1]).resolve(), None
+        if ":" in sys.argv[2]:
+            end = datetime.datetime.combine(datetime.date.today(), datetime.time.fromisoformat(sys.argv[2]))
+        left = lambda: (end - datetime.datetime.now()).total_seconds() / 3600
+        todo = sys.argv[3:] or list(FIRST)
+        if end:
+            seen = lambda s: (root / f"nightly-{s}/history.json").stat().st_mtime if (root / f"nightly-{s}/history.json").exists() else 0
+            todo.sort(key=seen)
+            if plan(left(), todo) is None:
+                print(f"Bis {sys.argv[2]} Uhr ist heute keine Zeit mehr. Weiter geht es morgen.")
+                sys.exit(3)
         if os.name == "nt":          # no sleep while this program runs (the screen may turn off); changes no setting
             import msvcrt
             lock = open(root / "running", "w")
-            try:
-                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-            except OSError:
-                sys.exit("Es laeuft schon ein Training in diesem Ordner.")
+            while True:
+                try:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    if not end or plan(left(), todo) is None:
+                        sys.exit("Es laeuft schon ein Training in diesem Ordner.")
+                    time.sleep(60)          # it is nearly done, perhaps
             ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x00000001)
-        for s in sys.argv[3:] or FIRST:
+        for k, s in enumerate(todo):
+            hours = plan(left(), todo[k:]) if end else float(sys.argv[2])
+            if hours is None:
+                print(f"{s}: no time left today, comes first tomorrow", flush=True)
+                continue
+            print(f"{s}: {datetime.datetime.now():%H:%M}, learns for {hours:.1f} h", flush=True)
             try:
-                night(s, root, length)
+                night(s, root, hours, (left() + .5) * 3600 if end else None)
             except Exception as e:       # one of them must not cost the others their night
                 print(f"{s}: FAILED, {e}", flush=True)
         report = subprocess.run([sys.executable, HERE / "report.py", root], capture_output=True, text=True, encoding="utf-8", env={**os.environ, "PYTHONUTF8": "1"})

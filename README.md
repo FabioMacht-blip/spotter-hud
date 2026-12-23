@@ -246,7 +246,7 @@ Ideen aus öffentlichen Arbeiten: [ByteTrack](https://arxiv.org/abs/2110.06864),
 
 Nach zehn Nächten ohne Fortschritt läuft er nur noch sonntags. Ergebnisse stehen auf GitHub unter **Actions → Night training**; das Modell liegt dort als Datei. In die App kommt nichts von allein.
 
-Mit einer passenden Grafikkarte geht dasselbe auf dem eigenen PC rund 20-mal so schnell wie auf dessen Prozessor: `python tools/nightly/pc.py <Ordner> <Stunden je Spezialist>` (gemessen mit einer Radeon RX 6600 unter Windows und PyTorch von [AMD](https://github.com/ROCm/TheRock)). Mit `QUIET=1` macht die Grafikkarte nach jedem Schritt gleich lange Pause: weniger Hitze und Lärm, dafür etwa halb so viel gelernt pro Stunde.
+Mit einer passenden Grafikkarte geht dasselbe auf dem eigenen PC rund 20-mal so schnell wie auf dessen Prozessor: `python tools/nightly/pc.py <Ordner> <Stunden je Spezialist>` oder mit einer Endzeit wie `16:00`, dann teilt es sich die Zeit bis dahin selbst ein (gemessen mit einer Radeon RX 6600 unter Windows und PyTorch von [AMD](https://github.com/ROCm/TheRock)). Mit `QUIET=1` macht die Grafikkarte nach jedem Schritt gleich lange Pause: weniger Hitze und Lärm, dafür etwa halb so viel gelernt pro Stunde.
 
 ## Testmodus: wie zuverlässig sind die Alarme?
 
