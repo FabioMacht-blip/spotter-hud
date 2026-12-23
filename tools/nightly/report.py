@@ -23,6 +23,18 @@ for n in NAME:
     else:
         stuck = next((k for k, x in enumerate(reversed(h)) if x["taken"]), len(h))
         print(f"- **{NAME[n]}:** im letzten Lauf kein Fortschritt" + (f", seit {stuck} Läufen nicht mehr. Braucht andere Bilder oder ein größeres Modell." if stuck >= 5 else "."))
+# Two ways of learning from the same pictures against each other (night.py with the setting WAYS).
+for f in sorted(root.glob("*-objects/duel-*.json"))[-1:]:
+    d = json.loads(f.read_text())
+    low, high = d["all"][1]
+    print(f"\n## Vergleich vom {d['date']}: Lernen wie bisher gegen Lernen mit Lehrer\n\nPersonen und Fahrzeuge, gleiche Bilder, gleicher Anfang, je {d['hours']:.1f} Stunden. "
+          + ("**Der Lehrer hilft.**" if low > 0 else "**Der Lehrer schadet.**" if high < 0 else "**Kein klarer Unterschied.**")
+          + "\n\n| geprüft auf | wie bisher | mit Lehrer | Unterschied (zu 95 % dazwischen) |\n|---|---|---|---|")
+    for n, k in (("allen Bildern", "all"), ("scharfen Bildern", "sharp"), ("schlechten Bildern", "poor")):
+        (a, b), (low, high) = d[k]
+        print(f"| {n} | {a:.1f} % | {b:.1f} % | {low:+.1f} bis {high:+.1f} |")
+    for k, (a, b) in d["each_poor"].items():
+        print(f"| {PART[k]} auf schlechten Bildern | {a:.1f} % | {b:.1f} % | |")
 # How much a night still brings: the user wants to go on until it is next to nothing.
 print("\n| Spezialist | Gewinn pro Lauf (Schnitt der letzten 7) | Stand |\n|---|---|---|")
 for n, h in states.items():

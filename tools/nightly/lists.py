@@ -60,6 +60,19 @@ def lines(url, codes):
     assert p.wait() == 0, url
 
 
+def addresses(want, rows):
+    """Where the picture was published (Flickr, 640 points wide), for the names in `want`. The data set's own storage holds only the pictures
+    with boxes, and most look-alikes have none: of those for people and vehicles 4 in 100 were there, so that specialist hardly
+    ever learned what is not a person or a car. rows: lines of the official list of all pictures."""
+    out = {}
+    for line in rows:
+        if line[:16] in want:
+            r = next(csv.reader([line]))
+            if len(r) == 12 and r[4].startswith("https://creativecommons.org/licenses/by/2.0") and r[10].startswith("https://") and r[11].strip() in ("", "0", "0.0"):
+                out[f"{r[1]}/{r[0]}"] = r[10]                        # turned ones are left out
+    return out
+
+
 def main(subject):
     S = SUBJECTS[subject]
     words = {r[0]: r[1] for f in ("v7/oidv7-class-descriptions.csv", "v5/class-descriptions-boxable.csv")
@@ -98,6 +111,10 @@ def main(subject):
         out[k] = dict(sorted(v.items(), key=lambda x: x[0].split("/")[1])[:most])
         print(f"{k:12s} {len(v):7d} pictures, {len(out[k])} kept", flush=True)
     assert all(out.values()), "a part is empty"
+    p = subprocess.Popen(["curl", "-sSf", "--retry", "3", ROOT + "2018_04/image_ids_and_rotation.csv"], stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+    out["where"] = addresses({k.split("/")[1] for k in out["train_neg"]}, p.stdout)
+    assert p.wait() == 0
+    print("addresses for", len(out["where"]), "of", len(out["train_neg"]), "look-alikes", flush=True)
     with gzip.open(f"lists-{subject}.json.gz", "wt") as f:
         json.dump(out, f)
 

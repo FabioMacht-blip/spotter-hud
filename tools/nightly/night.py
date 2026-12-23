@@ -2,6 +2,8 @@
 a better one.
   night.py run  <subject> <state> <hours>     one night (0 hours = rehearsal in a few minutes); subjects: see lists.py
   night.py test <subject> <state>             opens the closed test part; every time makes it worth less, so it is written down
+With the setting WAYS="plain teacher" the hours are shared by two ways of learning from the same pictures, starting from the same model:
+as always, and with a big model as the teacher (teacher.py, needs its file in TEACHER). Both are checked on the same pictures.
 
 <state> goes from night to night: model.pt (the best so far), first.pt (where it all began), trail.pt (tonight's pupil, if it was not
 clearly better yet, but not worse either: small gains may add up over several nights), hard.json, history.json.
@@ -17,6 +19,7 @@ between the old and the new one is checked, which forgets less (Wortsman and oth
 Nothing gets into the app from here. That is decided by people.
 """
 import datetime
+import gc
 import gzip
 import io
 import json
@@ -25,12 +28,15 @@ import random
 import shutil
 import sys
 import time
+import urllib.error
 import urllib.request
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import BoundedSemaphore
 
 import numpy as np
+import torch
 from PIL import Image
 from ultralytics import YOLO
 
@@ -52,17 +58,20 @@ OF = {n: NAMES.index(c) for c, v in S["classes"].items() for n in v}
 KIND = {NAMES.index(c): t for t, v in S["targets"].items() for c in v}                          # class → the specialist it belongs to
 SIZE = {"faces": 640, "weapons": 512, "plates": 512, "objects": 640}[subject]                   # while learning
 LOOK = {"faces": 1024, "weapons": 800, "plates": 640, "objects": 1024}[subject]                 # as in the app
+if small: LOOK = min(LOOK, 640)              # a rehearsal is about whether it runs
 CUT = {"weapons": (PEOPLE, 110, (448, 800)), "plates": (CARS, 60, (640, 384))}.get(subject)     # cut out around what, how high at least, size
 FALSE = (.01, .03, .05) if subject == "weapons" else (.02, .05, .1)                             # wrong finds per picture that we accept
-FRESH = 60 if small else 6000               # new pictures per night, half of them look-alikes
+FRESH = 60 if small else 6000               # new pictures per night
 KEEP = 60 if small else 6000                # pictures to learn from
 ROUNDS = 10
 QUIET = float(os.environ.get("QUIET", 0))    # 1 = rests as long as it works, 0 = never rests
 CHECK = 60 if small else 1000 if subject == "objects" else 1500
 DEVICE = os.environ.get("DEVICE", "cpu")    # "0" = the graphics card of a PC; it learns about 20 times as fast, so it needs
 MORE = int(os.environ.get("MORE", 1))       # this many times as many pictures, or it would learn a few by heart
+WAYS = [w for w in os.environ.get("WAYS", "plain").split() if w == "plain" or subject == "objects"] or ["plain"]
 STORE = os.environ.get("PICTURES")          # keeps the pictures for checking, which nobody learns from; the others are deleted after the night
 if not small: FRESH, KEEP, CHECK = FRESH * MORE, KEEP * MORE, CHECK * min(MORE, 2)
+APART = .2 if subject == "objects" else .5  # this share of the new pictures are look-alikes
 SURE, TINY = .25, 8                         # counts as found; smaller faces (points in the picture) are not worth arguing about
 
 
@@ -75,6 +84,16 @@ def vehicle(b, W, H):
     return min(1 - w, max(0, b[0] + b[2] / 2 - w / 2)), min(1 - h, max(0, b[1] + b[3] / 2 - h / 2)), w, h
 
 
+def fetch(key):
+    """A picture from the data set's storage, or else from where it was published (lists.py, `addresses`)."""
+    try:
+        return urllib.request.urlopen(f"https://open-images-dataset.s3.amazonaws.com/{key}.jpg", timeout=20).read()
+    except urllib.error.HTTPError as e:
+        if e.code != 404 or key not in WHERE: raise
+    with FEW:                               # that is somebody else's server: not all at once
+        return urllib.request.urlopen(urllib.request.Request(WHERE[key], headers={"User-Agent": "Mozilla/5.0 (compatible; open-images-fetch)"}), timeout=20).read()
+
+
 def prepare(ids, boxes, folder, negative, keep=False):
     """Fetches pictures and returns what is on them: [{file, id, neg, items: [[class, x, y, w, h]]}]."""
     folder.mkdir(parents=True, exist_ok=True)
@@ -83,13 +102,15 @@ def prepare(ids, boxes, folder, negative, keep=False):
         for _ in range(3):
             try:
                 kept = Path(STORE or ".") / f"{key}.jpg"
-                raw = kept.read_bytes() if keep and STORE and kept.exists() else urllib.request.urlopen(f"https://open-images-dataset.s3.amazonaws.com/{key}.jpg", timeout=20).read()
+                raw = kept.read_bytes() if keep and STORE and kept.exists() else fetch(key)
                 im = Image.open(io.BytesIO(raw)).convert("RGB")
                 if keep and STORE and not kept.exists():
                     kept.parent.mkdir(parents=True, exist_ok=True); kept.write_bytes(raw)
                 break
-            except Exception:
+            except Exception as e:
                 im = None
+                if getattr(e, "code", 0) in (404, 410): break       # gone for good
+                time.sleep(1)
         if im is None:
             return []
         W, H = im.size
@@ -205,6 +226,7 @@ if mode == "run" and not small and len(history) >= 10 and not any(h["taken"] for
     sys.exit()
 with gzip.open(f"lists-{subject}.json.gz", "rt") as f:
     lists = json.load(f)
+WHERE, FEW = lists.get("where", {}), BoundedSemaphore(8)
 
 if mode == "test":
     rows = [r for k in ("pos", "neg") for r in prepare(list(lists[f"test_{k}"])[:CHECK], lists[f"test_{k}"], work / k, k == "neg")]
@@ -228,7 +250,7 @@ def complete(rows):
 start = time.time()
 order = {k: random.Random(3).sample(sorted(lists[f"train_{k}"]), len(lists[f"train_{k}"])) for k in ("pos", "neg")}
 turn = lambda ids, n: [ids[(night * n + j) % len(ids)] for j in range(min(n, len(ids)))]
-rows = [r for k in ("pos", "neg") for r in prepare(turn(order[k], FRESH // 2), lists[f"train_{k}"], work / "fresh", k == "neg")]
+rows = [r for k in ("pos", "neg") for r in prepare(turn(order[k], int(FRESH * (APART if k == "neg" else 1 - APART))), lists[f"train_{k}"], work / "fresh", k == "neg")]
 model = state / "model.pt"
 if START and not model.exists(): shutil.copy(START, model)
 first = not model.exists()
@@ -239,7 +261,7 @@ if first:
 else:
     complete(rows)
     bad, good = [r for r in rows if r["errors"]], [r for r in rows if not r["errors"]]
-print(f"{len(rows)} new pictures, mistakes in {len(bad)}, {time.time() - start:.0f} s", flush=True)
+print(f"{len(rows)} new pictures ({sum(r['neg'] for r in rows)} look-alikes), mistakes in {len(bad)}, {time.time() - start:.0f} s", flush=True)
 
 # 2. Learn: tonight's mistakes, those of the nights before, and many more ordinary pictures, so that nothing is forgotten.
 bad.sort(key=lambda r: -r.get("errors", 0))
@@ -249,33 +271,63 @@ if again: complete(again)
 learn = (bad[:KEEP // 3] + again)[:KEEP // 2]
 learn += random.Random(night).sample(good, min(len(good), max(KEEP // 10, 3 * len(learn)), KEEP - len(learn)))
 random.Random(night).shuffle(learn)
+sharp = learn
 learn = [r for r in learn if zlib.crc32(f"{night} {r['id']}".encode()) % 2] + spoil([r for r in learn if not zlib.crc32(f"{night} {r['id']}".encode()) % 2], work / "rough")
-for k, r in enumerate(learn):
-    part = "val" if k == 0 or zlib.crc32(r["id"].encode()) % 20 == 0 else "train"        # all cuts of a picture on the same side
-    for kind in ("images", "labels"):
-        (work / "data" / kind / part).mkdir(parents=True, exist_ok=True)
-    name = Path(r["file"]).stem
-    shutil.copy(r["file"], work / "data/images" / part / f"{name}.jpg")
-    (work / "data/labels" / part / f"{name}.txt").write_text("\n".join(f"{c} {x + w / 2:.5f} {y + h / 2:.5f} {w:.5f} {h:.5f}" for c, x, y, w, h in r["items"]))
-(work / "data/data.yaml").write_text(json.dumps({"path": str((work / "data").resolve()), "train": "images/train", "val": "images/val", "names": dict(enumerate(NAMES))}))
-net = YOLO(BASE if first else pupil)
 
 
-def enough(trainer):                        # the program plans its steps with the time it has: not more than for ROUNDS rounds
-    trainer.args.time = min(hours, ROUNDS * (time.time() - trainer.train_time_start) / 3600 / (trainer.epoch + 1))
+def lay(rows, data):
+    """The pictures the way the library wants them."""
+    for k, r in enumerate(rows):
+        part = "val" if k == 0 or zlib.crc32(r["id"].encode()) % 20 == 0 else "train"        # all cuts of a picture on the same side
+        for kind in ("images", "labels"):
+            (data / kind / part).mkdir(parents=True, exist_ok=True)
+        name = Path(r["file"]).stem
+        shutil.copy(r["file"], data / "images" / part / f"{name}.jpg")
+        (data / "labels" / part / f"{name}.txt").write_text("\n".join(f"{c} {x + w / 2:.5f} {y + h / 2:.5f} {w:.5f} {h:.5f}" for c, x, y, w, h in r["items"]))
+    (data / "data.yaml").write_text(json.dumps({"path": str(data.resolve()), "train": "images/train", "val": "images/val", "names": dict(enumerate(NAMES))}))
+    return data
 
 
-if not small and not first: net.add_callback("on_train_epoch_end", enough)
-if QUIET:                                   # a rest after every step, so that the graphics card stays cooler and its fans slower
-    step = [0.]
-    net.add_callback("on_train_batch_start", lambda trainer: step.__setitem__(0, time.time()))
-    net.add_callback("on_train_batch_end", lambda trainer: time.sleep(min(5, QUIET * (time.time() - step[0]))))
-# Small steps: it already knows a lot, and the usual big first steps (warmup_bias_lr) would shake a finished model.
-# Strong changes of size and brightness, because the app sees things far away and at night.
-net.train(data=str(work / "data/data.yaml"), **({"epochs": 1} if small else {"time": hours}), imgsz=SIZE, batch=16 if subject == "objects" else 32, device=DEVICE, workers=4, optimizer="SGD",
-          lr0=.01 if first else .002, warmup_epochs=.5, warmup_bias_lr=.1 if first else 0, scale=.8, degrees=10, hsv_v=.6, mosaic=.6, close_mosaic=1, cache=False,
-          project=str((work / "runs").resolve()), name="n", exist_ok=True, plots=False)
-new = Path(net.trainer.best)
+def teach(way):
+    """One way of learning, for its share of the hours; returns the file of the new model."""
+    # The teacher's pupil gets all pictures sharp and spoils half of them itself, because the teacher needs the sharp ones.
+    data, share = lay(sharp if way == "teacher" else learn, work / f"data-{way}"), hours / len(WAYS)
+    net, began = YOLO(BASE if first else pupil), time.time()
+
+    def enough(trainer):                    # the program plans its steps with the time it has: not more than for ROUNDS rounds
+        trainer.args.time = min(share, ROUNDS * (time.time() - trainer.train_time_start) / 3600 / (trainer.epoch + 1))
+    if not small and not first: net.add_callback("on_train_epoch_end", enough)
+    if QUIET:                               # a rest after every step, so that the graphics card stays cooler and its fans slower
+        step = [0.]
+        net.add_callback("on_train_batch_start", lambda trainer: step.__setitem__(0, time.time()))
+        net.add_callback("on_train_batch_end", lambda trainer: time.sleep(min(5, QUIET * (time.time() - step[0]))))
+    extra, batch = {}, 16 if subject == "objects" else 32
+    if way == "teacher":
+        import teacher
+        if small: teacher.WARM = 4
+        extra = {"trainer": teacher.Teaching, "distill_model": os.environ["TEACHER"]}
+        batch = 12                          # both of them must fit on a card with 8 GB: with 16 it was full and four times as slow
+    # Small steps: it already knows a lot, and the usual big first steps (warmup_bias_lr) would shake a finished model.
+    # Strong changes of size and brightness, because the app sees things far away and at night.
+    net.train(data=str(data / "data.yaml"), **({"epochs": 1} if small else {"time": share}), imgsz=SIZE, batch=batch, device=DEVICE, workers=4, optimizer="SGD",
+              lr0=.01 if first else .002, warmup_epochs=.5, warmup_bias_lr=.1 if first else 0, scale=.8, degrees=10, hsv_v=.6, mosaic=.6, close_mosaic=1, cache=False,
+              project=str((work / "runs").resolve()), name=way, exist_ok=True, plots=False, **extra)
+    print(f"{way}: {net.trainer.epoch + 1} rounds in {(time.time() - began) / 60:.0f} minutes", flush=True)
+    best = Path(net.trainer.best)
+    del net                                 # room on the graphics card for the next way
+    gc.collect(); torch.cuda.empty_cache()
+    return best
+
+
+pupils = {}
+for way in WAYS:
+    try:
+        pupils[way] = teach(way)
+    except Exception as e:                  # one way must not cost the other its night
+        if len(WAYS) == 1: raise
+        print(f"{way}: FAILED, {type(e).__name__}: {e}", flush=True)
+assert pupils
+new = next(iter(pupils.values()))
 
 
 def middle(a, b, out):
@@ -296,11 +348,18 @@ if first:
     shutil.copy(new, state / "first.pt")
 else:
     before, tried = look(YOLO(model), gate + shaky), {}
-    for way, m in (("new", new), ("middle", middle(model, new, work / "middle.pt"))):
-        checked = [before, look(YOLO(m), gate + shaky)]
-        tried[way] = (*compare(checked, copies=2, doubt=.0125), checked, m)          # two chances, so half the doubt for each
-        print(way, tried[way][:2], flush=True)
+    for w, m in pupils.items():
+        for way, m in ((w, m), (f"{w}, middle", middle(model, m, work / f"middle-{w}.pt"))):
+            checked = [before, look(YOLO(m), gate + shaky)]
+            tried[way] = (*compare(checked, copies=2, doubt=.025 / 2 / len(pupils)), checked, m)          # several chances, so less doubt for each
+            print(way, tried[way][:2], flush=True)
     way = max(tried, key=lambda w: tried[w][0][1])
+    if len(pupils) > 1:                     # the two ways against each other: the better one of each (as it learned, or the middle)
+        a, b = (max((w for w in tried if w.split(",")[0] == p), key=lambda w: tried[w][0][1]) for p in pupils)
+        a, b = tried[a][2][1], tried[b][2][1]
+        duel = {"date": str(today), "hours": round(hours / len(WAYS), 2), "ways": list(pupils), "all": compare([a, b], copies=2), "sharp": compare([a[:len(gate)], b[:len(gate)]]), "poor": compare([a[len(gate):], b[len(gate):]]),
+                "each_poor": {t: compare([a[len(gate):], b[len(gate):]], t)[0] for t in S["targets"]}}
+        (state / f"duel-{today}.json").write_text(json.dumps(duel, indent=1))
     both, sure, checked, new = tried[way]
     taken = both[1] - both[0] >= .5 and sure[0] > 0
     if not (state / "first.pt").exists(): shutil.copy(model, state / "first.pt")
@@ -314,14 +373,14 @@ if taken: shutil.copy(new, model)
 goes_on = not taken and not worse and both[1] >= both[0] - .5
 if goes_on: shutil.copy(new, trail)
 else: trail.unlink(missing_ok=True)
-history.append({"night": night + 1, "date": str(today), "new_pictures": len(rows), "with_mistakes": len(bad), "learned_from": len(learn), "way": "new" if first else way,
+history.append({"night": night + 1, "date": str(today), "new_pictures": len(rows), "with_mistakes": len(bad), "learned_from": len(learn), "way": WAYS[0] if first else way,
                 "checked_on": len(gate), "before": round(now[0], 2), "after": round(now[1], 2), "shaky": [round(x, 2) for x in phone], "surely_between": sure and [round(x, 2) for x in sure], "each": each, "each_shaky": each_shaky, "taken": bool(taken)})
 (state / "history.json").write_text(json.dumps(history, indent=1))
 (state / "hard.json").write_text(json.dumps(list(dict.fromkeys(old + [r["id"] for r in bad[:KEEP // 3]]))[-KEEP:]))
 say(f"### {title}: Nacht {night + 1}\n"
     f"{len(rows)} neue Bilder angesehen, bei {len(bad)} Fehler gemacht, aus {len(learn)} gelernt, auf {len(gate)} anderen geprüft.\n\n"
     + ("Erstes Modell, noch nichts zum Vergleichen: " if first else f"Gefunden vorher {now[0]:.1f} %, neu ")
-    + f"**{now[1]:.1f} %**" + ("" if first else f" (Unterschied mit den verwackelten Bildern zu 95 % zwischen {sure[0]:+.1f} und {sure[1]:+.1f}" + ("; die Mitte aus altem und neuem Modell war besser als das neue" if way == "middle" else "") + "). " + ("**Übernommen** als neuer Vorschlag." if taken else "**Nicht übernommen**, das alte Modell bleibt" + (f", weil schlechter bei: {', '.join(worse)}." if worse else ". Der neue Stand lernt morgen weiter." if goes_on else "."))))
+    + f"**{now[1]:.1f} %**" + ("" if first else f" (Unterschied mit den verwackelten Bildern zu 95 % zwischen {sure[0]:+.1f} und {sure[1]:+.1f}" + ("; die Mitte aus altem und neuem Modell war besser als das neue" if way.endswith("middle") else "") + "). " + ("**Übernommen** als neuer Vorschlag." if taken else "**Nicht übernommen**, das alte Modell bleibt" + (f", weil schlechter bei: {', '.join(worse)}." if worse else ". Der neue Stand lernt morgen weiter." if goes_on else "."))))
 say("\n| Prüfer für | vorher | neu |\n|---|---|---|\n" + "\n".join(f"| {t} | {a:.1f} % | {b:.1f} % |" for t, (a, b) in [*((GERMAN[t], x) for t, x in each.items()), ("alles auf schlechten Bildern (unscharf, dunkel, verwackelt)", phone), *((GERMAN[t] + " auf schlechten Bildern", x) for t, x in each_shaky.items() if len(each) > 1)]))
 say("\n| Nacht | vorher | neu | übernommen |\n|---|---|---|---|\n" + "\n".join(f"| {h['date']} | {h['before']:.1f} % | {h['after']:.1f} % | {'ja' if h['taken'] else 'nein'} |" for h in history[-14:]))
 print(f"RESULT done in {(time.time() - start) / 60:.0f} minutes")
