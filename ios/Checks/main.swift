@@ -1,5 +1,5 @@
 // Checks of the pan measurement and the privacy masks, run on the build Mac:
-// swiftc -O SpotterHUD/CameraMotion.swift SpotterHUD/PrivacyMask.swift SpotterHUD/NightVision.swift SpotterHUD/Plausibility.swift SpotterHUD/HeadRules.swift SpotterHUD/SmallFrame.swift Checks/main.swift -o check && ./check
+// swiftc -O SpotterHUD/CameraMotion.swift SpotterHUD/SceneCut.swift SpotterHUD/PrivacyMask.swift SpotterHUD/NightVision.swift SpotterHUD/Plausibility.swift SpotterHUD/HeadRules.swift SpotterHUD/SmallFrame.swift Checks/main.swift -o check && ./check
 import CoreImage
 import Foundation
 

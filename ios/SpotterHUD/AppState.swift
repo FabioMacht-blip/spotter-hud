@@ -203,6 +203,7 @@ final class AppState: ObservableObject {
             }
         }
         sky.onGravity = { [weak self] x, y, z in self?.flags.gravity = (x, y, z) }
+        sky.onTurn = { [weak self] rate in self?.flags.turnRate = rate }
         audio.onSounds = { [weak self] s in self?.sounds = s }
         audio.onStatus = { [weak self] s in self?.audioStatus = s }
         audio.onSiren = { [weak self] in
@@ -592,6 +593,7 @@ final class AppState: ObservableObject {
     // MARK: incoming
 
     private func apply(_ out: FrameOutput) {
+        if !out.gone.isEmpty { lage.picture.forget(out.gone) }
         // Only publish what changed: every published value redraws the HUD.
         let content = LiveFrame.Content(tracks: out.tracks, crowd: out.crowd, security: out.security, debug: out.debug)
         if live.content != content { live.content = content }

@@ -25,16 +25,20 @@ let tracker = ObjectTracker()
 // Trial scenes only: a watch zone, and people that Apple's check has not confirmed.
 let security = SecurityEngine(), confirmed = root["unconfirmed"] == nil
 let zones = (root["zone"] as? [NSNumber]).map { [Zone(id: "A", shape: .area, ax: $0[0].doubleValue, ay: $0[1].doubleValue, bx: $0[2].doubleValue, by: $0[3].doubleValue)] } ?? []
-var motion = CameraMotion()
+var motion = CameraMotion(), sceneCut = SceneCut()
 let n = CameraMotion.w * CameraMotion.h
 var out: [[String: Any]] = []
 
 func json(_ r: CGRect) -> [Double] { [Double(r.minX), Double(r.minY), Double(r.width), Double(r.height)] }
 
 for (i, f) in (root["frames"] as! [[String: Any]]).enumerated() {
-    let pan = motion.update(gray[(i * n)..<((i + 1) * n)].map { Float($0) / 255 })
+    let grey = gray[(i * n)..<((i + 1) * n)].map { Float($0) / 255 }
+    let pan = motion.update(grey)
     tracker.moveScene(dx: Double(pan.dx), dy: Double(pan.dy))
-    let views = f["views"] as? [String: [[String: Any]]], now = beat[i % beat.count]
+    // Another scene from one picture to the next: like in the app, the whole picture is looked at at once.
+    let cut = env["cut"] == "0" ? nil : sceneCut.update(grey, pan: pan)
+    if let a = cut { tracker.sceneChanged(in: a); security.sceneChanged(in: a) }
+    let views = f["views"] as? [String: [[String: Any]]], now = cut != nil ? "f" : beat[i % beat.count]
     let dets = (views.map { $0[String(now)] ?? [] } ?? f["dets"] as! [[String: Any]]).map { d -> Detection in
         let r = (d["rect"] as! [NSNumber]).map { CGFloat($0.doubleValue) }
         return Detection(rect: CGRect(x: r[0], y: r[1], width: r[2], height: r[3]), label: d["label"] as! String,
@@ -43,7 +47,7 @@ for (i, f) in (root["frames"] as! [[String: Any]]).enumerated() {
     let t = (f["t"] as! NSNumber).doubleValue + 1
     let dt = before > 0 ? t - before : 1.0 / 15
     before = t
-    let coverage = views != nil ? parts[now]! : parts[(f["full"] as! Bool) ? "f" : "c"]!
+    let coverage = views != nil || cut != nil ? parts[now]! : parts[(f["full"] as! Bool) ? "f" : "c"]!
     for x in tracker.tracks where confirmed && x.hits >= 3 { x.verified = true }
     let shown = tracker.update(ObjectTracker.merge(dets), time: t, dt: dt, focalPx: 1000, frameHeightPx: 1280, frameWidthPx: 720,
                                egoSpeed: nil, coverage: coverage)
@@ -59,7 +63,7 @@ for (i, f) in (root["frames"] as! [[String: Any]]).enumerated() {
     }
     let sec = security.process(tracks: tracker.tracks, detections: [], handDetections: [], looks: looks, time: t, armed: !zones.isEmpty, zones: zones,
                                strict: false, luma: nil).0
-    out.append(["texts": sec.alerts.map { $0.text }, "loose": sec.loose.map { $0.label }, "alerts": sec.alerts.map { $0.critical ? "red" : "yellow" }, "shown": shown.map { ["id": $0.id, "label": $0.label, "rect": json($0.rect), "conf": Double($0.conf)] as [String: Any] },
+    out.append(["cut": cut.map(json) ?? [], "texts": sec.alerts.map { $0.text }, "loose": sec.loose.map { $0.label }, "alerts": sec.alerts.map { $0.critical ? "red" : "yellow" }, "shown": shown.map { ["id": $0.id, "label": $0.label, "rect": json($0.rect), "conf": Double($0.conf)] as [String: Any] },
                 // Confident boxes that only the shape rules keep off the screen.
                 "odd": tracker.tracks.filter { $0.odd && $0.hits >= 4 && $0.misses == 0 && $0.meanConf >= ObjectTracker.showConf[$0.label, default: 0.6] }
                     .map { ["label": $0.label, "rect": json($0.rect)] as [String: Any] }])

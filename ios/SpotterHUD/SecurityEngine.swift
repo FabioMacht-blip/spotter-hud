@@ -82,6 +82,12 @@ final class SecurityEngine {
         for i in loose.indices { loose[i].rect = loose[i].rect.offsetBy(dx: dx, dy: dy) }
     }
 
+    /// Another scene begins there: things of the old one without a track of their own are forgotten.
+    func sceneChanged(in area: CGRect) {
+        loose.removeAll { SceneCut.hits(area, $0.rect) }
+        bags.removeAll { SceneCut.hits(area, $0.rect) }
+    }
+
     func process(tracks: [ObjectTracker.Track], detections: [Detection], handDetections: [Detection],
                  looks: [HandLook] = [], time: Double, armed: Bool, zones: [Zone], strict: Bool,
                  luma: (mean: Double, edge: Double)?) -> (SecurityFrame, [Int: TrackSecurity]) {

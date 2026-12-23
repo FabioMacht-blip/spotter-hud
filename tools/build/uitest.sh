@@ -8,7 +8,7 @@ FILTER="^(    |Compile|Swift|Process|Copy|Link|Create|Write|Touch|Register|Valid
 
 rules() {       # pan measurement, privacy masks, night picture and shape rules
   local d; d=$(mktemp -d)
-  swiftc -O SpotterHUD/{CameraMotion,PrivacyMask,NightVision,Plausibility,HeadRules,SmallFrame}.swift Checks/main.swift -o "$d/check"
+  swiftc -O SpotterHUD/{CameraMotion,SceneCut,PrivacyMask,NightVision,Plausibility,HeadRules,SmallFrame}.swift Checks/main.swift -o "$d/check"
   "$d/check"
 }
 

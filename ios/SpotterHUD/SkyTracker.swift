@@ -48,6 +48,8 @@ final class SkyTracker: ObservableObject {
     var onMoved: (() -> Void)?
     /// Direction of gravity in phone coordinates, about 10 times a second.
     var onGravity: ((_ x: Double, _ y: Double, _ z: Double) -> Void)?
+    /// How fast the phone turns, in radians per second, ten times a second.
+    var onTurn: ((_ rate: Double) -> Void)?
     private var rotEMA = 1.0
     private var accEMA = 1.0
     private var stillSince: Date?
@@ -121,6 +123,7 @@ final class SkyTracker: ObservableObject {
         guard let m = motion.deviceMotion else { return }
         updateGuard(m)
         onGravity?(m.gravity.x, m.gravity.y, m.gravity.z)
+        onTurn?((m.rotationRate.x * m.rotationRate.x + m.rotationRate.y * m.rotationRate.y + m.rotationRate.z * m.rotationRate.z).squareRoot())
         let r = m.attitude.rotationMatrix
         // Which way CoreMotion's matrix maps reference → device is checked against gravity:
         // "down" in the reference frame (0,0,-1) must come out as the measured gravity vector.

@@ -157,6 +157,12 @@ struct LagePicture: Equatable {
         if need > range || far * 1.5 < (Self.scales.last { $0 < range } ?? 0) { range = need }
     }
 
+    /// The scene is another one: what was remembered from the old one is not around the phone.
+    mutating func forget(_ ids: Set<Int>) {
+        entities.removeAll { ids.contains($0.id) }
+        bearings.removeAll { ids.contains($0.id) }
+    }
+
     func distance(_ e: LageEntity) -> Double { hypot(e.north - north, e.east - east) }
     func bearing(_ e: LageEntity) -> Double { Grid.wrap(atan2(e.east - east, e.north - north) * 180 / .pi) }
 

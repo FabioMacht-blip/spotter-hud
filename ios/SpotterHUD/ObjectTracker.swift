@@ -136,6 +136,8 @@ final class ObjectTracker {
         var verified: Bool?
         var verifyArea: CGFloat = 0
         var rejected = false
+        /// From before a cut: stays only when the next look at the whole picture finds the same thing at the same place.
+        var doubted = false
         /// Only a hand in front of the camera, no person (CameraPipeline.findOwnHands).
         var isHand = false
         /// Close looks in a row that found nobody here (large boxes only: far people are often missed) (plush toy, coat on a hook), and when a face, a
@@ -401,6 +403,17 @@ final class ObjectTracker {
         for t in tracks + lost.map({ $0.track }) { t.shift(dx, dy) }
     }
 
+    /// Numbers of what the last look removed because its scene is over.
+    private(set) var gone: Set<Int> = []
+    private var over: Set<Int> = []
+
+    /// In this area begins another scene (SceneCut). The next `update` has to be a look at the whole picture.
+    func sceneChanged(in area: CGRect) {
+        over = Set(lost.filter { SceneCut.hits(area, $0.track.rect) }.map { $0.track.id })
+        lost.removeAll { over.contains($0.track.id) }
+        for t in tracks where SceneCut.hits(area, t.rect) { t.doubted = true }
+    }
+
     func update(_ detections: [Detection], time: Double, dt: Double, focalPx: Double,
                 frameHeightPx: Double, frameWidthPx: Double, egoSpeed: Double?,
                 coverage: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)) -> [TrackSnapshot] {
@@ -423,6 +436,10 @@ final class ObjectTracker {
         func score(_ t: Track, _ d: Detection) -> CGFloat? {
             guard ObjectTracker.compatible(t.label, d.label) else { return nil }
             let p = t.rect
+            if t.doubted {
+                // Something else at about the same place must not get the number, the checks and the alarms of the old one.
+                guard ObjectTracker.iou(p, d.rect) > 0.5, let a = t.appearance, let b = d.look, Double(a.similarity(b)) >= k.sameLook else { return nil }
+            }
             var bonus: CGFloat = t.published ? 0.02 : 0
             if k.colours > 0, let a = t.appearance, let b = d.look { bonus += CGFloat(k.colours) * CGFloat(a.similarity(b) - 0.8) }
             let overlap = ObjectTracker.iou(p, d.rect)
@@ -466,6 +483,14 @@ final class ObjectTracker {
         if k.firstConf > 0 { match({ Double(dets[$0].conf) >= k.firstConf }) }
         match({ _ in true })
 
+        gone = over
+        over = []
+        if coverage.width >= 1, tracks.contains(where: { $0.doubted }) {
+            for (ti, t) in tracks.enumerated() where t.doubted {
+                if usedT.contains(ti) { t.doubted = false } else { gone.insert(t.id) }
+            }
+        }
+
         // Motion relative to the median image motion (cancels out camera panning).
         let vs = rawVel.values
         let medX = ObjectTracker.median(vs.map { $0.dx })
@@ -495,6 +520,7 @@ final class ObjectTracker {
             tracks.removeAll { gone.contains($0.id) }
         }
         lost.removeAll { time - $0.time > 10 }
+        if !gone.isEmpty { tracks.removeAll { gone.contains($0.id) } }
         // Two tracks on the same object: keep the older one.
         var drop = Set<Int>()
         for i in tracks.indices {
@@ -600,7 +626,7 @@ final class ObjectTracker {
                 let prefix = t.kind == .vehicle ? "VEH" : (t.kind == .person ? "PED" : "OBJ")
                 t.code = String(format: "%@ %03d", prefix, n)
             }
-            out.append(snapshot(t, time: time, egoMoving: egoMoving))
+            out.append(snapshot(t, time: time, egoMoving: egoMoving, driving: (egoSpeed ?? 0) > 3))
         }
         return out
     }
@@ -662,7 +688,7 @@ final class ObjectTracker {
         }
     }
 
-    private func snapshot(_ t: Track, time: Double, egoMoving: Bool) -> TrackSnapshot {
+    private func snapshot(_ t: Track, time: Double, egoMoving: Bool, driving: Bool) -> TrackSnapshot {
         let motion: String
         if t.kind == .object {
             motion = "STATIC"
@@ -701,8 +727,8 @@ final class ObjectTracker {
             if let p = predicted, t.kind == .person || t.label == "bicycle" || t.label == "motorcycle",
                let d = t.dist, d < 30 {
                 let corridor: ClosedRange<CGFloat> = 0.36...0.64
-                // Driving aid: only while the phone moves (in a vehicle) and for well-established tracks.
-                crossing = egoMoving && t.hits >= 8 && !(person?.posture.hasPrefix("SITTING") ?? false)
+                // Driving aid: only faster than on foot (11 km/h) and for well-established tracks.
+                crossing = driving && t.hits >= 8 && !(person?.posture.hasPrefix("SITTING") ?? false)
                     && !corridor.contains(foot.x) && corridor.contains(p.x) && abs(t.relVel.dx) > 0.04
             }
         }
