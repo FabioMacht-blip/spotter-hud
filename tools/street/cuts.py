@@ -77,7 +77,7 @@ def run(job, name, env):
 
 with ThreadPoolExecutor(os.cpu_count()) as pool:
     for kind in (False, True):
-        for name, env in (("without", {"cut": "0"}), ("cuts noticed", {}), ("look .8", {"cutLook": ".8"}), ("look .8 fit .3", {"cutLook": ".8", "cutOverlap": ".3"}), ("look .7 fit .3", {"cutLook": ".7", "cutOverlap": ".3"})):
+        for name, env in (("without", {"cut": "0"}), ("cuts noticed", {})):
             part = [j for j in jobs if j[1] == kind]
             v = np.array(list(pool.map(lambda j: run(j, name.replace(" ", "-"), env), part)), float).sum(0)
             print(f"{'on a screen' if kind else 'whole picture'}, {name:14}: boxes on nothing in the second after a cut {v[0] / len(part):5.1f} per cut, before it {v[7] / len(part):.1f}"

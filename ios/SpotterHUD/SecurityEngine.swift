@@ -297,8 +297,9 @@ final class SecurityEngine {
                     return i.isNull ? 0 : i.width * i.height
                 }
                 if anybody.contains(where: { $0 !== p && share($0) > share(p) * 1.05 }) { continue }
-                // Mostly next to the person: reins, a branch, something on the table behind.
-                if share(p) < d.rect.width * d.rect.height * 0.25 { continue }
+                // Nearly all of it next to the person: reins, a branch, something on the table behind. Of 297 real firearms at a person
+                // 1 has less than a tenth inside the person's box, 11 less than a quarter (tools/opinions/overlap.py).
+                if share(p) < d.rect.width * d.rect.height * 0.15 { continue }
                 best[g] = (d.label, d.conf, d.rect)
             }
             var e = weapons[p.id] ?? WeaponEvidence()

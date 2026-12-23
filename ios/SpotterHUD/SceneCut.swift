@@ -6,8 +6,9 @@ import Foundation
 /// The picture is compared in 72 parts. A part that has moved is found again nearby; after a cut nearly all parts next to each other are gone at
 /// once, on a screen in the picture only the parts of that screen.
 /// A camera often catches one picture in which both scenes are mixed; so it is compared with the last picture and the one before that.
-/// Chosen on 5 videos and checked on 5 others (tools/street/cuts.py): with the last picture alone about half of the mixed cuts were
-/// missed, with both about nine of ten are noticed, and hardly ever one by mistake while the camera walks or drives.
+/// Measured with 160 joined film scenes (tools/street/cuts.py): all cuts in the whole picture and nine of ten on a screen in the picture
+/// are noticed, every second with a mixed picture in between; by mistake 18 times in 4160 pictures, when the camera moves fast. In the second
+/// after a cut 6 instead of 15 boxes lie on nothing, as many as before the cut; on a screen 7 instead of 12, before the cut 5.
 struct SceneCut {
     static let cols = 6, rows = 12
     private static let bw = CameraMotion.w / cols, bh = CameraMotion.h / rows

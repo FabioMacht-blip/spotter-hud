@@ -195,7 +195,7 @@ def points(res):
 
 if mode == "compare":
     head()
-    tests = [("before", OLD), ("app now", {}), ("without noticing cuts", {"cut": 0}), ("cut .8 .5", {"cutLook": .8}), ("cut .8 .3", {"cutLook": .8, "cutOverlap": .3}), ("cut .7 .3", {"cutLook": .7, "cutOverlap": .3})] + [(f"{k} {v}", {k: v}) for k, v in (("showScale", .95), ("showScale", .8), ("minHits", 5), ("steadyRatio", .4), ("keepShown", 2), ("keepLost", 2), ("confNoise", 0))]
+    tests = [("before", OLD), ("app now", {}), ("without noticing cuts", {"cut": 0})] + [(f"{k} {v}", {k: v}) for k, v in (("showScale", .95), ("showScale", .8), ("minHits", 5), ("steadyRatio", .4), ("keepShown", 2), ("keepLost", 2), ("confNoise", 0))]
     for (name, _), res in zip(tests, runs([c for _, c in tests])):
         line(name, res)
     sys.exit()

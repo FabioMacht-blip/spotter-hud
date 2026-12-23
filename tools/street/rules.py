@@ -76,7 +76,7 @@ for name, dets, own, frames, want in (
     print("scene:", name, n, "expected", want, "shown", max(len(f["loose"]) for f in o))
     assert n == want and max(len(f["loose"]) for f in o) == want
 # A weapon mostly next to somebody, or on somebody who is not shown yet, is not theirs.
-for name, box, want in (("in the hands", [0.38, 0.45, 0.08, 0.08], ["RIFLE"]), ("beside the person", [0.455, 0.45, 0.06, 0.08], [])):
+for name, box, want in (("in the hands", [0.38, 0.45, 0.08, 0.08], ["RIFLE"]), ("beside the person", [0.464, 0.45, 0.05, 0.08], [])):
     fr = [{"t": i / 15, "full": True, "dets": [{"label": "person", "conf": .8, "rect": one[0]}],
            "looks": [{"person": 0, "model": "h", "dets": [{"label": "rifle", "conf": .6, "rect": box}]}] if i % 6 == 0 and i > 12 else []} for i in range(75)]
     json.dump({"frames": fr}, open("try/in.json", "w")); open("try/gray.bin", "wb").write(bytes(108 * 192 * 75))
