@@ -1,0 +1,53 @@
+name: New people and vehicles finder
+on:
+  push:
+    branches: ["draft/opinions"]
+    paths: ["tools/bench/forget.py", ".github/workflows/new-objects.yml"]
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy: {fail-fast: false, matrix: {part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: |
+          (curl -sfLO http://images.cocodataset.org/annotations/annotations_trainval2017.zip && unzip -q annotations_trainval2017.zip annotations/instances_val2017.json) &
+          (curl -sfLO http://images.cocodataset.org/zips/val2017.zip && unzip -q val2017.zip) &
+          pip install -q "torch==2.7.1" "torchvision==0.22.1" --index-url https://download.pytorch.org/whl/cpu
+          pip install -q "numpy<2.3" ultralytics pycocotools
+          wait
+      - run: python tools/bench/forget.py look ${{ matrix.part }} 10 annotations/instances_val2017.json val2017 out before=yolo26s.pt now=tools/models/objects-new.pt
+      - uses: actions/upload-artifact@v4
+        with: {name: "forget-${{ matrix.part }}", path: out, retention-days: 30}
+  report:
+    needs: look
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {pattern: "forget-*", path: all}
+      - run: |
+          curl -sfLO http://images.cocodataset.org/annotations/annotations_trainval2017.zip && unzip -q annotations_trainval2017.zip annotations/instances_val2017.json
+          python3 -m venv v && v/bin/pip install -q "numpy<2.3" pycocotools
+          v/bin/python tools/bench/forget.py report annotations/instances_val2017.json all before now | tee -a "$GITHUB_STEP_SUMMARY"
+  closed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env: {SUBJECT: objects}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: |
+          pip install -q "torch==2.7.1" "torchvision==0.22.1" --index-url https://download.pytorch.org/whl/cpu
+          pip install -q "numpy<2.3" ultralytics
+      - run: |
+          python tools/nightly/lists.py objects
+          python -c "from ultralytics import YOLO; YOLO('yolo26s.pt')"
+          mkdir state && cp yolo26s.pt state/first.pt && cp tools/models/objects-new.pt state/model.pt
+          python tools/nightly/night.py test objects state | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with: {name: "closed-objects", path: state/opened.json, retention-days: 90}
