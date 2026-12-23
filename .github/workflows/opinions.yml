@@ -1,0 +1,23 @@
+# How much a second opinion by the other finder is worth, on houses, churches, desks, real trains and firearms without a person.
+name: Second opinions
+on:
+  push:
+    paths: ["tools/bench/opinions.py", ".github/workflows/opinions.yml"]
+  workflow_dispatch:
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy: {fail-fast: false, matrix: {part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: |
+          pip install -q "torch==2.7.1" "torchvision==0.22.1" --index-url https://download.pytorch.org/whl/cpu
+          pip install -q "numpy<2.3" ultralytics "git+https://github.com/ultralytics/CLIP.git"
+      - run: |
+          more=""; for f in tools/models/*-new.pt; do [ -f "$f" ] && more="$more $(basename $f | cut -c1)2=$f"; done
+          python tools/bench/opinions.py ${{ matrix.part }} 10 out $more
+      - uses: actions/upload-artifact@v4
+        with: {name: "opinions-${{ matrix.part }}", path: out, retention-days: 30}

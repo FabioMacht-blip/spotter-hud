@@ -1,0 +1,41 @@
+# The weapon finder trained on 23 December against the one in the app, on pictures neither ever saw.
+name: New weapon finder
+on: {push: {paths: [".github/workflows/new-weapons.yml", "tools/weapons/looks.py"]}}
+permissions: {actions: read, contents: read}
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy: {fail-fast: false, matrix: {which: ["w=tools/models/weapons.pt", "w2=tools/models/weapons-new.pt"]}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: |
+          pip install -q "torch==2.7.1" "torchvision==0.22.1" --index-url https://download.pytorch.org/whl/cpu
+          pip install -q "numpy<2.3" ultralytics
+      - uses: actions/download-artifact@v4
+        with: {name: weapon-crops, path: crops, run-id: "51065679566", github-token: "${{ github.token }}"}
+      - run: python tools/weapons/looks.py crops looks.json "${{ matrix.which }}"
+      - uses: actions/upload-artifact@v4
+        with: {name: "looks-${{ strategy.job-index }}", path: looks.json, retention-days: 30}
+  # Opened once for this version; the part stays closed otherwise.
+  closed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env: {GH_TOKEN: "${{ github.token }}"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: |
+          pip install -q "torch==2.7.1" "torchvision==0.22.1" --index-url https://download.pytorch.org/whl/cpu
+          pip install -q "numpy<2.3" ultralytics
+      - uses: actions/cache/restore@v4
+        id: lists
+        with: {path: "lists-weapons.json.gz", key: "lists-weapons-${{ hashFiles('tools/nightly/lists.py', 'tools/weapons/data.py') }}"}
+      - if: steps.lists.outputs.cache-hit != 'true'
+        run: python tools/nightly/lists.py weapons
+      - run: |
+          mkdir state && cp tools/models/weapons.pt state/first.pt && cp tools/models/weapons-new.pt state/model.pt
+          python tools/nightly/night.py test weapons state | tee -a "$GITHUB_STEP_SUMMARY"
