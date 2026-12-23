@@ -2,6 +2,7 @@
   pc.py <folder> <hours per specialist> [subject ...]      0 hours = rehearsal in a few minutes
   pc.py <folder> <end, like 16:00> [subject ...]           shares the time until then; whoever has waited longest comes first
 With the setting QUIET=1 the graphics card rests as long as it works: about half as much learned per hour, but less heat and noise.
+So that the PC stays smooth meanwhile, it takes only GB=3 of the graphics memory, and it waits while a game or a film fills the screen.
 
 <folder> keeps the weights and the pictures for checking; the pictures that were learned from are deleted after every specialist.
 Nothing leaves this PC. The lists of pictures and the first models come from this
@@ -67,7 +68,7 @@ def night(subject, folder, hours, latest=None):
     (folder / "pictures").mkdir(exist_ok=True)
     with open(folder / f"{subject}.log", "w", encoding="utf-8") as log:
         r = subprocess.run([sys.executable, __file__, "one", subject, str(state), str(hours)], cwd=folder, stdout=log, stderr=subprocess.STDOUT, timeout=latest,
-                           env={**os.environ, "DEVICE": "0", "MORE": "3", "PICTURES": str(folder / "pictures"), "PYTHONUTF8": "1", "MIOPEN_LOG_LEVEL": "2"},
+                           env={**os.environ, "DEVICE": "0", "MORE": "3", "GB": os.environ.get("GB", "3"), "PICTURES": str(folder / "pictures"), "PYTHONUTF8": "1", "MIOPEN_LOG_LEVEL": "2"},
                            creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))        # whoever uses the PC goes first
     shutil.rmtree(folder / "work", ignore_errors=True)        # tonight's pictures: the next night takes other ones
     print(f"{subject}: {'done' if r.returncode == 0 else 'FAILED, see ' + log.name}", flush=True)

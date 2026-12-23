@@ -18,6 +18,7 @@ three ordinary pictures come with every mistake, no picture is seen more than RO
 between the old and the new one is checked, which forgets less (Wortsman and others 2022, arxiv.org/abs/2109.01903).
 Nothing gets into the app from here. That is decided by people.
 """
+import ctypes
 import datetime
 import gc
 import gzip
@@ -69,6 +70,9 @@ CHECK = 60 if small else 1000 if subject == "objects" else 1500
 DEVICE = os.environ.get("DEVICE", "cpu")    # "0" = the graphics card of a PC; it learns about 20 times as fast, so it needs
 MORE = int(os.environ.get("MORE", 1))       # this many times as many pictures, or it would learn a few by heart
 WAYS = [w for w in os.environ.get("WAYS", "plain").split() if w == "plain" or subject == "objects"] or ["plain"]
+GB = float(os.environ.get("GB", 0))         # takes no more than this of the graphics memory. When all programs together need more than the card
+if GB and DEVICE != "cpu":                  # has, Windows moves it around: every step stops the whole screen for a quarter of a second and takes twice as long
+    torch.cuda.set_per_process_memory_fraction(min(1., GB * 2 ** 30 / torch.cuda.get_device_properties(0).total_memory))
 STORE = os.environ.get("PICTURES")          # keeps the pictures for checking, which nobody learns from; the others are deleted after the night
 if not small: FRESH, KEEP, CHECK = FRESH * MORE, KEEP * MORE, CHECK * min(MORE, 2)
 APART = .2 if subject == "objects" else .5  # this share of the new pictures are look-alikes
@@ -157,10 +161,22 @@ def overlap(a, b):
     return i / max(1e-9, a[2] * a[3] + b[2] * b[3] - i)
 
 
+def room():
+    """Lets whoever sits at the PC go first: waits as long as a game, a film or a presentation fills the screen (Windows itself says so)."""
+    state, since = ctypes.c_int(), time.time()
+    while os.name == "nt" and DEVICE != "cpu" and ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state)) == 0 and state.value in (2, 3, 4):
+        if since:
+            print(f"waits, something fills the screen ({time.strftime('%H:%M')})", flush=True)
+            torch.cuda.empty_cache()        # its memory is of use to a game
+            since = 0
+        time.sleep(3)
+
+
 def look(model, rows):
     """What the model says to each picture: per real thing its kind and how sure the model was (0 = missed), and the same for wrong finds."""
     out = []
     for k in range(0, len(rows), 16):
+        room()
         part = rows[k:k + 16]
         for r, p in zip(part, model.predict([x["file"] for x in part], imgsz=LOOK, conf=.02, iou=.5, device=DEVICE, verbose=False)):
             H, W = p.orig_shape
@@ -297,16 +313,19 @@ def teach(way):
     def enough(trainer):                    # the program plans its steps with the time it has: not more than for ROUNDS rounds
         trainer.args.time = min(share, ROUNDS * (time.time() - trainer.train_time_start) / 3600 / (trainer.epoch + 1))
     if not small and not first: net.add_callback("on_train_epoch_end", enough)
+    net.add_callback("on_train_batch_start", lambda trainer: room())
+    net.add_callback("on_val_batch_start", lambda validator: room())
     if QUIET:                               # a rest after every step, so that the graphics card stays cooler and its fans slower
         step = [0.]
         net.add_callback("on_train_batch_start", lambda trainer: step.__setitem__(0, time.time()))
         net.add_callback("on_train_batch_end", lambda trainer: time.sleep(min(5, QUIET * (time.time() - step[0]))))
-    extra, batch = {}, 16 if subject == "objects" else 32
+    # Small groups, for 3 GB. It adds them up to 64 pictures before every change anyway, whatever their size.
+    extra, batch = {}, {"objects": 8, "weapons": 12, "plates": 20, "faces": 12}[subject]
     if way == "teacher":
         import teacher
         if small: teacher.WARM = 4
         extra = {"trainer": teacher.Teaching, "distill_model": os.environ["TEACHER"]}
-        batch = 12                          # both of them must fit on a card with 8 GB: with 16 it was full and four times as slow
+        batch = 4                           # both of them must fit
     # Small steps: it already knows a lot, and the usual big first steps (warmup_bias_lr) would shake a finished model.
     # Strong changes of size and brightness, because the app sees things far away and at night.
     net.train(data=str(data / "data.yaml"), **({"epochs": 1} if small else {"time": share}), imgsz=SIZE, batch=batch, device=DEVICE, workers=4, optimizer="SGD",
