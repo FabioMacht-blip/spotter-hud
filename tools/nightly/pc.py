@@ -2,7 +2,7 @@
   pc.py <folder> <hours per specialist> [subject ...]      0 hours = rehearsal in a few minutes
   pc.py <folder> <end, like 16:00> [subject ...]           shares the time until then; whoever has waited longest comes first
 With the setting QUIET=1 the graphics card rests as long as it works: about half as much learned per hour, but less heat and noise.
-So that the PC stays smooth meanwhile, it takes only GB=3 of the graphics memory, and it waits while a game or a film fills the screen.
+So that the PC stays smooth meanwhile, it takes only GB=3 of the graphics memory, and it waits while a game fills the screen (not for videos).
 
 <folder> keeps the weights and the pictures for checking; the pictures that were learned from are deleted after every specialist.
 Nothing leaves this PC. The lists of pictures and the first models come from this

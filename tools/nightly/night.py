@@ -164,10 +164,33 @@ def overlap(a, b):
 learned, END = False, float(os.environ.get("END") or 9e18)       # END: when the PC should be quiet again
 
 
+VIDEO = {"msedge", "chrome", "firefox", "opera", "brave", "vivaldi", "vlc", "mpc-hc64", "mpc-be64", "mpv", "microsoft.media.player", "video.ui", "netflix", "spotify", "plex"}
+
+
+def in_front():
+    """The program whose window is in front ("chrome"), or "" when Windows does not say."""
+    u, k = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
+    u.GetForegroundWindow.restype = k.OpenProcess.restype = ctypes.c_void_p
+    who, name, size = ctypes.c_ulong(), ctypes.create_unicode_buffer(1024), ctypes.c_ulong(1024)
+    u.GetWindowThreadProcessId(ctypes.c_void_p(u.GetForegroundWindow()), ctypes.byref(who))
+    h = ctypes.c_void_p(k.OpenProcess(0x1000, False, who.value))        # 0x1000: may only ask for things like its name
+    if not h: return ""
+    good = k.QueryFullProcessImageNameW(h, 0, name, ctypes.byref(size))
+    k.CloseHandle(h)
+    return Path(name.value).stem.lower() if good else ""
+
+
+def busy():
+    """Does a game or a presentation fill the screen? Windows itself says so; a video needs little of the graphics card and may go on beside."""
+    state = ctypes.c_int()
+    if os.name != "nt" or DEVICE == "cpu" or ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state)): return False
+    return state.value in (3, 4) or state.value == 2 and in_front() not in VIDEO
+
+
 def room():
-    """Lets whoever sits at the PC go first: waits as long as a game, a film or a presentation fills the screen (Windows itself says so)."""
-    state, since = ctypes.c_int(), time.time()
-    while os.name == "nt" and DEVICE != "cpu" and ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state)) == 0 and state.value in (2, 3, 4):
+    """Lets whoever sits at the PC go first: waits as long as a game or a presentation fills the screen."""
+    since = time.time()
+    while busy():
         if since:
             print(f"waits, something fills the screen ({time.strftime('%H:%M')})", flush=True)
             torch.cuda.empty_cache()        # its memory is of use to a game
