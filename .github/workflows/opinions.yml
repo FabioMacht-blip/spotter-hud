@@ -17,7 +17,6 @@ jobs:
           pip install -q "torch==2.7.1" "torchvision==0.22.1" --index-url https://download.pytorch.org/whl/cpu
           pip install -q "numpy<2.3" ultralytics "git+https://github.com/ultralytics/CLIP.git"
       - run: |
-          more=""; for f in tools/models/*-new.pt; do [ -f "$f" ] && more="$more $(basename $f | cut -c1)2=$f"; done
-          python tools/bench/opinions.py ${{ matrix.part }} 10 out $more
+          python tools/bench/opinions.py ${{ matrix.part }} 10 out s=tools/models/objects-new.pt      # the new finder in the place of the small one
       - uses: actions/upload-artifact@v4
         with: {name: "opinions-${{ matrix.part }}", path: out, retention-days: 30}
