@@ -1,0 +1,15 @@
+# The whole app checked by the Swift compiler on Linux within a minute, because a Mac is often free only once a day.
+name: App check without a Mac
+on:
+  push:
+    branches-ignore: ["feat/**"]
+    paths: ["ios/SpotterHUD/**", "tools/build/typecheck.sh", "tools/build/apple/**", ".github/workflows/typecheck.yml"]
+  workflow_dispatch:
+concurrency: {group: "typecheck-${{ github.ref }}", cancel-in-progress: true}
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tools/build/typecheck.sh
