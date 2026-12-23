@@ -44,8 +44,12 @@ jobs:
       - run: |
           pip install -q "torch==2.7.1" "torchvision==0.22.1" --index-url https://download.pytorch.org/whl/cpu
           pip install -q "numpy<2.3" ultralytics
+      - uses: actions/cache/restore@v4
+        id: lists
+        with: {path: "lists-objects.json.gz", key: "lists-objects-${{ hashFiles('tools/nightly/lists.py', 'tools/weapons/data.py') }}"}
+      - if: steps.lists.outputs.cache-hit != 'true'
+        run: python tools/nightly/lists.py objects
       - run: |
-          python tools/nightly/lists.py objects
           python -c "from ultralytics import YOLO; YOLO('yolo26s.pt')"
           mkdir state && cp yolo26s.pt state/first.pt && cp tools/models/objects-new.pt state/model.pt
           python tools/nightly/night.py test objects state | tee -a "$GITHUB_STEP_SUMMARY"
