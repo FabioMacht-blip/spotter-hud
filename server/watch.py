@@ -13,7 +13,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections import Counter
+from collections import Counter, deque
 from datetime import datetime
 from pathlib import Path
 
@@ -82,6 +82,9 @@ class Watch:
         self.loop = None
         self.saved_at = 0.0
         self.thread: threading.Thread | None = None
+        self.counted = 0                    # minutes put into the database, so that an open page knows when to look again
+        self.minute: dict | None = None     # the hit rate of the running minute, until it goes into the database
+        self.recent: deque = deque()        # the same for every picture of the last minute, to be seen while filming
 
     # state -------------------------------------------------------------------------
     @property
@@ -95,7 +98,11 @@ class Watch:
 
     def info(self) -> dict:
         return {"on": self.on, "pictures": self.pictures, "possible": self.possible, "state": self.state if self.on or self.state == "error" else "off", "error": self.error,
-                "checked": self.checked, "ms": self.ms, "last": self.last, "card": self.card, "t": time.time(), "picture_days": PICTURE_DAYS}
+                "checked": self.checked, "ms": self.ms, "last": self.last, "card": self.card, "t": time.time(), "picture_days": PICTURE_DAYS, "now": self.now(), "counted": self.counted}
+
+    def now(self) -> dict | None:
+        rows = [x for t, x in list(self.recent) if time.time() - t < 60]
+        return quality.part(rows) if rows else None
 
     def note(self, force=False):
         """The state for the display in the terminal, at most every two seconds."""
@@ -119,12 +126,13 @@ class Watch:
         self.note(force=True)
 
     # work ----------------------------------------------------------------------------
-    def offer(self, uid: int, session: str, jpeg: bytes, items: list, arms: list, exact: bool):
-        """Newest picture of a phone with the boxes it showed at that moment. Older ones that were not looked at yet are dropped."""
+    def offer(self, uid: int, session: str, jpeg: bytes, items: list, arms: list, exact: bool, how: dict | None = None):
+        """Newest picture of a phone with the boxes it showed at that moment. Older ones that were not looked at yet are dropped.
+        how: {eco: does it save energy, build: version of the app}, for the hit rate."""
         if not self.on or self.possible:
             return
         with self.lock:
-            self.jobs[uid] = (time.time(), session, jpeg, items, arms, exact)
+            self.jobs[uid] = (time.time(), session, jpeg, items, arms, exact, how or {})
         if self.thread is None or not self.thread.is_alive():
             self.thread = threading.Thread(target=self.run, name="watch", daemon=True)
             self.thread.start()
@@ -147,14 +155,19 @@ class Watch:
             p.kill()
 
     def run(self):
-        fails = 0
+        fails, idle = 0, 0
         while self.on:
-            if not self.wake.wait(IDLE):
-                break                       # nobody sends anything: free the graphics card
+            if not self.wake.wait(15):
+                self.save()                 # nothing more comes for this minute
+                idle += 15
+                if idle >= IDLE:
+                    break                   # nobody sends anything: free the graphics card
+                continue
+            idle = 0
             self.wake.clear()
             with self.lock:
                 jobs, self.jobs = self.jobs, {}
-            for uid, (t, session, jpeg, items, arms, exact) in jobs.items():
+            for uid, (t, session, jpeg, items, arms, exact, how) in jobs.items():
                 try:
                     if self.proc is None and not self.start():
                         raise RuntimeError("Der Wächter ist beim Start abgebrochen")
@@ -166,6 +179,7 @@ class Watch:
                     self.proc.stdin.flush()
                     answer = json.loads(self.proc.stdout.readline())
                     self.checked, self.ms, self.last, fails = self.checked + 1, answer["ms"], time.time(), 0
+                    self.count(session, t, answer, how)
                     for f in answer["found"]:
                         self.keep(uid, session, t, f)
                 except (OSError, ValueError, RuntimeError, AttributeError) as e:
@@ -179,9 +193,32 @@ class Watch:
                 self.note()
             time.sleep(MIN_GAP)
         self.stop()
+        self.save()
         if self.state != "error":
             self.state = "wait"
         self.note(force=True)
+
+    def count(self, session: str, t: float, answer: dict, how: dict):
+        """Adds one picture to the hit rate of this minute."""
+        if not answer.get("count"):
+            return
+        key = {"t": t // 60 * 60, "session": session, "eco": bool(how.get("eco")), "build": str(how.get("build") or "")[:12]}
+        if self.minute is None or any(self.minute[k] != v for k, v in key.items()):
+            self.save()
+            self.minute = {**key, "n": 0, "light": 0., "sums": quality.empty()}
+        m = self.minute
+        m["light"], m["n"] = (m["light"] * m["n"] + answer["light"]) / (m["n"] + 1), m["n"] + 1
+        quality.add(m["sums"], answer["count"])
+        self.recent.append((time.time(), {"n": 1, "sums": answer["count"]}))
+        while self.recent and time.time() - self.recent[0][0] > 60:
+            self.recent.popleft()
+
+    def save(self):
+        m, self.minute = self.minute, None
+        if m:
+            self.counted += 1
+            self.db.add_quality(m.pop("t"), m.pop("session"), {**m, "light": round(m["light"], 2)})
+            self.report()
 
     def keep(self, uid: int, session: str, t: float, f: dict):
         picture, jpeg = None, f.pop("jpeg", None)
@@ -208,7 +245,7 @@ class Watch:
     def report(self):
         a, b = time.time() - 7 * 86400, time.time() + 1
         try:
-            REPORT.write_text(report(self.db.mistakes(a, b, 5000)) + self.hub.roads.report(a, b), encoding="utf-8")
+            REPORT.write_text(report(self.db.mistakes(a, b, 5000)) + quality.report(self.db.quality(a, b)) + self.hub.roads.report(a, b), encoding="utf-8")
         except OSError:
             pass
 

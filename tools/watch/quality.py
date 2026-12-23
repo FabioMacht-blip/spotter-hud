@@ -1,6 +1,6 @@
 """How honest is the hit rate of the control room (server/quality.py)? Compared with what people have marked:
   quality.py photos <folder> <lists-objects.json.gz> <models> <part> <parts>    photos of Open Images V7, upright like the live picture
-  quality.py fit <folder with videos and photos>                               fits both chances on one half, checks them on the other
+  quality.py fit <folder with videos and photos>                               fits CHANCE, REAL and MISSED on one half, checks them on the other
 The videos (MOT17, people only) come from video.py, with what the app showed in them (shown.json of the workflow "Tracker check").
 Photos: pictures CC BY 2.0, annotations CC BY 4.0; half of them are spoiled as by bad light or a shaking hand (tools/weapons/rough.py)."""
 import gzip
@@ -20,7 +20,7 @@ import quality as q
 import roads_eyes as r
 import watchdog as w
 
-W, H, TUNE, PHOTOS = 540, 960, ("02", "04", "05", "09"), 400
+W, H, TUNE = 540, 960, ("02", "04", "05", "09")
 VEHICLE = {"Car": "car", "Taxi": "car", "Van": "car", "Truck": "car", "Bus": "car", "Limousine": "car", "Ambulance": "car", "Motorcycle": "bike", "Bicycle": "bike"}
 SORT = {**VEHICLE, **{k: "person" for k in ("Person", "Man", "Woman", "Boy", "Girl")}}
 
@@ -31,8 +31,8 @@ def photos(root, lists, models, part, parts):
     from rough import rough
     from ultralytics import YOLO
     marked = json.load(gzip.open(lists))["gate_pos"]
-    good = lambda rows: any(b[0] in VEHICLE and not any(b[5:]) for b in rows)
-    names = sorted((k for k, v in marked.items() if good(v)), key=lambda k: zlib.crc32(k.encode()))[:PHOTOS]
+    single = lambda name: [b for b in marked[name] if b[0] in SORT and not any(b[5:])]
+    names = sorted(filter(single, marked), key=lambda k: zlib.crc32(k.encode()))
     phones, eyes, out = {k: YOLO(str(Path(models) / f"{k}.pt")) for k in ("yolo26l", "yolo26s")}, w.Eyes(Path(models)), []
     for name in names[int(part)::int(parts)]:
         try:
@@ -42,7 +42,7 @@ def photos(root, lists, models, part, parts):
         (w0, h0), luck = im.size, random.Random(name)
         far, poor = luck.choice((1, .6, .4)), luck.random() < .5
         cw, ch = (w0, int(w0 * H / W)) if w0 / h0 < W / H else (int(h0 * W / H), h0)
-        _, x, y, bw, bh, *_ = luck.choice([b for b in marked[name] if b[0] in VEHICLE and not any(b[5:])])          # the phone points at something
+        _, x, y, bw, bh, *_ = luck.choice(single(name))          # the phone points at something
         x0, y0 = int(min(max((x + bw / 2) * w0 - cw / 2, 0), w0 - cw)), int(min(max((y + bh / 2) * h0 - ch / 2, 0), h0 - ch))
         real = []
         for label, x, y, bw, bh, *group in marked[name]:
@@ -80,27 +80,26 @@ def rows(root):
 
 
 def cases(x, phone):
-    """For each kind: what the big models suspect (log odds, framed?, real?), the phone's frames (log odds, real?), and the truth [there, framed]."""
+    """For each kind: what the big models suspect (log odds, framed?, real?, size), the phone's frames (log odds, real?), and what is there (framed?, size)."""
     judges = [[(l, c, tuple(b)) for l, c, b in j] for j in x["judges"]]
     asked = {s for s, *_ in x["real"]} | ({"person"} if x["set"] == "video" else set())
     big = lambda b: b[3] * H >= q.LEAST[1] and b[2] * W >= q.LEAST[0]
     real, skip = [(s, tuple(b)) for s, b, no in x["real"] if not no and big(b)], [(s, tuple(b)) for s, b, no in x["real"] if no or not big(b)]
     frames = q.frames_of([{"label": l, "kind": "", "box": b} for l, b in x[phone]])
-    out = {k: ([], [], [0, 0], [0, 0]) for k in q.KINDS}
+    out = {k: ([], [], []) for k in q.KINDS}
     there = q.things(judges, W, H)
     has, true = q.pairs([(s, b) for s, b, _ in there], frames), q.pairs([(s, b) for s, b, _ in there], real)
     free = lambda s, b: any(t == s and (w.overlap(b, c) >= .3 or w.inside(b, c) > .5) for t, c in skip)
     for n, (s, b, o) in enumerate(there):
         if s in asked and (n in true or not free(s, b)):
-            out[q.kind_of(s)][0].append((o, n in has, n in true, b[3] * H))
+            out[q.kind_of(s)][0].append((o, n in has, n in true, q.size_of(b[3] * H)))
     for s, b in frames:
         ok = any(t == s and w.touch(c, b) for t, c in real)
         if s in asked and big(b) and (ok or not free(s, b)):
             out[q.kind_of(s)][1].append((q.seen_at(judges, s, b), ok))
     got = q.pairs(real, frames)
     for n, (s, b) in enumerate(real):
-        v = out[q.kind_of(s)][2]
-        v[0] += 1; v[1] += n in got
+        out[q.kind_of(s)][2].append((n in got, q.size_of(b[3] * H)))
     return out
 
 
@@ -126,17 +125,27 @@ def fit(root):
             g = np.array(g); weight = np.where(g == "video", 1 / max(1, (g == "video").sum()), 1 / max(1, (g == "photo").sum())); weight *= len(g) / weight.sum()     # both count the same
             found[name] = regress(np.array(X), np.array(y, float), weight)
             print(f'{name} "{kind}": ({", ".join(f"{v:.2f}" for v in found[name])})   from {len(y)}')
+        some = lambda s, learn, phone, which: [z for a, l, p, c in data if a == s and l == learn and p == phone for z in c[kind][which]]
+        missed = {}
+        for size, _ in q.SIZES:                                     # photos and videos count the same, if there are enough of both
+            more = [len(m) / sum(q.chance(found["CHANCE"], z[0]) for z in some(s, True, "yolo26l", 0) if z[3] == size) - 1
+                    for s in ("photo", "video") if len(m := [z for z in some(s, True, "yolo26l", 2) if z[1] == size]) >= 20]
+            missed[size] = round(max(0, float(np.mean(more))) if more else 0, 2)
+        print(f'MISSED "{kind}": {missed}')
         for s in ("photo", "video"):
             for learn in (True, False):
                 for phone in ("yolo26l", "yolo26s"):
-                    C = [c[kind] for a, l, p, c in data if a == s and l == learn and p == phone]
-                    there, got = sum(c[2][0] for c in C), sum(c[2][1] for c in C)
-                    if not there: continue
-                    Z = [z for c in C for z in c[0]]; F = [z for c in C for z in c[1]]
-                    P, h = np.array([q.chance(found["CHANCE"], z[0]) for z in Z]), np.array([z[1] for z in Z])
-                    sure = np.array([min(z[0]) >= 0 for z in Z]); R = np.array([q.chance(found["REAL"], z[0]) for z in F])
-                    print(f"  {s} {'chosen on ' if learn else 'only checked'} {phone}: found {100 * got / there:3.0f} % of {there} marked | hit rate says {100 * (P * h).sum() / P.sum():3.0f} % of {P.sum():.0f}"
-                          f" | only what both see clearly {100 * h[sure].mean():3.0f} % || frames on nothing {100 * np.mean([not z[1] for z in F]):4.1f} % of {len(F)} | hit rate says {100 * (1 - R).mean():4.1f} %")
+                    marked, Z, F = (some(s, learn, phone, k) for k in (2, 0, 1))
+                    if not marked: continue
+                    R, line = np.array([q.chance(found["REAL"], z[0]) for z in F]), []
+                    for size in ("all", *(x for x, _ in q.SIZES)):
+                        M, Y = [z for z in marked if size in ("all", z[1])], [z for z in Z if size in ("all", z[3])]
+                        P = np.array([q.chance(found["CHANCE"], z[0]) for z in Y]); h = np.array([z[1] for z in Y]); more = np.array([1 + missed[z[3]] for z in Y])
+                        sure = [z[1] for z in Y if min(z[0]) >= 0]
+                        if len(M) and len(Y):
+                            line.append(f"{size}: really {100 * np.mean([z[0] for z in M]):.0f} % of {len(M)}, hit rate {100 * (P * h).sum() / (P * more).sum():.0f} %"
+                                        + (f" (without MISSED {100 * (P * h).sum() / P.sum():.0f}, only what both see clearly {100 * np.mean(sure):.0f})" if size == "all" and sure else ""))
+                    print(f"  {s}, {'chosen on   ' if learn else 'only checked'}, {phone}: " + "; ".join(line) + f" || frames on nothing: really {100 * np.mean([not z[1] for z in F]):.1f} % of {len(F)}, hit rate {100 * (1 - R).mean():.1f} %")
 
 
 if __name__ == "__main__":

@@ -533,6 +533,7 @@ final class AppState: ObservableObject {
 
     private func sendHello() {
         link.send(["type": "hello", "session": sessionId, "device": Self.deviceModel(),
+                   "build": Bundle.main.object(forInfoDictionaryKey: "SpotterBuild") as? String ?? "",     // for the hit rate of each version
                    "tz": TimeZone.current.identifier, "unit": unit,
                    "sky": UserDefaults.standard.bool(forKey: SettingsKey.sky),
                    "live": UserDefaults.standard.bool(forKey: SettingsKey.livePC)])

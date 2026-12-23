@@ -114,9 +114,9 @@ svg text{fill:var(--soft);font-size:12px;font-variant-numeric:tabular-nums}
 .card img,.card .noimg{display:grid;place-items:center;width:100%;aspect-ratio:16/10;object-fit:cover;background:#0b0c0e;color:var(--soft);font-size:13px}
 .card div:last-child{padding:10px 12px}.card b{display:block;font-weight:600}.card p{color:var(--soft);font-size:13px}
 
-#figures,#mistakeSums,#roadFigures{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px}
-#figures div,#mistakeSums div,#roadFigures div{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
-#figures b,#mistakeSums b,#roadFigures b{display:block;font-size:30px;font-weight:600;line-height:1.15}#figures span,#mistakeSums span,#roadFigures span{color:var(--soft)}
+#figures,#mistakeSums,#roadFigures,#hitFigures{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px}
+#figures div,#mistakeSums div,#roadFigures div,#hitFigures div{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+#figures b,#mistakeSums b,#roadFigures b,#hitFigures div b{display:block;font-size:30px;font-weight:600;line-height:1.15}#figures span,#mistakeSums span,#roadFigures span,#hitFigures span{color:var(--soft)}
 #hours{height:230px}#legend{display:flex;gap:18px;margin-bottom:8px;color:var(--soft)}
 .hbar{display:grid;grid-template-columns:150px 1fr 44px;gap:10px;align-items:center;padding:4px 0}
 .hbar i{display:block;height:12px;border-radius:0 4px 4px 0;background:var(--vehicle)}.hbar .num{text-align:right}
@@ -135,6 +135,7 @@ summary{cursor:pointer}.good{color:var(--ok)!important}.bad{color:var(--crit)!im
 .miss span{position:absolute;left:-2px;top:calc(100% + 3px);background:var(--high);color:#1d1206;font-weight:600;font-size:12px;line-height:18px;padding:0 6px;white-space:nowrap;border-radius:2px}
 .miss.low span{top:auto;bottom:4px;left:4px}
 #watchSwitches{margin:12px 0}
+#hitFigures{margin-top:10px}#hitFigures div{background:var(--raise)}#hitFigures .empty{grid-column:1/-1}#hitParts{gap:14px 32px}#hitParts:not(:empty){margin:16px 0 14px}#hits .hbar i.person{background:var(--person)}
 #mistakeList .mistake{grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:6px 14px}
 #mistakeList .mistake>div:not(.actions){grid-column:2}#mistakeList .actions{grid-column:3;flex-wrap:nowrap}#mistakeList .actions button{padding:4px 10px;font-size:14px}
 #mistakeList img{display:block;height:84px;max-width:150px;object-fit:contain;background:#0b0c0e;border-radius:4px}
@@ -153,7 +154,7 @@ summary{cursor:pointer}.good{color:var(--ok)!important}.bad{color:var(--crit)!im
 .key.found{background:var(--vehicle-live)}.key.lost{background:none;border:2px dashed var(--high)}.key.maybe{background:none;border:2px dotted var(--soft)}
 .roadBoxes .miss.maybe{border:1px dotted var(--ink)}.roadBoxes .miss.maybe span{background:var(--raise);color:var(--ink)}
 .roadCam .panel>.actions{margin:12px 0}.roadCam .rows{margin-top:12px}
-#roadSources h3{margin:14px 0 4px;font-size:13px;font-weight:600;color:var(--soft)}
+#roadSources h3,#hitParts h3{margin:14px 0 4px;font-size:13px;font-weight:600;color:var(--soft)}
 .hbar.rate{grid-template-columns:116px 1fr 116px}.hbar.rate .track{background:var(--raise);border-radius:0 4px 4px 0}
 @media(max-width:1100px){.liveGrid{flex:none;grid-template-rows:560px auto;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr)}#livePanel{grid-column:1/-1;max-height:260px}#wall{min-height:460px}}
 @media(max-width:760px){

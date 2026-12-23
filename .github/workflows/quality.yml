@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      matrix: {what: ["02", "04", "05", "09", "10", "11", "13", p0, p1, p2, p3, p4, p5, p6, p7, p8, p9]}
+      matrix: {what: ["02", "04", "05", "09", "10", "11", "13", p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12]}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -30,7 +30,7 @@ jobs:
         with: {name: lists-objects, path: lists, run-id: "${{ env.LISTS_RUN }}", github-token: "${{ github.token }}"}
       - run: |
           case ${{ matrix.what }} in
-            p*) w=${{ matrix.what }}; python tools/watch/quality.py photos out lists/lists-objects.json.gz m ${w#p} 10;;
+            p*) w=${{ matrix.what }}; python tools/watch/quality.py photos out lists/lists-objects.json.gz m ${w#p} 13;;
             *) python tools/watch/video.py fetch out ${{ matrix.what }}; python tools/watch/video.py look out m; find out -name "*.jpg" -delete;;
           esac
       - uses: actions/upload-artifact@v4

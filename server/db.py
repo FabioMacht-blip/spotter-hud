@@ -44,6 +44,8 @@ CREATE TABLE IF NOT EXISTS mistakes (
 CREATE INDEX IF NOT EXISTS mistakes_t ON mistakes(t);
 CREATE TABLE IF NOT EXISTS roads (t REAL, cam TEXT, place TEXT, data TEXT);
 CREATE INDEX IF NOT EXISTS roads_t ON roads(t);
+CREATE TABLE IF NOT EXISTS quality (t REAL, session TEXT, data TEXT);
+CREATE INDEX IF NOT EXISTS quality_t ON quality(t);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 """
 
@@ -262,6 +264,13 @@ class DB:
     def roads(self, a: float, b: float) -> list[dict]:
         return [{"t": r["t"], "cam": r["cam"], "place": r["place"], **json.loads(r["data"])} for r in self._all("SELECT * FROM roads WHERE t >= ? AND t < ? ORDER BY t", (a, b))]
 
+    # hit rate of the phone, one row per minute (quality.py) ------------------------------
+    def add_quality(self, t: float, session: str, data: dict):
+        self._x("INSERT INTO quality VALUES(?,?,?)", (t, session, json.dumps(data)))
+
+    def quality(self, a: float, b: float) -> list[dict]:
+        return [{"t": r["t"], "session": r["session"], **json.loads(r["data"])} for r in self._all("SELECT * FROM quality WHERE t >= ? AND t < ? ORDER BY t", (a, b))]
+
     def setting(self, key: str, default: str) -> str:
         r = self._one("SELECT value FROM settings WHERE key=?", (key,))
         return r["value"] if r else default
@@ -295,7 +304,7 @@ class DB:
 
     # retention ----------------------------------------------------------------------
     TIMED = {"telemetry": "t", "environment": "t", "host": "t", "events": "t", "searches": "t",
-             "tracks": "last_seen", "alarms": "last_t", "mistakes": "t", "roads": "t"}
+             "tracks": "last_seen", "alarms": "last_t", "mistakes": "t", "roads": "t", "quality": "t"}
 
     def oldest(self) -> float | None:
         return self._one("SELECT MIN(started) AS t FROM sessions")["t"]

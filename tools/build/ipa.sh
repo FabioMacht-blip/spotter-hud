@@ -28,6 +28,8 @@ app() {
 pack() {
   rm -rf Payload SpotterHUD.ipa; mkdir Payload
   cp -R build/Build/Products/Release-iphoneos/SpotterHUD.app Payload/
+  # The app tells the control room which version it is, so that the hit rate can be compared from one to the next.
+  plutil -replace SpotterBuild -string "$(git rev-parse --short=7 HEAD 2>/dev/null || echo own)" Payload/SpotterHUD.app/Info.plist
   local n; n=$(find Payload -name "*.mlmodelc" -type d | wc -l); [ "$n" -ge 5 ] || { echo "only $n models in the app"; exit 1; }
   echo "needs at least iOS $(plutil -extract MinimumOSVersion raw Payload/SpotterHUD.app/Info.plist), $((n)) models inside"
   zip -qry SpotterHUD.ipa Payload; ls -la SpotterHUD.ipa

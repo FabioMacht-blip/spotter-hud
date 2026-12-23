@@ -2,9 +2,9 @@
 Counted by the watchdog (watchdog.py) in every live picture it checks, summed up per minute by watch.py. Only numbers, no pictures and no places.
 
 Nobody has marked what is really in a live picture. Counting only what both big models see clearly makes the phone look far too good, so
-everything one of them suspects counts with the chance that it is real (as in the street test, roads_eyes.py), small things included. Both
-chances below are fitted on videos and photos marked by people and checked on others (tools/watch/quality.py). What both big models
-overlook is missing here, too: the true share is rather lower.
+everything one of them suspects counts with the chance that it is real (as in the street test, roads_eyes.py), small things included. And
+for what both of them overlook something is added to the things that are there, more for small ones (MISSED). All three are fitted on videos
+and photos marked by people and checked on others (tools/watch/quality.py).
 """
 import math
 from datetime import datetime
@@ -18,8 +18,11 @@ KINDS = ("person", "vehicle")
 # Offset and weight of each big model (log odds): a suspected thing is real, and a frame of the phone lies on something real.
 CHANCE = {"person": (0., 1., 1.), "vehicle": (0., 1., 1.)}
 REAL = {"person": (0., 1., 1.), "vehicle": (0., 1., 1.)}
+# For each thing that is counted, so many more are there that neither big model suspects.
+MISSED = {"person": {"large": 0., "medium": 0., "small": 0.}, "vehicle": {"large": 0., "medium": 0., "small": 0.}}
 
 kind_of = lambda sort: "person" if sort == "person" else "vehicle"
+size_of = lambda high: next(s for s, least in SIZES if high >= least)
 chance = lambda k, o: 1 / (1 + math.exp(-(k[0] + k[1] * o[0] + k[2] * o[-1])))
 
 
@@ -65,8 +68,9 @@ def look(items, judges, W, H) -> dict:
     has = pairs([(s, b) for s, b, _ in there], frames)
     for n, (sort, box, o) in enumerate(there):
         p, k = chance(CHANCE[kind_of(sort)], o), kind_of(sort)
-        v = out[k][next(s for s, high in SIZES if box[3] * H >= high)]
-        v[0], v[1] = round(v[0] + p, 3), round(v[1] + p * (n in has), 3)
+        size = size_of(box[3] * H)
+        v = out[k][size]
+        v[0], v[1] = round(v[0] + p * (1 + MISSED[k][size]), 3), round(v[1] + p * (n in has), 3)
     for sort, box in frames:
         if box[3] * H >= LEAST[1] and box[2] * W >= LEAST[0]:
             v = out[kind_of(sort)]["frames"]
@@ -117,7 +121,7 @@ def report(rows: list[dict]) -> str:
     head = " | ".join(f"{k} alle | groß | mittel | klein | Rahmen im Leeren" for k in ("Personen", "Fahrzeuge"))
     word = {"eco": "ECO", "normal": "Normal"}
     return "\n".join(["", "# Trefferquote am iPhone, letzte 7 Tage", "",
-                      "Geschätzt: Was die beiden großen Modelle vermuten, zählt mit der Wahrscheinlichkeit, dass es stimmt. Was auch sie übersehen, fehlt.", "",
+                      "Geschätzt: Was die beiden großen Modelle vermuten, zählt mit der Wahrscheinlichkeit, dass es stimmt. Für das, was auch sie übersehen, gibt es einen festen Zuschlag nach Größe.", "",
                       f"| Was | Bilder | {head} |", "|---" * 12 + "|", line("Alles", s["all"])]
                      + [line(d["name"], d) for d in s["days"]] + [line("Licht: " + d["name"], d) for d in s["light"]] + [line("Modus: " + word[d["name"]], d) for d in s["mode"]]
                      + [line("App-Version: " + (d["name"] or "unbekannt"), d) for d in s["build"]]) + "\n"

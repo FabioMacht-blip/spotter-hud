@@ -3,7 +3,7 @@ the phone was probably wrong. Started by watch.py, needs a Python with PyTorch a
 
 It talks to the server through its standard input and output only: no network, no token, and it stores nothing itself.
   in : 4 bytes length + JSON {uid, t, items, arms, exact, strict, picture}, 4 bytes length + JPEG
-  out: one line of JSON per picture {uid, found: [...], ms}
+  out: one line of JSON per picture {uid, found: [...], ms, count: the hit rate in this picture (quality.py), light}
 
 It is a second opinion, not the truth: a mistake is only noted when it stays for a while, and people can say "right" or "wrong".
 Nobody is recognised here, and a kept picture gets every head and plate masked once more before it leaves this process.
@@ -288,6 +288,7 @@ def main():
     say = lambda d: (answers.write(json.dumps(d) + "\n"), answers.flush())
     import cv2
     import numpy as np
+    import quality
     eyes, memory, last = Eyes(Path(sys.argv[1])), {}, {}
     say({"ready": True, "card": str(eyes.device) != "cpu", "models": len(eyes.big)})
     source = sys.stdin.buffer
@@ -321,7 +322,9 @@ def main():
                 elif job["uid"] in last:            # noticed when looking back: the picture before this one shows it
                     found[0]["jpeg"] = safe_picture(*last[job["uid"]][:2], found, last[job["uid"]][2])
         last[job["uid"]] = (pic, judges, plates)    # in memory only
-        say({"uid": job["uid"], "found": found, "ms": round((time.time() - start) * 1000), "doubts": len(doubts)})
+        # The boxes of older apps belong to a moment before or after the picture: nothing to count there.
+        count = quality.look(job["items"], judges, W, H) if job["exact"] else None
+        say({"uid": job["uid"], "found": found, "ms": round((time.time() - start) * 1000), "doubts": len(doubts), "count": count, "light": round(float(pic.mean()) / 255, 2)})
 
 
 if __name__ == "__main__":

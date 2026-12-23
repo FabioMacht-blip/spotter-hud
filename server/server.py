@@ -85,6 +85,7 @@ class Conn:
         self.tasks: set[asyncio.Task] = set()
         # control room
         self.unit = "01"
+        self.build = ""                         # version of the app, if it says so
         self.device = ""
         self.connected_at = self.seen_at = time.time()
         self.last_tel: dict = {}
@@ -188,6 +189,7 @@ async def handle(c: Conn, m: dict):
         c.unit = str(m.get("unit") or "01")[:4]
         c.device = str(m.get("device", ""))[:40]
         c.live_allowed = m.get("live") is True
+        c.build = safe_name(m.get("build") or "", 12) if m.get("build") else ""
         db.session(c.session, str(m.get("device", "")), c.tz)
         c.event("LINK", f"session {c.session[:8]} from {m.get('device', '?')}")
         await c.send({"type": "welcome", "vision": vision.enabled, "vision_reason": vision.disabled_reason,

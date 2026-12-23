@@ -115,7 +115,10 @@ function connect() {
       S.units = m.units;
       S.watch = m.watch;
       S.road = m.roads;
-      if (S.view === "mistakes") drawWatch();
+      if (S.view === "mistakes") {
+        drawWatch();
+        if (m.watch.counted !== S.counted) { S.counted = m.watch.counted; guard(loadHits)(); }
+      }
       if (S.view === "roads") drawRoads();
       badge(m.open);
       drawLink(true);
@@ -407,6 +410,7 @@ function drawWatch() {
   if (!w) return;
   $("watchState").textContent = w.possible ? "nicht möglich" : WATCHING[w.state] || "";
   $("watchState").className = w.state === "watch" ? "good" : w.state === "error" ? "bad" : "";
+  drawHitNow();
   const set = (data, text) => guard(async () => { S.watch = await api("watch", data); drawWatch(); toast(text); });
   const key = JSON.stringify([w.on, w.pictures, w.possible]);
   if ($("watchSwitches").dataset.key !== key) {       // not rebuilt every second, or a click could get lost
@@ -420,7 +424,35 @@ function drawWatch() {
     w.pictures ? `Fehlerbilder bleiben ${w.picture_days} Tage auf diesem PC. Köpfe und Kennzeichen werden darin noch einmal verpixelt.` : "Es werden keine Bilder gespeichert, nur Text.",
     w.on && S.units.some(u => u.online && !u.live) ? "Am iPhone ist „Livebild an Leitstelle“ aus, deshalb gibt es nichts zu prüfen." : ""].filter(Boolean).join(" ");
 }
+// ---- hit rate: how much of what is there the phone frames (quality.py) ----------------------
+const HIT_KINDS = [["person", "Personen"], ["vehicle", "Fahrzeuge"]];
+const HIT_SIZES = [["large", "Nah, groß"], ["medium", "Mittel"], ["small", "Weit weg, klein"]];
+const hitRate = ([there, framed]) => there >= 30 ? num(framed / there * 100) + " %" : "–";     // fewer say nothing
+const hitBar = (name, kind, v) => h("div", {className: "hbar rate"}, h("span", {}, name),
+  h("div", {className: "track"}, h("i", {className: kind, style: {width: (v[0] >= 30 ? v[1] / v[0] * 100 : 0) + "%"}})), h("span", {className: "num"}, `${hitRate(v)} von ${num(v[0])}`));
+function drawHitNow() {
+  const w = S.watch, n = w && w.on && w.now;
+  $("hitNow").textContent = n ? "Letzte Minute: " + HIT_KINDS.map(([k, name]) => `${name} ${n.all[k][0] >= 10 ? num(n.all[k][1] / n.all[k][0] * 100) + " % gefunden" : "kaum zu sehen"}`).join(", ") + "." : "";
+}
+async function loadHits() {
+  const day = S.day, r = await api("quality?day=" + day);
+  if (day !== S.day) return;
+  const d = r.day, today = day === ymd(new Date());
+  $("hitInfo").textContent = d.n ? `${today ? "heute" : `am ${day.slice(8)}.${day.slice(5, 7)}.`} aus ${num(d.n)} Bildern${HIT_KINDS.some(([k]) => d.all[k][0] >= 30) ? "" : ", das ist noch zu wenig für eine Zahl"}` : "";
+  $("hitFigures").replaceChildren(...(d.n ? HIT_KINDS.flatMap(([k, name]) => [[hitRate(d.all[k]), `der ${name} gefunden`], [hitRate([d[k].frames[0], d[k].frames[1]]), `der Rahmen für ${name} sind falsch`]])
+    .map(([v, n]) => h("div", {}, h("b", {}, v), h("span", {}, n)))
+    : [h("p", {className: "empty"}, h("b", {}, today ? "Heute noch nicht gemessen" : "An diesem Tag nicht gemessen"), "Wächter einschalten, am iPhone „Livebild an Leitstelle“ einschalten und ein paar Minuten filmen.")]));
+  $("hitNote").hidden = !r.all.n;
+  const mode = {eco: "Sparmodus", normal: "Normal"}, group = (title, list, k, least = 2) => list.length >= least ? [h("h3", {}, title), ...list.map(([name, x]) => hitBar(name, k, x.all[k]))] : [];
+  $("hitParts").replaceChildren(...(r.all.n ? HIT_KINDS.map(([k, name]) => h("div", {},
+    h("h3", {}, `${name} nach Größe, letzte 14 Tage`), ...HIT_SIZES.map(([s, text]) => hitBar(text, k, r.all[k][s])),
+    ...group("Nach Licht", ["hell", "dämmrig", "dunkel"].flatMap(l => r.light.filter(x => x.name === l)).map(x => [cap(x.name), x]), k),
+    ...group("Nach Modus der App", r.mode.map(x => [mode[x.name], x]), k),
+    ...group("Nach App-Version", r.build.map(x => [x.name || "ältere", x]).reverse(), k),
+    ...group("Nach Tag", r.days.map(x => [`${x.name.slice(8)}.${x.name.slice(5, 7)}.`, x]).reverse(), k, 1))) : []));
+}
 async function loadMistakes() {
+  guard(loadHits)();
   const day = S.day, r = await api("mistakes?day=" + day);
   S.mistakes = r.mistakes;
   S.mistakeDay = day;

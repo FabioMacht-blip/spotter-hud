@@ -25,6 +25,7 @@ from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisco
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 import config
+import quality
 import roads
 import watch
 
@@ -211,7 +212,7 @@ class Hub:
     def check(self, uid: int, c, jpeg: bytes, items: list, arms: list, exact: bool):
         """The same picture for the watchdog, with the boxes the phone showed at that moment."""
         if self.watch.on and len(jpeg) <= MAX_FRAME and jpeg.startswith(b"\xff\xd8"):
-            self.watch.offer(uid, c.session, jpeg, items, arms, exact)
+            self.watch.offer(uid, c.session, jpeg, items, arms, exact, {"eco": c.last_tel.get("power") == "eco", "build": c.build})
 
     @property
     def watched(self) -> bool:
@@ -439,6 +440,14 @@ def make_router(hub: Hub) -> APIRouter:
         a, b = day_range(day)
         rows = [watch.describe(m) for m in db.mistakes(a, b)]
         return {"mistakes": rows, "watch": hub.watch.info(), "words": watch.WORDS}
+
+    @r.get("/api/quality")
+    async def hit_rate(req: Request, day: str | None = None):
+        """How much the phone found, on this day and in the 14 days up to it."""
+        need(req)
+        a, b = day_range(day)
+        rows = db.quality(b - 14 * 86400, b)
+        return {"day": quality.part([x for x in rows if x["t"] >= a]), **quality.summary(rows), "watch": hub.watch.info()}
 
     @r.post("/api/mistakes/{mid}")
     async def judge(mid: int, req: Request):
