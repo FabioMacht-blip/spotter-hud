@@ -50,7 +50,12 @@ for name, people, plan, want in (
         ("nothing", one, lambda n: look(n, [("smartphone", .8)]), []),
         ("rifle also called axe", one, lambda n: look(n, rifle + axe), ["RIFLE"]),
         ("every second look", one, lambda n: look(n, rifle if n % 2 else []), ["RIFLE"]),
-        ("person next to a rifle", two, lambda n: look(n, rifle, person=1), [])):
+        ("person next to a rifle", two, lambda n: look(n, rifle, person=1), []),
+        # Two finders in turn: "w" learned weapons from pictures, "h" searches by words.
+        ("both sure", one, lambda n: look(n, [("gun", .8)] if n % 2 else rifle, model="wh"[n % 2 == 0]), ["FIREARM"]),
+        ("only the trained one, sure", one, lambda n: look(n, [("gun", .8)] if n % 2 else [], model="wh"[n % 2 == 0]), ["FIREARM"]),
+        ("only the other one, unsure", one, lambda n: look(n, [] if n % 2 else [("gun", .2)], model="wh"[n % 2 == 0]), []),
+        ("both hardly", one, lambda n: look(n, [("gun", .1)], model="wh"[n % 2 == 0]), [])):
     frames = [{"t": i / 15, "full": True, "dets": [{"label": "person", "conf": .8, "rect": r} for r in people],
                "looks": [plan(i // 6)] if i % 6 == 0 and i > 12 else []} for i in range(75)]
     json.dump({"frames": frames}, open("try/in.json", "w")); open("try/gray.bin", "wb").write(bytes(108 * 192 * 75))

@@ -204,11 +204,14 @@ Ein Treffer wird erst angezeigt, wenn er mehrere Bilder lang stabil ist und best
 - Ein Sturz zählt nur, wenn die Person vorher aufrecht war, innerhalb von 1,5 s kippt und mindestens 2 s liegen bleibt.
 - „NO TRANSPONDER“ erscheint erst, wenn ein erkanntes Flugzeug über 5 s keinem ADS-B-Flugzeug in der Nähe zugeordnet werden kann. Kleine Flugzeuge, Segelflieger und Drohnen senden oft kein ADS-B; das ist also kein Beweis für etwas Ungewöhnliches.
 
-## Eigenes Waffenmodell (optional)
+## Eigenes Waffenmodell
 
-Mit `tools/train_weapons.ipynb` lässt sich in Google Colab kostenlos ein eigenes Waffenmodell trainieren (YOLO11s auf Open Images V7: Pistolen, Gewehre, Messer … plus harmlose Verwechslungs-Kandidaten wie Handys). Das Notebook öffnen über
-`https://colab.research.google.com/github/FabioMacht-blip/spotter-hud/blob/main/tools/train_weapons.ipynb`.
-Die fertige `weapons.pt` als Release mit dem Tag `weapon-model` hochladen und den Build neu starten; dann steht unten rechts `+WPN`. Daten: Open Images V7, Annotationen CC BY 4.0.
+Die App schaut abwechselnd mit zwei verschiedenen Modellen nach Waffen: eines sucht nach Wörtern (YOLOE-26), eines hat selbst gelernt (`tools/models/weapons.pt`). Beide machen verschiedene Fehler, deshalb sind sie zusammen besser als jedes allein.
+
+- **Gelernt** hat es in vier Stunden auf einer Radeon RX 6600 (`tools/weapons/data.py` und `train_pc.py`): YOLO26s, 14 000 Bilder von Open Images V7 (Annotationen CC BY 4.0) mit Pistolen, Gewehren, Messern und harmlosen Verwechslungs-Kandidaten wie Handys, Stativen und Gitarren.
+- **Gemessen** auf 818 fremden Ausschnitten, 8 Sekunden wie in der App (nachgerechnet, nicht am Handy): Bewaffnete erkannt 77 → 89 %, falscher Alarm bei Unbewaffneten 2,7 → 1,4 %. Mit künstlich verwackelten Bildern: erkannt 56 → 55 %, falscher Alarm 5,4 → 1,3 %.
+- **Schwäche:** auf verwackelten Bildern findet es nur halb so viel. Ein leerer Blick zählt bei ihm deshalb wenig, und das Nachttraining übt genau solche Bilder.
+- `+WPN` unten rechts heißt: Das Modell ist im Build enthalten. Fehlt es, arbeitet die App nur mit dem anderen.
 
 ## Gemessen statt geschätzt
 

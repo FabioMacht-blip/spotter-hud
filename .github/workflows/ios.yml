@@ -48,8 +48,8 @@ jobs:
           for name, out in (("yolo26l", "detector"), ("yolo26s", "detector_fast")):
               YOLO(name + ".pt").export(format="coreml", nms=True, imgsz=[1024, 576])
               shutil.move(name + ".mlpackage", f"packages/{out}.mlpackage")
-          for name, size in (("plates", [384, 640]), ("faces", [1024, 576])):
-              if os.path.exists(f"tools/models/{name}.pt"):          # the face finder is still being trained
+          for name, size in (("plates", [384, 640]), ("weapons", [800, 448]), ("faces", [1024, 576])):
+              if os.path.exists(f"tools/models/{name}.pt"):          # the face finder is still being compared with Apple's
                   shutil.copy(f"tools/models/{name}.pt", f"{name}.pt")
                   YOLO(f"{name}.pt").export(format="coreml", nms=True, imgsz=size)
                   shutil.move(f"{name}.mlpackage", f"packages/{name}.mlpackage")
@@ -87,7 +87,7 @@ jobs:
           tar xf m/packages.tar -C m
           mkdir -p ios/Models/Extra
           for x in detector detector_fast; do xcrun coremlcompiler compile m/packages/$x.mlpackage ios/Models/; test -f ios/Models/$x.mlmodelc/coremldata.bin; done
-          for x in handheld plates $(test -d m/packages/faces.mlpackage && echo faces); do xcrun coremlcompiler compile m/packages/$x.mlpackage ios/Models/Extra/; test -f ios/Models/Extra/$x.mlmodelc/coremldata.bin; done
+          for x in handheld plates weapons $(test -d m/packages/faces.mlpackage && echo faces); do xcrun coremlcompiler compile m/packages/$x.mlpackage ios/Models/Extra/; test -f ios/Models/Extra/$x.mlmodelc/coremldata.bin; done
           du -sh ios/Models/*.mlmodelc ios/Models/Extra/*.mlmodelc
 
       - name: Generate Xcode project

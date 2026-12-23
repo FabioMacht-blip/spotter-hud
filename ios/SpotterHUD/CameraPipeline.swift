@@ -99,7 +99,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private var personDets: [String: (time: Double, dets: [Detection])] = [:]
     /// Fast COCO model on a person crop (knife, scissors, bat, phone, bottle ...).
     private var cropRequest: VNCoreMLRequest?
-    /// Own weapon model (trained with tools/train_weapons.ipynb), if the build found one.
+    /// Own weapon finder (tools/weapons/train_pc.py), the second opinion next to `handRequest`. The app works without it.
     private var weaponRequest: VNCoreMLRequest?
     /// Own small plate finder (tools/models/plates.pt), run on the vehicle boxes in turn.
     private var plateRequest: VNCoreMLRequest?
@@ -332,7 +332,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         selectModel()
         if let url = Bundle.main.url(forResource: "weapons", withExtension: "mlmodelc", subdirectory: "Extra"),
            let ml = try? MLModel(contentsOf: url), let vn = try? VNCoreMLModel(for: ml) {
-            vn.featureProvider = ThresholdProvider(iou: 0.45, confidence: 0.3)
+            vn.featureProvider = ThresholdProvider(iou: 0.45, confidence: 0.05)      // weak finds count a little, see WeaponEvidence
             let r = VNCoreMLRequest(model: vn)
             r.imageCropAndScaleOption = .scaleFill
             weaponRequest = r
@@ -507,7 +507,8 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         let zoomTurn = (frameIndex / 2) % 2 == 1
         let zoomSlot = odd && (zoomTurn || tileRequest == nil)
         // Some of the close looks go to the scene: a firearm without a person. More often at a first sign.
-        let sceneReq = weaponRequest ?? handRequest
+        // The own weapon finder learned from close looks at people; on whole scenes it is wrong more often.
+        let sceneReq = handRequest ?? weaponRequest
         if zoomSlot { slotCount += 1 }
         let hint = security.looseSuspect != nil
         let doSceneLook = zoomSlot && sceneReq != nil && slotCount % (people.isEmpty ? (hint ? 1 : 2) : (hint ? 2 : 4)) == 0
@@ -591,10 +592,10 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         var looks: [HandLook] = []
         if doHand {
             zoomCount += 1
-            // In turn: own weapon model (if trained), open-vocabulary hand-held model (twice as often), COCO model.
+            // In turn: own weapon finder, finder that searches by words (both see different things), normal detector.
             var models: [(String, VNCoreMLRequest, Double)] = []
-            if let r = weaponRequest { models.append(("w", r, 448.0 / 800.0)) }
-            if let r = handRequest { models += [("h", r, 448.0 / 800.0), ("h", r, 448.0 / 800.0)] }
+            if let r = weaponRequest ?? handRequest { models.append((weaponRequest != nil ? "w" : "h", r, 448.0 / 800.0)) }
+            if let r = handRequest { models.append(("h", r, 448.0 / 800.0)) }
             if let r = cropRequest { models.append(("c", r, 576.0 / 1024.0)) }
             if !models.isEmpty {
                 let (tag, req, aspect) = models[zoomCount % models.count]
@@ -1228,7 +1229,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                                    width: d.rect.width * area.width, height: d.rect.height * area.height),
                       label: d.label, conf: d.conf)
         }
-        return HandLook(person: HandLook.scene, model: weaponRequest != nil ? "w" : "h", dets: dets, area: area)
+        return HandLook(person: HandLook.scene, model: handRequest != nil ? "h" : "w", dets: dets, area: area)
     }
 
     /// Somebody without a face, skeleton or good close look in the last seconds; the one waiting longest first.
