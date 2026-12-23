@@ -16,11 +16,11 @@ LEAST = (8, 20)                 # smaller things (points in the live picture, 54
 SIZES = (("large", 160), ("medium", 60), ("small", 0))      # from this many points in height on
 KINDS = ("person", "vehicle")
 # Offset and weight of each big model (log odds):
-FOUND = {"person": (0.97, 0.51, 0.87), "vehicle": (0.81, 0.24, 0.21)}       # a frame fits something real
-REAL = {"person": (2.33, 0.46, 1.5), "vehicle": (2.06, 0.46, 0.83)}        # there is at least something real where the frame is
-MISSED = {"person": (0.34, 0.51, 0.71), "vehicle": (0.01, 0.14, 0.65)}      # a thing without a frame is real
+FOUND = {"person": (1.03, 0.54, 0.86), "vehicle": (0.63, 0.13, 0.37)}       # a frame fits something real
+REAL = {"person": (2.3, 0.47, 1.5), "vehicle": (1.26, 0.17, 0.91)}        # there is at least something real where the frame is
+MISSED = {"person": (0.16, 0.5, 0.65), "vehicle": (0.4, 0.21, 0.89)}      # a thing without a frame is real
 # For each thing that counts as missed there, so many are really missed. Applied to sums only (part), one picture says nothing about it.
-MORE = {"person": {"large": 2.16, "medium": 2.05, "small": 1.63}, "vehicle": {"large": 1.32, "medium": 1.58, "small": 2.68}}
+MORE = {"person": {"large": 2.17, "medium": 2.24, "small": 1.72}, "vehicle": {"large": 1.3, "medium": 2.27, "small": 2.24}}
 
 kind_of = lambda sort: "person" if sort == "person" else "vehicle"
 size_of = lambda high: next(s for s, least in SIZES if high >= least)

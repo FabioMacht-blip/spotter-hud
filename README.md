@@ -150,13 +150,13 @@ Solange der Fehler-Wächter mitschaut, zählt er in jedem geprüften Bild: Wie v
 - **Gespeichert** wird eine Zeile Zahlen pro Minute, keine Bilder und keine Orte.
 - **Groß, mittel, klein:** im Livebild (540 × 960 Punkte) mindestens 160, mindestens 60 und mindestens 20 Punkte hoch. Kleineres zählt nicht.
 - **Geschätzt, nicht gezählt:** Niemand hat eingetragen, was wirklich im Bild ist. Jeder Rahmen des iPhones und jeder Verdacht der großen Modelle zählt mit der Wahrscheinlichkeit, dass er stimmt. Für das, was alle übersehen, gibt es einen Zuschlag nach Größe.
-- **Geprüft** an MOT17-Videos und Fotos aus Open Images V7, in denen Menschen alles eingezeichnet haben (`tools/watch/quality.py`). Die eine Hälfte diente zum Einstellen, die andere nur zur Kontrolle. Dort lag die Quote ohne kleine Dinge bei Personen im Schnitt 6,5 Punkte daneben, meist zu streng, bei Fahrzeugen 1,8 Punkte (nur Fotos). Der Anteil falscher Rahmen lag 3 bis 5 Punkte daneben, eher zu freundlich.
+- **Geprüft** an MOT17-Videos und Fotos aus Open Images V7, in denen Menschen alles eingezeichnet haben (`tools/watch/quality.py`). Die eine Hälfte diente zum Einstellen, die andere nur zur Kontrolle. Dort lag die Quote ohne kleine Dinge bei Personen im Schnitt 6,7 Punkte daneben, in Videos meist zu streng, bei Fahrzeugen 2,8 Punkte zu streng (nur Fotos). Der Anteil falscher Rahmen lag bei Personen 3,4 Punkte daneben, in einzelnen Videos bis zu 12 Punkte zu freundlich, bei Fahrzeugen 0,2 Punkte.
 
   | Nur zur Kontrolle, normales Modell | wirklich gefunden | Leitstelle zeigt |
   |---|---|---|
-  | Personen auf Fotos | 73 % von 504 | 78 % |
+  | Personen auf Fotos | 71 % von 1.389 | 77 % |
   | Personen in sechs Videoausschnitten | 70 bis 94 % | 60 bis 84 % |
-  | Fahrzeuge auf Fotos | 77 % von 154 | 78 % |
+  | Fahrzeuge auf Fotos | 76 % von 380 | 73 % |
 
   Zählt man nur, was beide großen Modelle sicher sehen, käme bei denselben Bildern fast immer über 90 % heraus. Diese Zahl ist viel zu schön.
 - **Kleines nur grob:** Weit entfernte Menschen haben auch die Leute oft weggelassen, die die Videos beschriftet haben. Deshalb steht „klein“ für sich und zählt in den großen Zahlen nicht mit.
