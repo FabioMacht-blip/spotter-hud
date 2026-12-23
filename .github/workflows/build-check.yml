@@ -11,8 +11,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          bash -n tools/build/ipa.sh
+          bash -n tools/build/ipa.sh; bash -n tools/build/uitest.sh
           X=$(bash tools/build/xcodegen.sh); file "$X"; file "$X" | grep -q x86_64 && file "$X" | grep -q arm64      # runs on every kind of Mac
           echo 'let x = 1 + 2' > t.swift && swiftc -frontend -typecheck -solver-expression-time-threshold=120 -warn-long-expression-type-checking=3000 t.swift
-          python3 -c "import yaml; w=yaml.safe_load(open('codemagic.yaml'))['workflows']['spotter-hud']; print(w['environment'], w['artifacts'], [s['name'] for s in w['scripts']])"
+          python3 -c "import yaml; [print(n, w['environment'], w['artifacts'], [s['name'] for s in w['scripts']]) for n, w in yaml.safe_load(open('codemagic.yaml'))['workflows'].items()]"
       - run: bash tools/build/models.sh && bash tools/build/models.sh | grep "up to date"      # the second time there is nothing to do
