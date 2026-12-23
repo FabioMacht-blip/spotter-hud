@@ -325,7 +325,7 @@ def teach(way):
         import teacher
         if small: teacher.WARM = 4
         extra = {"trainer": teacher.Teaching, "distill_model": os.environ["TEACHER"]}
-        batch = 4                           # both of them must fit
+        batch = 6                           # both of them must fit: 1.7 GB with 4 pictures, 3.0 with 8
     # Small steps: it already knows a lot, and the usual big first steps (warmup_bias_lr) would shake a finished model.
     # Strong changes of size and brightness, because the app sees things far away and at night.
     net.train(data=str(data / "data.yaml"), **({"epochs": 1} if small else {"time": share}), imgsz=SIZE, batch=batch, device=DEVICE, workers=4, optimizer="SGD",
