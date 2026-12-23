@@ -116,7 +116,7 @@ Die `.ipa` wird kostenlos auf einem Mac-Server von GitHub gebaut:
 
 1. Dieses Projekt in ein GitHub-Repository hochladen.
 2. Unter **Actions → iOS build (unsigned IPA)** startet der Build bei jedem Push automatisch, oder du startest ihn mit **Run workflow**. Er lädt dabei die Modelle und wandelt sie für Core ML um.
-3. Danach unter dem Lauf eines der Artefakte **SpotterHUD-ipa-…** herunterladen und entpacken. Gebaut wird auf drei Arten von Macs, weil oft nicht jede frei ist; alle Dateien sind gleichwertig.
+3. Danach unter dem Lauf eines der Artefakte **SpotterHUD-ipa-…** herunterladen und entpacken. Gebaut wird auf fünf Arten von Macs, weil oft nicht jede frei ist; alle Dateien sind gleichwertig. Hat GitHub stundenlang gar keinen Mac frei („The job was not acquired by Runner …“), baut [Codemagic](https://codemagic.io) dieselbe App: dort mit GitHub anmelden, nur dieses Projekt freigeben, den Ablauf **Spotter HUD** aus `codemagic.yaml` starten und `SpotterHUD.ipa` von der Seite des Laufs laden (250 Minuten im Monat sind kostenlos).
 4. `SpotterHUD.ipa` mit **Sideloadly** und deiner Apple-ID aufs iPhone spielen. Mit einer kostenlosen Apple-ID läuft die App 7 Tage und muss dann neu signiert werden.
 5. Auf dem iPhone den Entwicklermodus aktivieren und dem Entwickler vertrauen (Einstellungen → Allgemein → VPN & Geräteverwaltung).
 

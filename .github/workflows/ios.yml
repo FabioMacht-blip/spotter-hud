@@ -24,36 +24,10 @@ jobs:
         id: cache
         with:
           path: packages
-          key: models-${{ hashFiles('tools/weapons/export.py', 'tools/models/**') }}-v2
-      - uses: actions/setup-python@v5
+          key: models-${{ hashFiles('tools/weapons/export.py', 'tools/build/convert.py', 'tools/models/**') }}-v3
+      - name: Convert
         if: steps.cache.outputs.cache-hit != 'true'
-        with:
-          python-version: "3.11"
-      - name: Tools
-        if: steps.cache.outputs.cache-hit != 'true'
-        # coremltools only supports older PyTorch/NumPy releases; newer ones break the conversion.
-        run: |
-          pip install -q "torch==2.7.1" "torchvision==0.22.1" --index-url https://download.pytorch.org/whl/cpu
-          pip install -q "numpy<2.3" "coremltools==9.0" ultralytics "git+https://github.com/ultralytics/CLIP.git"
-      # Input 1024x576 (portrait 9:16, like the camera image): nothing gets squashed and far objects stay
-      # big enough. YOLO26l = accurate model, YOLO26s = for saving energy and older iPhones (measured in tracker-search.yml).
-      - name: Object finders, weapon and hand-held object finder, plate finder
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p packages
-          python tools/weapons/export.py && mv handheld.mlpackage packages/
-          python - <<'PY'
-          import os, shutil
-          from ultralytics import YOLO
-          for name, out in (("yolo26l", "detector"), ("yolo26s", "detector_fast")):
-              YOLO(name + ".pt").export(format="coreml", nms=True, imgsz=[1024, 576])
-              shutil.move(name + ".mlpackage", f"packages/{out}.mlpackage")
-          for name, size in (("plates", [384, 640]), ("weapons", [800, 448]), ("faces", [1024, 576])):
-              if os.path.exists(f"tools/models/{name}.pt"):          # the face finder is still being compared with Apple's
-                  shutil.copy(f"tools/models/{name}.pt", f"{name}.pt")
-                  YOLO(f"{name}.pt").export(format="coreml", nms=True, imgsz=size)
-                  shutil.move(f"{name}.mlpackage", f"packages/{name}.mlpackage")
-          PY
+        run: bash tools/build/models.sh
       - run: du -sh packages/* && tar cf packages.tar packages
       - uses: actions/upload-artifact@v4
         with:
@@ -61,13 +35,13 @@ jobs:
           path: packages.tar
           retention-days: 3
 
-  # Three kinds of Macs, because GitHub often has none free of one kind. Any of the three files works.
+  # All kinds of Macs GitHub has, because often none of a kind is free for hours. Any of the files works.
   build:
     needs: models
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26, macos-15-intel]
+        os: [macos-15, macos-26, macos-15-intel, macos-26-intel, xcode-27]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -75,40 +49,13 @@ jobs:
 
       - name: Newest Xcode
         run: |
-          X=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1); sudo xcode-select -s "$X"; xcodebuild -version
+          X=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1); sudo xcode-select -s "$X"; xcodebuild -version
 
       - uses: actions/download-artifact@v4
         with:
           name: models
           path: m
-      # Without one of them the app would be blind for something, so a missing model stops the build.
-      - name: Compile the models
-        run: |
-          tar xf m/packages.tar -C m
-          mkdir -p ios/Models/Extra
-          for x in detector detector_fast; do xcrun coremlcompiler compile m/packages/$x.mlpackage ios/Models/; test -f ios/Models/$x.mlmodelc/coremldata.bin; done
-          for x in handheld plates weapons $(test -d m/packages/faces.mlpackage && echo faces); do xcrun coremlcompiler compile m/packages/$x.mlpackage ios/Models/Extra/; test -f ios/Models/Extra/$x.mlmodelc/coremldata.bin; done
-          du -sh ios/Models/*.mlmodelc ios/Models/Extra/*.mlmodelc
-
-      - name: Generate Xcode project
-        working-directory: ios
-        run: |
-          brew install xcodegen
-          xcodegen generate
-
-      - name: Build
-        working-directory: ios
-        run: |
-          xcodebuild -project SpotterHUD.xcodeproj -scheme SpotterHUD -configuration Release \
-            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
-
-      - name: Package IPA
-        working-directory: ios
-        run: |
-          mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/SpotterHUD.app Payload/
-          zip -qry SpotterHUD.ipa Payload
+      - run: tar xf m/packages.tar -C m && bash tools/build/ipa.sh m/packages
 
       - uses: actions/upload-artifact@v4
         with:

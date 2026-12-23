@@ -1,0 +1,19 @@
+# Second way to the app, for when GitHub has no Mac free: codemagic.io, 250 free minutes a month for a personal account.
+# Started by hand only, so that no minutes are lost. The finished SpotterHUD.ipa is on the page of the build.
+workflows:
+  spotter-hud:
+    name: Spotter HUD (IPA for Sideloadly)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: 26.6
+    cache:
+      cache_paths:
+        - $CM_BUILD_DIR/packages      # the converted models: only the first build has to convert them
+    scripts:
+      - name: Convert the models
+        script: bash tools/build/models.sh
+      - name: Build the app
+        script: bash tools/build/ipa.sh packages
+    artifacts:
+      - ios/SpotterHUD.ipa

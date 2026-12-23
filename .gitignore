@@ -17,3 +17,5 @@ house/my_*.json
 house/private/
 .claude/
 /training/
+packages/
+.venv-models/

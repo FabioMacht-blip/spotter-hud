@@ -1,0 +1,16 @@
+# The way to the app that does not need GitHub's Macs (codemagic.yaml): checks on Linux whatever can be checked there.
+name: Build scripts
+on:
+  push:
+    branches: ["exp/tracker"]
+    paths: ["tools/build/**", "codemagic.yaml", ".github/workflows/build-check.yml"]
+jobs:
+  scripts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          bash -n tools/build/ipa.sh
+          python3 -c "import yaml; w=yaml.safe_load(open('codemagic.yaml'))['workflows']['spotter-hud']; print(w['environment'], w['artifacts'], [s['name'] for s in w['scripts']])"
+      - run: bash tools/build/models.sh && bash tools/build/models.sh | grep "up to date"      # the second time there is nothing to do
