@@ -24,6 +24,7 @@
     <button data-view="live">Live</button>
     <button data-view="alarms">Alarme <b id="badge" hidden></b></button>
     <button data-view="mistakes">Fehler</button>
+    <button data-view="roads">Teststraßen</button>
     <button data-view="search">Suche</button>
     <button data-view="stats">Auswertung</button>
     <button data-view="system">System</button>
@@ -76,6 +77,43 @@
       </section>
       <div id="mistakeSums"></div>
       <section class="panel"><h2>Was heute schiefging <span id="mistakeCount"></span></h2><div id="mistakeList" class="rows"></div></section>
+    </section>
+
+    <section id="roads" hidden>
+      <section class="panel">
+        <h2>Dauertest mit öffentlichen Straßenkameras <span id="roadState"></span></h2>
+        <p class="hint">Jede Minute ein kurzer Clip aus London. Das schnelle Modell des iPhones sucht darin Fahrzeuge und Personen, zwei viel größere Modelle prüfen nach. So siehst du, was es übersieht, auch bei Regen und Dunkelheit. Gelernt wird aus diesen Bildern nichts.</p>
+        <div class="filters" id="roadSwitches"></div>
+        <p class="hint" id="roadHint"></p>
+      </section>
+      <section class="panel" id="roadSetup" hidden>
+        <h2>Vor dem ersten Start</h2>
+        <ol>
+          <li>Bei der Londoner Verkehrsbehörde TfL anmelden: <a href="https://api-portal.tfl.gov.uk/" target="_blank" rel="noopener noreferrer">api-portal.tfl.gov.uk</a></li>
+          <li>Dort unter „Products“ das Paket „500 Requests per min“ abonnieren. Der Schlüssel steht danach in deinem Profil.</li>
+          <li>Den Schlüssel hier einfügen. Er bleibt auf diesem PC und geht nur an TfL.</li>
+        </ol>
+        <form id="roadKey">
+          <label class="check"><input id="roadAgreed" type="checkbox" required><span>Ich habe die <a href="https://tfl.gov.uk/corporate/terms-and-conditions/transport-data-service" target="_blank" rel="noopener noreferrer">Bedingungen von TfL</a> gelesen und bin einverstanden.</span></label>
+          <div class="filters"><label class="wide">Schlüssel von TfL<input id="roadSecret" type="password" autocomplete="off" required></label><button class="primary">Speichern und einschalten</button></div>
+        </form>
+      </section>
+      <div class="split" id="roadNow" hidden>
+        <section class="panel">
+          <h2 id="roadPlace"></h2>
+          <div id="roadScreen"><img id="roadImg" alt="Verkehrskamera, Personen verpixelt"><div id="roadBoxes"></div></div>
+          <div class="legendRow"><span><i class="key found"></i>vom schnellen Modell erkannt</span><span><i class="key lost"></i>übersehen</span></div>
+          <div class="actions" id="roadActions"><button id="roadPlay">Anhalten</button><button id="roadNext">Nächste Kamera</button></div>
+          <p class="hint" id="roadSource"></p>
+        </section>
+        <section class="panel"><h2>In diesem Clip</h2><dl id="roadSums"></dl><div id="roadFound" class="rows"></div></section>
+      </div>
+      <div id="roadFigures"></div>
+      <div class="split even" id="roadTrend">
+        <section class="panel"><h2>Erkannte Fahrzeuge nach Licht <span>letzte 14 Tage</span></h2><div id="roadLight"></div></section>
+        <section class="panel"><h2>Erkannte Fahrzeuge nach Tag</h2><div id="roadDays"></div></section>
+      </div>
+      <section class="panel" id="roadLogPanel"><h2>Heute notiert <span id="roadCount"></span></h2><div id="roadLog" class="rows"></div></section>
     </section>
 
     <section id="search" hidden>

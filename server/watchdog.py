@@ -71,7 +71,7 @@ def opinion(weights, seen):
     return weights[0] + weights[1] * odds(a) + weights[2] * odds(b)
 
 
-def compare(items, judges, W, H, exact=True):
+def compare(items, judges, W, H, exact=True, least=(SIDE, HIGH)):
     """What the phone showed against what each big model sees in the same picture. Returns suspicions, one picture only: Memory decides.
     items: [{kind, label, conf, sure, box}], judges: one list [(label, conf, box)] per big model, boxes 0…1 from the top left."""
     phone = [(sort_of(i["label"], i["kind"]), i) for i in items]
@@ -82,7 +82,7 @@ def compare(items, judges, W, H, exact=True):
     for o in judges:
         for label, conf, box in sorted(o, key=lambda x: -x[1]):
             sort = sort_of(label)
-            if not sort or conf < FAINT or box[3] * H < HIGH or box[2] * W < SIDE or any(s == sort and overlap(b, box) >= .5 for s, b in taken):
+            if not sort or conf < FAINT or box[3] * H < least[1] or box[2] * W < least[0] or any(s == sort and overlap(b, box) >= .5 for s, b in taken):
                 continue
             taken.append((sort, box))
             # A thing cut off by the edge of the picture is not held against the phone.
@@ -97,7 +97,7 @@ def compare(items, judges, W, H, exact=True):
                 if overlap(near_by["box"], box) < .4 and not any(overlap(near_by["box"], b) >= .6 for l, c, b in o if c >= .3):
                     out.append({"kind": "shifted", "label": label, "was": "", "odds": .5, "box": box})
     for s, i in phone:
-        if not i.get("sure") or i["box"][3] * H < HIGH or i["box"][2] * W < SIDE:
+        if not i.get("sure") or i["box"][3] * H < least[1] or i["box"][2] * W < least[0]:
             continue
         seen = [max((c for l, c, b in j if sort_of(l) and touch(b, i["box"], near)), default=0.) for j in judges]
         if max(seen) < NOTHING:
@@ -217,35 +217,49 @@ class Eyes:
         own = Path(__file__).resolve().parent.parent / "tools/models/plates.pt"
         self.plates = YOLO(str(own)) if own.exists() else None
 
-    def _run(self, net, pic, size, conf):
-        r = net.predict(pic, imgsz=size, conf=conf, iou=.5, device=self.device, verbose=False, max_det=100, quantize=16 if self.device != "cpu" else 32)[0]
+    def _run(self, net, pic, size, conf, square=False):
+        r = net.predict(pic, imgsz=size, conf=conf, rect=not square, iou=.5, device=self.device, verbose=False, max_det=100, quantize=16 if self.device != "cpu" else 32)[0]
         return [(r.names[int(c)], q, (x - w / 2, y - h / 2, w, h)) for (x, y, w, h), q, c in
                 zip(r.boxes.xywhn.tolist(), r.boxes.conf.tolist(), r.boxes.cls.tolist())]
 
-    def look(self, pic):
-        """pic: BGR array. One list of (name, confidence, box) per big model."""
-        return [self._run(net, pic, size, .05) for net, size in self.big]
+    def look(self, pic, size=None):
+        """pic: BGR array. One list of (name, confidence, box) per big model. size: another one for the first model (smaller pictures)."""
+        return [self._run(net, pic, size if size and k == 0 else own, .05) for k, (net, own) in enumerate(self.big)]
 
-    def open_plates(self, pic, cars):
-        """Plates that can still be read although the phone should have masked them."""
-        import cv2
+    def _near_cars(self, pic, cars, square=False, sure=.25, most=3, least=60):
+        """Every plate on the largest vehicles: confidence, box, and the piece of the picture. square: always the same size of input,
+        because an AMD card needs seconds to prepare for every new one."""
         H, W = pic.shape[:2]
-        out = []
-        for _, c, (x, y, w, h) in sorted(cars, key=lambda v: -v[2][2] * v[2][3])[:3]:
-            if h * H < 60:
+        for _, c, (x, y, w, h) in sorted(cars, key=lambda v: -v[2][2] * v[2][3])[:most]:
+            if h * H < least:
                 continue
             x0, y0, x1, y1 = (int(max(0, x - .06 * w) * W), int(max(0, y - .06 * h) * H), int(min(1, x + 1.06 * w) * W), int(min(1, y + 1.06 * h) * H))
             crop = pic[y0:y1, x0:x1]
             # This finder has learned from many look-alikes and is modest: of its finds from 0.25 on, 9 of 10 are plates (tools/plates/check.py).
-            for _, q, (a, b, pw, ph) in self._run(self.plates, crop, 640, .25):
+            for _, q, (a, b, pw, ph) in self._run(self.plates, crop, 640, sure, square):
                 cw, ch = x1 - x0, y1 - y0
-                if pw * cw < 36:            # too small to be read by anybody
-                    continue
-                part = crop[int(max(0, b) * ch):int((b + ph) * ch) + 1, int(max(0, a) * cw):int((a + pw) * cw) + 1]
-                if part.size and readable(cv2.cvtColor(part, cv2.COLOR_BGR2GRAY)) > 0:
-                    out.append({"kind": "plate", "label": "plate", "was": "", "odds": odds(q) + 1.1,
-                                "box": ((x0 + a * cw) / W, (y0 + b * ch) / H, pw * cw / W, ph * ch / H)})
-        return out
+                yield q, ((x0 + a * cw) / W, (y0 + b * ch) / H, pw * cw / W, ph * ch / H), \
+                    crop[int(max(0, b) * ch):int((b + ph) * ch) + 1, int(max(0, a) * cw):int((a + pw) * cw) + 1]
+
+    def plates_in(self, pic, cars):
+        """For masking: rather one too many."""
+        return [("plate", q, box) for q, box, _ in self._near_cars(pic, cars, True, .08, 6, 40)]
+
+    def open_plates(self, pic, cars):
+        """Plates that can still be read although the phone should have masked them (from 36 points on: smaller ones nobody can read)."""
+        import cv2
+        return [{"kind": "plate", "label": "plate", "was": "", "odds": odds(q) + 1.1, "box": box} for q, box, part in self._near_cars(pic, cars)
+                if box[2] * pic.shape[1] >= 36 and part.size and readable(cv2.cvtColor(part, cv2.COLOR_BGR2GRAY)) > 0]
+
+
+def hide(pic, x, y, w, h):
+    """Masks a part of the picture (0…1) with a coarse mosaic, in place."""
+    import cv2
+    H, W = pic.shape[:2]
+    x0, y0, x1, y1 = max(0, int(x * W)), max(0, int(y * H)), min(W, int((x + w) * W) + 1), min(H, int((y + h) * H) + 1)
+    if x1 - x0 > 1 and y1 - y0 > 1:
+        small = cv2.resize(pic[y0:y1, x0:x1], (5, 5), interpolation=cv2.INTER_AREA)
+        pic[y0:y1, x0:x1] = cv2.resize(small, (x1 - x0, y1 - y0), interpolation=cv2.INTER_NEAREST)
 
 
 def safe_picture(pic, judges, found, plates):
@@ -253,19 +267,13 @@ def safe_picture(pic, judges, found, plates):
     import cv2
     pic = pic.copy()
     H, W = pic.shape[:2]
-
-    def hide(x, y, w, h):
-        x0, y0, x1, y1 = max(0, int(x * W)), max(0, int(y * H)), min(W, int((x + w) * W) + 1), min(H, int((y + h) * H) + 1)
-        if x1 - x0 > 1 and y1 - y0 > 1:
-            small = cv2.resize(pic[y0:y1, x0:x1], (5, 5), interpolation=cv2.INTER_AREA)
-            pic[y0:y1, x0:x1] = cv2.resize(small, (x1 - x0, y1 - y0), interpolation=cv2.INTER_NEAREST)
     for o in judges:
         for label, c, (x, y, w, h) in o:
             if label == "person" and c >= .15:
-                hide(x, y, w, min(h, max(h * .28, w * W / H * .6)))          # standing: the upper quarter; sitting or cut off: more
+                hide(pic, x, y, w, min(h, max(h * .28, w * W / H * .6)))          # standing: the upper quarter; sitting or cut off: more
     for p in plates:
         x, y, w, h = p["box"]
-        hide(x - w * .1, y - h * .2, w * 1.2, h * 1.4)
+        hide(pic, x - w * .1, y - h * .2, w * 1.2, h * 1.4)
     for f in found:
         x, y, w, h = f["box"]
         cv2.rectangle(pic, (int(x * W), int(y * H)), (int((x + w) * W), int((y + h) * H)), (60, 90, 255), 2)

@@ -114,9 +114,9 @@ svg text{fill:var(--soft);font-size:12px;font-variant-numeric:tabular-nums}
 .card img,.card .noimg{display:grid;place-items:center;width:100%;aspect-ratio:16/10;object-fit:cover;background:#0b0c0e;color:var(--soft);font-size:13px}
 .card div:last-child{padding:10px 12px}.card b{display:block;font-weight:600}.card p{color:var(--soft);font-size:13px}
 
-#figures,#mistakeSums{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px}
-#figures div,#mistakeSums div{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
-#figures b,#mistakeSums b{display:block;font-size:30px;font-weight:600;line-height:1.15}#figures span,#mistakeSums span{color:var(--soft)}
+#figures,#mistakeSums,#roadFigures{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px}
+#figures div,#mistakeSums div,#roadFigures div{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+#figures b,#mistakeSums b,#roadFigures b{display:block;font-size:30px;font-weight:600;line-height:1.15}#figures span,#mistakeSums span,#roadFigures span{color:var(--soft)}
 #hours{height:230px}#legend{display:flex;gap:18px;margin-bottom:8px;color:var(--soft)}
 .hbar{display:grid;grid-template-columns:150px 1fr 44px;gap:10px;align-items:center;padding:4px 0}
 .hbar i{display:block;height:12px;border-radius:0 4px 4px 0;background:var(--vehicle)}.hbar .num{text-align:right}
@@ -139,6 +139,16 @@ summary{cursor:pointer}.good{color:var(--ok)!important}.bad{color:var(--crit)!im
 #mistakeList .mistake>div:not(.actions){grid-column:2}#mistakeList .actions{grid-column:3;flex-wrap:nowrap}#mistakeList .actions button{padding:4px 10px;font-size:14px}
 #mistakeList img{display:block;height:84px;max-width:150px;object-fit:contain;background:#0b0c0e;border-radius:4px}
 #mistakeList .off>div:not(.actions){opacity:.5;text-decoration:line-through}
+/* Street test: the newest clip with the boxes of the phone's model; dashed: both big models saw it, the phone's did not */
+#roadSwitches{margin:12px 0 0}#roadHint:not(:empty){margin-top:10px}
+#roadSetup ol{margin:0 0 14px;padding-left:20px;display:grid;gap:6px;max-width:80ch}#roads a{color:var(--own)}
+#roadKey{display:grid;gap:12px;max-width:640px}.check{display:flex;gap:10px;align-items:start}.check input{margin:4px 0 0;flex:none;width:17px;height:17px}
+#roadScreen{position:relative;width:100%;max-width:calc(62vh*1.222);aspect-ratio:11/9;margin:0 auto;background:#060708;border-radius:6px;overflow:hidden}
+#roadScreen img{position:absolute;inset:0;width:100%;height:100%;object-fit:fill}
+#roadBoxes .box{transition:all .2s linear}#roadBoxes .miss span{top:auto;bottom:calc(100% + 3px)}#roadBoxes .miss.low span{bottom:auto;top:calc(100% + 3px)}
+.key.found{background:var(--vehicle-live)}.key.lost{background:none;border:2px dashed var(--high)}
+#roadActions{margin:12px 0}#roadFound{margin-top:12px}
+.hbar.rate{grid-template-columns:76px 1fr 124px}.hbar.rate .track{background:var(--raise);border-radius:0 4px 4px 0}
 @media(max-width:1100px){.liveGrid{flex:none;grid-template-rows:560px auto;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr)}#livePanel{grid-column:1/-1;max-height:260px}#wall{min-height:460px}}
 @media(max-width:760px){
 #mistakeList .actions{grid-column:2;flex-wrap:wrap}
@@ -147,5 +157,5 @@ html,body{height:auto}
 nav{position:fixed;inset:auto 0 0;z-index:5;flex-direction:row;border:0;border-top:1px solid var(--line);padding:6px;overflow-x:auto}
 nav .brand{display:none}nav .foot{display:flex;margin:0}nav button,nav .foot{flex:none}nav button{padding:10px;white-space:nowrap;gap:6px;min-height:44px}
 .liveGrid,.split,.split.even{grid-template-columns:minmax(0,1fr)}.liveGrid{min-height:0;grid-template-rows:none}#wall{height:70vh}.side .grow{max-height:340px}.status{margin-left:0}
-.hbar{grid-template-columns:110px 1fr 36px}#toast{bottom:74px}}
+.hbar{grid-template-columns:110px 1fr 36px}.hbar.rate{grid-template-columns:80px 1fr 110px}#toast{bottom:74px}}
 @media(prefers-reduced-motion:reduce){.box{transition:none}}

@@ -5,6 +5,7 @@ Privacy rules built in here:
   The phone only sends them while somebody has the live view open and only if it is allowed in the app.
 - The watchdog (watch.py) is off until it is switched on here. It looks at the same masked picture and notes the phone's mistakes as
   text. Pictures of mistakes are only kept if that is switched on, too: masked again, a few days, on this PC.
+- The street test (roads.py) looks at public traffic cameras, needs the user's own key for them and keeps numbers only, no pictures.
 - The search covers vehicles and objects of one single day. People are only counted.
 - Every access that matters (login, live view, alarm handling, export, deletion) goes into a hash-chained log.
 """
@@ -12,6 +13,7 @@ import asyncio
 import csv
 import io
 import json
+import re
 import secrets
 import shutil
 import time
@@ -23,6 +25,7 @@ from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisco
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 import config
+import roads
 import watch
 
 STATIC = Path(__file__).resolve().parent / "web"
@@ -134,6 +137,7 @@ class Hub:
         self.started = time.time()
         self.vision_state = lambda: {}
         self.watch = watch.Watch(self, db)
+        self.roads = roads.Roads(self, db)
 
     # login --------------------------------------------------------------------
     def new_code(self) -> str:
@@ -179,7 +183,7 @@ class Hub:
                 "place": {k: c.env_data.get(k) for k in ("road", "place", "weather", "temp_c")}}
 
     def state(self) -> dict:
-        return {"type": "state", "t": time.time(), "watch": self.watch.info(),
+        return {"type": "state", "t": time.time(), "watch": self.watch.info(), "roads": self.roads.info(),
                 "units": [self.unit_info(u, c) for u, c in self.units.items() if c.session],
                 "open": self.db.open_alarms()}
 
@@ -237,6 +241,7 @@ class Hub:
         self.watch.loop = asyncio.get_running_loop()
         while True:
             try:
+                self.roads.begin()
                 if self.viewers:
                     self.broadcast(self.state())
                 if time.time() - last_cleanup > 3600:
@@ -471,6 +476,44 @@ def make_router(hub: Hub) -> APIRouter:
             db.audit(who(req), "Fehlerbilder " + ("werden behalten" if pictures else "werden nicht behalten"), f"{watch.PICTURE_DAYS} Tage" if pictures else "")
         await hub.sync_live()
         return hub.watch.info()
+
+    # street test ----------------------------------------------------------------
+    @r.get("/api/roads")
+    async def road_view(req: Request):
+        need(req)
+        a, b = time.time() - 14 * 86400, time.time() + 1
+        today = day_range(None)[0]
+        return {"info": hub.roads.info(), "source": roads.SOURCE, **roads.summary(db.roads(a, b)), "mistakes": [watch.describe(m) for m in db.mistakes(today, b, 60, road=True)]}
+
+    @r.get("/api/roads/clip")
+    async def road_clip(req: Request):
+        need(req)
+        if not hub.roads.clip:
+            raise HTTPException(404, "Noch kein Clip")
+        return hub.roads.clip
+
+    @r.post("/api/roads")
+    async def road_switch(req: Request):
+        need(req)
+        data = await body(req)
+        t, on, key = hub.roads, data.get("on"), data.get("key")
+        if key is not None:
+            if data.get("agreed") is not True:
+                raise HTTPException(400, "Bitte stimme zuerst den Bedingungen von TfL zu")
+            if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9]{16,64}", key.strip()):
+                raise HTTPException(400, "Das sieht nicht wie ein Schlüssel von TfL aus")
+            t.set_key(key.strip())
+            db.audit(who(req), "Teststraßen: Schlüssel von TfL eingetragen", "")
+        if on is True and t.possible:
+            raise HTTPException(409, t.possible)
+        if on is True and not (t.agreed and t.key):
+            raise HTTPException(409, "Zuerst fehlt dein Schlüssel von TfL")
+        if isinstance(on, bool):
+            t.set(on)
+            db.audit(who(req), "Teststraßen " + ("eingeschaltet" if on else "ausgeschaltet"), "")
+        if data.get("next") is True:
+            t.skip()
+        return t.info()
 
     # system ---------------------------------------------------------------------
     @r.get("/api/system")

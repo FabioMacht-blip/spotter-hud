@@ -114,7 +114,9 @@ function connect() {
     if (m.type === "state") {
       S.units = m.units;
       S.watch = m.watch;
+      S.road = m.roads;
       if (S.view === "mistakes") drawWatch();
+      if (S.view === "roads") drawRoads();
       badge(m.open);
       drawLink(true);
       drawWall();
@@ -127,6 +129,7 @@ function connect() {
       if (m.uid === S.uid) { drawInView(); drawPlan(); }
     } else if (m.type === "alarm") onAlarm(m.alarm, m.fresh);
     else if (m.type === "mistake") onMistake(m.uid, m.mistake);
+    else if (m.type === "road" && S.view === "roads") guard(loadRoads)();
   };
 }
 /** Only ask for pictures while the live view is really visible. */
@@ -438,7 +441,7 @@ function drawMistakes() {
     m.picture ? h("a", {href: `/api/mistakes/${m.id}/picture`, target: "_blank", rel: "noopener"},
       h("img", {src: `/api/mistakes/${m.id}/picture`, alt: "Fehlerbild, verpixelt", loading: "lazy"})) : null,
     h("div", {}, h("div", {className: "r1"}, h("b", {}, m.title), h("time", {}, hms(m.t))), h("div", {}, m.text),
-      h("div", {className: "r2"}, [`${num(m.conf * 100)} % sicher`, `${num(m.seconds, 1)} s lang gesehen`, `${m.px[0]} × ${m.px[1]} Punkte groß`, m.light < .22 ? "dunkel" : m.light < .35 ? "dämmrig" : "hell"].join(" · "))),
+      h("div", {className: "r2"}, mistakeFacts(m))),
     h("div", {className: "actions"}, answer(m, "right", "Stimmt"), answer(m, "wrong", "Stimmt nicht"))))
     : [h("p", {className: "empty"}, h("b", {}, "Keine Fehler notiert"), S.watch && S.watch.on ? "Der Wächter meldet sich hier, sobald ihm im Livebild etwas auffällt." : "Schalte oben den Wächter ein und am iPhone das Livebild.")]));
 }
@@ -451,6 +454,103 @@ function onMistake(uid, m) {
   t.el.append(e);
   setTimeout(() => e.remove(), 4000);
 }
+
+// ---- street test: public traffic cameras (roads.py) ------------------------------------------
+const ROAD = {off: "aus", wait: "startet gleich", load: "lädt die großen Modelle …", watch: "läuft", rest: "macht Pause", offline: "keine Verbindung", error: "angehalten"};
+let road = null, roadAt = 0, roadPaused = false;
+const rate = ([a, b]) => b >= 10 ? num(a / b * 100) + " %" : "–";         // a handful says nothing
+function drawRoads() {
+  const r = S.road;
+  if (!r) return;
+  $("roadState").textContent = r.possible ? "nicht möglich" : ROAD[r.state] || "";
+  $("roadState").className = r.state === "watch" ? "good" : r.state === "error" ? "bad" : "";
+  $("roadSetup").hidden = r.ready || !!r.possible;
+  const key = JSON.stringify([r.on, r.ready, r.possible]);
+  if ($("roadSwitches").dataset.key !== key) {        // not rebuilt every second, or a click could get lost
+    $("roadSwitches").dataset.key = key;
+    $("roadSwitches").replaceChildren(...(r.ready ? [h("button", {"aria-pressed": r.on, disabled: !!r.possible, onclick: guard(async () => {
+      S.road = await api("roads", {on: !r.on});
+      drawRoads();
+      toast(r.on ? "Dauertest ausgeschaltet" : "Dauertest eingeschaltet");
+    })}, r.on ? "Dauertest ist an" : "Dauertest einschalten")] : []));
+  }
+  $("roadHint").textContent = r.possible || r.error || (r.on ? [r.why ? r.why + "." : "", r.n ? `${num(r.n)} ${r.n === 1 ? "Clip" : "Clips"} seit dem Start des Servers, zuletzt ${num(r.ms / 1000, 1)} s Rechenzeit.` : ""].filter(Boolean).join(" ") : "");
+  if (!r.on) { road = null; $("roadNow").hidden = true; }
+}
+async function loadRoads() {
+  const r = await api("roads");
+  S.road = r.info;
+  drawRoads();
+  const t = r.today;
+  $("roadFigures").replaceChildren(...(t.clips ? [[rate(t.vehicle), "der Fahrzeuge heute erkannt"], [rate(t.person), "der Personen heute erkannt"], [num(t.clips), "Clips heute geprüft"], [num(t.found), "Fehler heute notiert"]]
+    .map(([v, n]) => h("div", {}, h("b", {}, v), h("span", {}, n))) : []));
+  const rates = (el, rows) => el.replaceChildren(...rows.map(([n, d]) => h("div", {className: "hbar rate"}, h("span", {}, n),
+    h("div", {className: "track"}, h("i", {style: {width: (d.vehicle[1] ? d.vehicle[0] / d.vehicle[1] * 100 : 0) + "%"}})), h("span", {className: "num"}, `${rate(d.vehicle)} · ${num(d.clips)} ${d.clips === 1 ? "Clip" : "Clips"}`))));
+  $("roadTrend").hidden = !r.days.length;
+  rates($("roadLight"), r.light.map(d => [cap(d.light), d]));
+  rates($("roadDays"), r.days.map(d => [`${d.day.slice(8)}.${d.day.slice(5, 7)}.`, d]).reverse());
+  $("roadLogPanel").hidden = !r.mistakes.length;
+  $("roadCount").textContent = r.mistakes.length || "";
+  $("roadLog").replaceChildren(...r.mistakes.map(m => roadRow(m, `${m.place} · ${mistakeFacts(m)}`)));
+  $("roadSource").textContent = r.source;
+  if (S.road.on && S.road.n && (!road || road.n !== S.road.n)) {
+    road = await api("roads/clip");
+    roadAt = 0;
+    drawClip();
+  }
+}
+const mistakeFacts = m => [`${num(m.conf * 100)} % sicher`, `${num(m.seconds, 1)} s lang gesehen`, `${m.px[0]} × ${m.px[1]} Punkte groß`, m.light < .22 ? "dunkel" : m.light < .35 ? "dämmrig" : "hell"].join(" · ");
+const roadRow = (m, more, ...kids) => h("div", {}, h("div", {className: "r1"}, h("b", {}, m.text), h("time", {}, hm(m.t))), h("div", {className: "r2"}, more), ...kids);
+function drawClip() {
+  $("roadNow").hidden = !road;
+  if (!road) return;
+  $("roadPlace").replaceChildren(road.place + " ", h("span", {}, "London, geladen um " + hm(road.t) + " Uhr"));
+  $("roadScreen").style.aspectRatio = road.size.join("/");
+  const said = ([a, b]) => b ? `${num(a)} von ${num(b)} Mal erkannt` : "keine zu sehen";
+  $("roadSums").replaceChildren(...dl([["Fahrzeuge", said([road.sums.vehicle[1], road.sums.vehicle[0]])], ["Personen", said([road.sums.person[1], road.sums.person[0]])], ["Licht", road.light < .22 ? "dunkel" : road.light < .35 ? "dämmrig" : "hell"]]));
+  const answer = (m, verdict, text) => h("button", {"aria-pressed": m.verdict === verdict, onclick: guard(async () => {
+    Object.assign(m, await api("mistakes/" + m.id, {verdict: m.verdict === verdict ? "" : verdict}));
+    drawClip();
+  })}, text);
+  $("roadFound").replaceChildren(...(road.found.length ? road.found.map(m => roadRow(m, mistakeFacts(m), h("div", {className: "actions"},
+    h("button", {onclick: () => { roadAt = m.at; roadPaused = true; drawFrame(); }}, "Zeigen"), answer(m, "right", "Stimmt"), answer(m, "wrong", "Stimmt nicht"))))
+    : [h("p", {className: "empty"}, h("b", {}, "Nichts auszusetzen"), "In diesem Clip hat das schnelle Modell nichts länger übersehen.")]));
+  drawFrame();
+}
+const roadBoxes = {};
+function drawFrame() {
+  $("roadPlay").textContent = roadPaused ? "Abspielen" : "Anhalten";
+  if (!road) return;
+  const f = road.frames[roadAt % road.frames.length], seen = new Set();
+  $("roadImg").src = "data:image/jpeg;base64," + f.jpeg;
+  const put = (id, cls, [x, y, w, hh], text) => {
+    seen.add(id);
+    const b = roadBoxes[id] || (roadBoxes[id] = $("roadBoxes").appendChild(h("div", {}, h("span"))));
+    b.className = cls + (y < .07 ? " low" : "");
+    Object.assign(b.style, {left: x * 100 + "%", top: y * 100 + "%", width: w * 100 + "%", height: hh * 100 + "%"});
+    b.firstChild.textContent = text;
+    b.firstChild.hidden = w < .07;                    // far away: the frame alone says enough
+  };
+  for (const i of f.shown) put(`${road.n}-${i.id}`, "box " + i.kind, i.box, label(i.label));
+  f.missed.forEach((m, k) => put("miss" + k, "miss", m.box, label(m.label) + " übersehen"));
+  for (const id of Object.keys(roadBoxes)) if (!seen.has(id)) { roadBoxes[id].remove(); delete roadBoxes[id]; }
+}
+setInterval(() => {
+  if (S.view !== "roads" || document.hidden || !road || roadPaused) return;
+  roadAt = (roadAt + 1) % road.frames.length;
+  drawFrame();
+}, 200);
+$("roadPlay").onclick = () => { roadPaused = !roadPaused; drawFrame(); };
+$("roadNext").onclick = guard(async () => { S.road = await api("roads", {next: true}); toast("Die nächste Kamera kommt gleich"); });
+$("roadKey").onsubmit = ev => {
+  ev.preventDefault();
+  guard(async () => {
+    S.road = await api("roads", {key: $("roadSecret").value, agreed: $("roadAgreed").checked, on: true});
+    $("roadSecret").value = "";
+    drawRoads();
+    toast("Dauertest eingeschaltet");
+  })();
+};
 
 // ---- day strip ---------------------------------------------------------------------
 const tip = $("tip");
@@ -618,8 +718,8 @@ async function askRetention(hours, now) {
 }
 
 // ---- app frame -------------------------------------------------------------------------------
-const TITLES = {live: "Live", alarms: "Alarme", mistakes: "Fehler", search: "Suche", stats: "Auswertung", system: "System"};
-const LOAD = {live: loadLive, alarms: guard(loadAlarms), mistakes: guard(loadMistakes), search: guard(loadSearch), stats: guard(loadStats), system: guard(loadSystem)};
+const TITLES = {live: "Live", alarms: "Alarme", mistakes: "Fehler", roads: "Teststraßen", search: "Suche", stats: "Auswertung", system: "System"};
+const LOAD = {live: loadLive, alarms: guard(loadAlarms), mistakes: guard(loadMistakes), roads: guard(loadRoads), search: guard(loadSearch), stats: guard(loadStats), system: guard(loadSystem)};
 const navButtons = document.querySelectorAll("nav [data-view]");
 function show(view) {
   S.view = view;
@@ -627,7 +727,7 @@ function show(view) {
   for (const v of Object.keys(TITLES)) $(v).hidden = v !== view;
   for (const b of navButtons) if (b.dataset.view === view) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   $("title").textContent = TITLES[view];
-  $("dayPick").hidden = view === "live" || view === "system";
+  $("dayPick").hidden = ["live", "system", "roads"].includes(view);
   watch();
   LOAD[view]();
 }

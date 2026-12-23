@@ -62,6 +62,11 @@ def sentence(m: dict) -> str:
     return f"{name(m['label'])}: {WORDS[m['kind']].lower()}"
 
 
+def strict(verdicts) -> dict:
+    """Learns from the answers of people: every "wrong" makes it a little stricter for this sort of mistake, "right" takes that back."""
+    return {kind: round(min(.3, max(0., .04 * (wrong - right / 3))), 3) for kind, right, wrong in verdicts}
+
+
 class Watch:
     def __init__(self, hub, db):
         self.hub, self.db = hub, db
@@ -87,7 +92,7 @@ class Watch:
         return ""
 
     def info(self) -> dict:
-        return {"on": self.on, "pictures": self.pictures, "possible": self.possible, "state": self.state if self.on else "off", "error": self.error,
+        return {"on": self.on, "pictures": self.pictures, "possible": self.possible, "state": self.state if self.on or self.state == "error" else "off", "error": self.error,
                 "checked": self.checked, "ms": self.ms, "last": self.last, "card": self.card, "t": time.time(), "picture_days": PICTURE_DAYS}
 
     def note(self, force=False):
@@ -123,13 +128,6 @@ class Watch:
             self.thread.start()
         self.wake.set()
 
-    def strict(self) -> dict:
-        """Learns from the answers of people: every "wrong" makes it a little stricter for this sort of mistake, "right" takes that back."""
-        out = {}
-        for kind, right, wrong in self.db.verdicts():
-            out[kind] = round(min(.3, max(0., .04 * (wrong - right / 3))), 3)
-        return out
-
     def start(self) -> bool:
         self.state = "load"
         self.note(force=True)
@@ -161,7 +159,7 @@ class Watch:
                     self.state = "watch"
                     if time.time() - t > 3:
                         continue            # it took long to load; a newer picture is on its way
-                    head = json.dumps({"uid": uid, "t": t, "items": items, "arms": arms, "exact": exact, "strict": self.strict(), "picture": self.pictures}).encode()
+                    head = json.dumps({"uid": uid, "t": t, "items": items, "arms": arms, "exact": exact, "strict": strict(self.db.verdicts()), "picture": self.pictures}).encode()
                     self.proc.stdin.write(struct.pack(">I", len(head)) + head + struct.pack(">I", len(jpeg)) + jpeg)
                     self.proc.stdin.flush()
                     answer = json.loads(self.proc.stdout.readline())
@@ -206,8 +204,9 @@ class Watch:
         return len(old)
 
     def report(self):
+        a, b = time.time() - 7 * 86400, time.time() + 1
         try:
-            REPORT.write_text(report(self.db.mistakes(time.time() - 7 * 86400, time.time() + 1, 5000)), encoding="utf-8")
+            REPORT.write_text(report(self.db.mistakes(a, b, 5000)) + self.hub.roads.report(a, b), encoding="utf-8")
         except OSError:
             pass
 

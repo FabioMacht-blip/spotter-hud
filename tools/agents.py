@@ -158,13 +158,14 @@ def notes(data):
     """The watchdog's state and what it noted today."""
     from watch import WORDS, sentence
     live = json.loads((data / "watch.json").read_text(encoding="utf-8")) if (data / "watch.json").exists() else {}
-    rows = []
+    rows, road = [], []
     if (data / "spotter.db").exists():
         c = sqlite3.connect(f"file:{(data / 'spotter.db').as_posix()}?mode=ro", uri=True, timeout=1)
         c.row_factory = sqlite3.Row
         try:
             start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-            rows = [{**dict(r), **json.loads(r["data"])} for r in c.execute("SELECT * FROM mistakes WHERE t >= ? ORDER BY t DESC", (start,))]
+            rows = [{**dict(r), **json.loads(r["data"])} for r in c.execute("SELECT * FROM mistakes WHERE t >= ? AND session NOT LIKE 'road:%' ORDER BY t DESC", (start,))]
+            road = [json.loads(r["data"]) for r in c.execute("SELECT data FROM roads WHERE t >= ?", (start,))]
         except sqlite3.OperationalError:
             pass                                    # a server that does not know the watchdog yet
         finally:
@@ -173,11 +174,11 @@ def notes(data):
     kinds = {}
     for r in good:
         kinds[WORDS.get(r["kind"], r["kind"])] = kinds.get(WORDS.get(r["kind"], r["kind"]), 0) + 1
-    return live, good, kinds, [(r["t"], sentence(r)) for r in good[:8]]
+    return live, good, kinds, [(r["t"], sentence(r)) for r in good[:8]], road
 
 
 def watchdog(data, width, tick):
-    live, rows, kinds, _ = cached("notes", 1, lambda: notes(data)) or ({}, [], {}, [])
+    live, rows, kinds, *_ = cached("notes", 1, lambda: notes(data)) or ({}, [], {}, [], [])
     on = live.get("on") and time.time() - live.get("last", 0) < 15 or live.get("state") == "load" and time.time() - live.get("t", 0) < 90
     text = "lädt die großen Modelle" if on and live.get("state") == "load" else f"prüft das Livebild mit, {live.get('ms', 0)} ms pro Bild" if on else \
         "wartet auf das Livebild vom iPhone" if live.get("on") else "ausgeschaltet (Leitstelle → Fehler)"
@@ -186,6 +187,21 @@ def watchdog(data, width, tick):
            Text.assemble(("Heute ", DIM), (f"{len(rows)} Fehler", f"bold {GOLD}"), (f" in {live.get('checked', 0)} Bildern" if on else " notiert", DIM), no_wrap=True, overflow="ellipsis"),
            Text(", ".join(f"{k} {n}" for k, n in sorted(kinds.items(), key=lambda x: -x[1])) or "nichts aufgefallen", style=DIM, no_wrap=True, overflow="ellipsis")]
     return card("WÄCHTER", "work" if on else "fail" if live.get("state") == "error" else "wait", out, tick, 8)
+
+
+def streets(data, width, tick):
+    """The street test (server/roads.py): is it running, and how much does the phone's model find there today?"""
+    f = data / "roads.json"
+    live = cached("roads", 1, lambda: json.loads(f.read_text(encoding="utf-8"))) if f.exists() else {}
+    live, today = live or {}, (cached("notes", 1, lambda: notes(data)) or ({}, [], {}, [], []))[4]
+    on = live.get("on") and live.get("state") in ("watch", "load") and time.time() - live.get("t", 0) < 200
+    text = f"prüft {live.get('place') or 'die erste Kamera'}" if on else live.get("why") or "startet gleich" if live.get("on") else live.get("error") or "ausgeschaltet (Leitstelle → Teststraßen)"
+    share = lambda k: (lambda a, b: f"{100 * a / b:.0f} %" if b else "-")(sum(r["sums"][k][1] for r in today), sum(r["sums"][k][0] for r in today))
+    out = [Text("testet täglich an Londoner Kameras", style=DIM, no_wrap=True, overflow="ellipsis"), Text(text, style=INK, no_wrap=True, overflow="ellipsis"),
+           Text("".join("━" if (i - tick) % 9 < 3 else "─" for i in range(max(6, width - 5))) if on else "─" * max(6, width - 5), style=GREEN if on else "grey27"),
+           Text.assemble(("Heute ", DIM), (f"{len(today)} Clips", f"bold {GOLD}"), (f", {sum(r['found'] for r in today)} Fehler notiert", DIM), no_wrap=True, overflow="ellipsis"),
+           Text(f"Erkannt: Fahrzeuge {share('vehicle')}, Personen {share('person')}" if today else "Heute noch nichts geprüft", style=DIM, no_wrap=True, overflow="ellipsis")]
+    return card("TESTSTRASSEN", "work" if on else "fail" if live.get("state") == "error" else "wait", out, tick, 8)
 
 
 def next_night():
@@ -204,7 +220,7 @@ def picture(root, data, width, tick):
         grid.add_column(ratio=1)
     busy = [(n, training(root, s)) for n, s, *_ in AGENTS]
     anyone = any(t[0] == "work" for _, t in busy)
-    cards = [specialist(root, *a, w, tick, anyone) for a in AGENTS] + [watchdog(data, w, tick)]
+    cards = [specialist(root, *a, w, tick, anyone) for a in AGENTS] + [watchdog(data, w, tick), streets(data, w, tick)]
     for k in range(0, len(cards), columns):
         grid.add_row(*cards[k:k + columns])
 
@@ -226,10 +242,10 @@ def picture(root, data, width, tick):
     joined.add_row(Text.assemble(("Bereit für den Abschlusstest: ", DIM), (", ".join(better) if better else "noch nichts", f"bold {GREEN}" if better else DIM)))
     joined.add_row(Text("Erst wer den verschlossenen Test und die Kontrollvideos besteht, kommt in die iPhone-App.", style=DIM))
     if start:
-        joined.add_row(Text.assemble(("Nächste Trainingsnacht: ", DIM), (start, INK)))
+        joined.add_row(Text.assemble(("Nächstes Training: ", DIM), (start, INK)))
     build = Panel(joined, title=Text(" ZUSAMMENBAU ", style=f"bold {INK}"), title_align="left", border_style=GOLD if better else "grey37", padding=(0, 1))
 
-    events = (cached("notes", 1, lambda: notes(data)) or ({}, [], {}, []))[3]
+    events = (cached("notes", 1, lambda: notes(data)) or ({}, [], {}, [], []))[3]
     log = Table.grid(padding=(0, 2))
     for t, text in events[:6]:
         log.add_row(Text(f"{datetime.fromtimestamp(t):%H:%M:%S}", style=DIM), Text(text, style=INK, no_wrap=True, overflow="ellipsis"))

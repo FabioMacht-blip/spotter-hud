@@ -129,6 +129,7 @@ Im Browser `http://localhost:8765` öffnen und mit dem Token anmelden (`start_pc
 - **Live:** Kamerabild mit Boxen und Zonen, Gerätedaten, Liste der Objekte, letzte Alarme und Tagesverlauf. Für das Bild am iPhone in den Einstellungen **Livebild an Leitstelle** einschalten, sonst siehst du nur Boxen und Daten.
 - **Alarme:** neu, in Bearbeitung, zurückgestellt, geschlossen (echter Alarm, Fehlalarm, Test), mit Notiz und Export als CSV-Tabelle. Gleiche Meldungen kurz hintereinander werden zusammengefasst.
 - **Fehler:** der Fehler-Wächter (siehe unten) und was er heute notiert hat, zum Bestätigen mit „Stimmt“ oder „Stimmt nicht“.
+- **Teststraßen:** Dauertest mit öffentlichen Londoner Verkehrskameras (siehe unten).
 - **Suche:** Fahrzeuge und Objekte eines Tages nach Klasse, Farbe, Uhrzeit, Marke und Modell.
 - **Auswertung:** Zahlen pro Stunde, Fahrzeugklassen, Alarmarten, Anteil der Fehlalarme.
 - **System:** Geräte, Speicher, automatisches Löschen, Protokoll.
@@ -142,9 +143,20 @@ Zwei viel größere Modelle auf dem PC (YOLO26x und RT-DETR-x) sehen das Livebil
 - **Er kann irren.** Er ist eine zweite Meinung, kein Maßstab. Das Nachttraining lernt deshalb weiter nur aus Angaben von Menschen, nie direkt aus seinen Funden. „Stimmt nicht“ macht ihn strenger.
 - **Gemessen** an 14 öffentlichen Videoausschnitten mit dichtem Fußgängerverkehr (MOT17, von Menschen beschriftet, `tools/watch/video.py`): Von 39 Meldungen „Person übersehen“ waren 32 richtig, auf den sechs Ausschnitten, die nicht zum Einstellen dienten, 6 von 6. Von den länger dauernden Aussetzern bemerkt er dort aber nur etwa jeden vierzehnten; die übrigen sind meist kleine, halb verdeckte Menschen, bei denen auch die großen Modelle unsicher sind. Keine Meldung heißt also nicht, dass alles stimmt. Auf einem einzelnen Alltagsfoto stimmt ein starker Verdacht nur gut jedes zweite Mal (COCO, 29 von 53); deshalb wartet er immer mehrere Bilder ab.
 
+### Teststraßen
+
+Jede Minute lädt der PC einen Clip von etwa zehn Sekunden von einer Londoner Verkehrskamera. Das schnelle Modell des iPhones (YOLO26s, mit vereinfachter Verfolgung) sucht darin Fahrzeuge und Personen, die beiden großen Modelle des Wächters prüfen nach. Die Leitstelle zeigt den Clip mit Rahmen, was übersehen wurde, und den Anteil der erkannten Fahrzeuge nach Tag und Licht.
+
+- **Quelle:** nur die Verkehrskameras, die [Transport for London](https://tfl.gov.uk/corporate/terms-and-conditions/transport-data-service) als offene Daten freigibt. Nötig ist ein eigener Schlüssel von [api-portal.tfl.gov.uk](https://api-portal.tfl.gov.uk/), ohne ihn und ohne Zustimmung zu den Bedingungen wird nichts geladen. Er liegt in `server/data/tfl_key.txt` und geht nur an TfL. Powered by TfL Open Data.
+- **Datenschutz:** Gespeichert werden nur Zahlen und Text. Zum Öffnen liegt ein Clip kurz als Zwischendatei auf der Festplatte und wird sofort gelöscht. Der neueste Clip bleibt bis zum nächsten im Arbeitsspeicher, Personen und Kennzeichen, die eines der Modelle findet, sind darin verpixelt. Niemand wird über mehrere Kameras verfolgt.
+- **Nur ein Test, kein Training:** Niemand hat eingetragen, was in diesen Clips wirklich zu sehen ist. Ein Modell, das daraus lernt, lernt seine eigenen Fehler.
+- **Pausen:** solange ein Training läuft, solange der Wächter das Livebild prüft, und von 22 bis 7 Uhr. Ein Clip kostet eine RX 6600 etwa 7 bis 14 Sekunden Rechenzeit.
+- **Wie gut die Prüfer sind:** auf 320 freien, von Menschen beschrifteten Fotos, auf 352 × 288 Punkte verkleinert, stimmten 361 von 372 Fahrzeugen ab 40 Punkten Höhe, die beide großen Modelle sicher sahen, und 59 von 65 Personen. Das waren normale Fotos; bei Nacht und Regen ist es vermutlich schlechter. Der Prozentwert zeigt deshalb vor allem, ob es besser oder schlechter wird.
+- **Prüfen:** `python tools/roads/cases.py` testet Ablauf, Pausen und den Umgang mit dem Schlüssel ohne Netz und ohne Grafikkarte.
+
 ### Anzeige der Agenten
 
-`agenten.cmd` doppelklicken: Ein Fenster zeigt, welcher Spezialist gerade lernt, wie weit er ist, was der Prüfer gemessen hat und was der Wächter gefunden hat. Es liest nur mit; Schließen beendet nichts.
+`agenten.cmd` doppelklicken: Ein Fenster zeigt, welcher Spezialist gerade lernt, wie weit er ist, was der Prüfer gemessen hat, was der Wächter gefunden hat und wie die Teststraßen laufen. Es liest nur mit; Schließen beendet nichts.
 
 ## 5. App benutzen
 
