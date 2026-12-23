@@ -60,6 +60,10 @@ CASES += [
     ("hit rate: a person framed as a car is not found", count([{**person(A), "kind": "vehicle", "label": "car"}], see(A)), [1, 0, 0, 0]),
     ("hit rate: ... and the frame counts as a wrong one", count([{**person(A), "kind": "vehicle", "label": "car"}], see(A), "vehicle"), [0, 0, 1, 1]),
 ]
+rows = [{"t": 1e9 + 60 * n, "session": "x", "n": 1, "eco": n > 1, "build": "", "light": .5, "sums": q.look([person(A)], see(A, B), 540, 960)} for n in range(4)]
+s = q.summary(rows)
+CASES += [("hit rate: four minutes, two of them saving energy", ([d["name"] for d in s["mode"]], [d["n"] for d in s["mode"]], len(s["days"]), 0 < s["all"]["all"]["person"][1] < s["all"]["all"]["person"][0]), (["normal", "eco"], [2, 2], 1, True)),
+          ("hit rate: a sum does not change its rows", rows[0]["sums"] == rows[3]["sums"], True)]
 bad = [(name, got, want) for name, got, want in CASES if got != want]
 for name, got, want in bad:
     print("WRONG", name, "- got", got, "instead of", want)

@@ -426,7 +426,7 @@ function drawWatch() {
 }
 // ---- hit rate: how much of what is there the phone frames (quality.py) ----------------------
 const HIT_KINDS = [["person", "Personen"], ["vehicle", "Fahrzeuge"]];
-const HIT_SIZES = [["large", "Nah, groß"], ["medium", "Mittel"], ["small", "Weit weg, klein"]];
+const HIT_SIZES = [["large", "Nah, groß"], ["medium", "Mittel"], ["small", "Klein, nur grob"]];
 const hitRate = ([there, framed]) => there >= 30 ? num(framed / there * 100) + " %" : "–";     // fewer say nothing
 const hitBar = (name, kind, v) => h("div", {className: "hbar rate"}, h("span", {}, name),
   h("div", {className: "track"}, h("i", {className: kind, style: {width: (v[0] >= 30 ? v[1] / v[0] * 100 : 0) + "%"}})), h("span", {className: "num"}, `${hitRate(v)} von ${num(v[0])}`));

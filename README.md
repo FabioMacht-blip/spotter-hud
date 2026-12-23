@@ -128,7 +128,7 @@ Im Browser `http://localhost:8765` öffnen und mit dem Token anmelden (`start_pc
 
 - **Live:** Kamerabild mit Boxen und Zonen, Gerätedaten, Liste der Objekte, letzte Alarme und Tagesverlauf. Für das Bild am iPhone in den Einstellungen **Livebild an Leitstelle** einschalten, sonst siehst du nur Boxen und Daten.
 - **Alarme:** neu, in Bearbeitung, zurückgestellt, geschlossen (echter Alarm, Fehlalarm, Test), mit Notiz und Export als CSV-Tabelle. Gleiche Meldungen kurz hintereinander werden zusammengefasst.
-- **Fehler:** der Fehler-Wächter (siehe unten) und was er heute notiert hat, zum Bestätigen mit „Stimmt“ oder „Stimmt nicht“.
+- **Fehler:** der Fehler-Wächter, die Trefferquote am iPhone (beides siehe unten) und was heute schiefging, zum Bestätigen mit „Stimmt“ oder „Stimmt nicht“.
 - **Teststraßen:** Dauertest mit öffentlichen Straßenkameras aus London und Finnland (siehe unten).
 - **Suche:** Fahrzeuge und Objekte eines Tages nach Klasse, Farbe, Uhrzeit, Marke und Modell.
 - **Auswertung:** Zahlen pro Stunde, Fahrzeugklassen, Alarmarten, Anteil der Fehlalarme.
@@ -142,6 +142,24 @@ Zwei viel größere Modelle auf dem PC (YOLO26x und RT-DETR-x) sehen das Livebil
 - **Protokoll:** `server/data/fehlerbericht.md` fasst die letzten sieben Tage zusammen (Art, Größe, Licht, Dauer) und ist als Vorlage für die nächste Verbesserung gedacht.
 - **Er kann irren.** Er ist eine zweite Meinung, kein Maßstab. Das Nachttraining lernt deshalb weiter nur aus Angaben von Menschen, nie direkt aus seinen Funden. „Stimmt nicht“ macht ihn strenger.
 - **Gemessen** an 14 öffentlichen Videoausschnitten mit dichtem Fußgängerverkehr (MOT17, von Menschen beschriftet, `tools/watch/video.py`): Von 39 Meldungen „Person übersehen“ waren 32 richtig, auf den sechs Ausschnitten, die nicht zum Einstellen dienten, 6 von 6. Von den länger dauernden Aussetzern bemerkt er dort aber nur etwa jeden vierzehnten; die übrigen sind meist kleine, halb verdeckte Menschen, bei denen auch die großen Modelle unsicher sind. Keine Meldung heißt also nicht, dass alles stimmt. Auf einem einzelnen Alltagsfoto stimmt ein starker Verdacht nur gut jedes zweite Mal (COCO, 29 von 53); deshalb wartet er immer mehrere Bilder ab.
+
+### Trefferquote am iPhone
+
+Solange der Fehler-Wächter mitschaut, zählt er in jedem geprüften Bild: Wie viele Personen und Fahrzeuge sind da, wie viele davon hat das iPhone eingerahmt, und wie viele seiner Rahmen sind falsch? Unter **Fehler** steht das für den gewählten Tag und für die letzten 14 Tage nach Größe, Licht, Modus (Normal oder Sparmodus), App-Version und Tag. Die App nennt ihre Version ab dem ersten Update nach dem 23. Dezember 2026.
+
+- **Gespeichert** wird eine Zeile Zahlen pro Minute, keine Bilder und keine Orte.
+- **Groß, mittel, klein:** im Livebild (540 × 960 Punkte) mindestens 160, mindestens 60 und mindestens 20 Punkte hoch. Kleineres zählt nicht.
+- **Geschätzt, nicht gezählt:** Niemand hat eingetragen, was wirklich im Bild ist. Jeder Rahmen des iPhones und jeder Verdacht der großen Modelle zählt mit der Wahrscheinlichkeit, dass er stimmt. Für das, was alle übersehen, gibt es einen Zuschlag nach Größe.
+- **Geprüft** an MOT17-Videos und Fotos aus Open Images V7, in denen Menschen alles eingezeichnet haben (`tools/watch/quality.py`). Die eine Hälfte diente zum Einstellen, die andere nur zur Kontrolle. Dort lag die Quote ohne kleine Dinge bei Personen im Schnitt 6,5 Punkte daneben, meist zu streng, bei Fahrzeugen 1,8 Punkte (nur Fotos). Der Anteil falscher Rahmen lag 3 bis 5 Punkte daneben, eher zu freundlich.
+
+  | Nur zur Kontrolle, normales Modell | wirklich gefunden | Leitstelle zeigt |
+  |---|---|---|
+  | Personen auf Fotos | 73 % von 504 | 78 % |
+  | Personen in sechs Videoausschnitten | 70 bis 94 % | 60 bis 84 % |
+  | Fahrzeuge auf Fotos | 77 % von 154 | 78 % |
+
+  Zählt man nur, was beide großen Modelle sicher sehen, käme bei denselben Bildern fast immer über 90 % heraus. Diese Zahl ist viel zu schön.
+- **Kleines nur grob:** Weit entfernte Menschen haben auch die Leute oft weggelassen, die die Videos beschriftet haben. Deshalb steht „klein“ für sich und zählt in den großen Zahlen nicht mit.
 
 ### Teststraßen
 
