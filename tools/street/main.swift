@@ -28,6 +28,7 @@ let zones = (root["zone"] as? [NSNumber]).map { [Zone(id: "A", shape: .area, ax:
 var motion = CameraMotion(), sceneCut = SceneCut()
 let n = CameraMotion.w * CameraMotion.h
 var out: [[String: Any]] = []
+if let g = (root["gravity"] as? [NSNumber])?.map({ $0.doubleValue }) { tracker.range.gravity = (g[0], g[1], g[2]) }
 
 func json(_ r: CGRect) -> [Double] { [Double(r.minX), Double(r.minY), Double(r.width), Double(r.height)] }
 
@@ -48,7 +49,7 @@ for (i, f) in (root["frames"] as! [[String: Any]]).enumerated() {
     let dt = before > 0 ? t - before : 1.0 / 15
     before = t
     let coverage = views != nil || cut != nil ? parts[now]! : parts[(f["full"] as! Bool) ? "f" : "c"]!
-    for x in tracker.tracks where confirmed && x.hits >= 3 { x.verified = true }
+    for x in tracker.tracks where confirmed && x.hits >= 3 { x.verified = true; x.trainSeen = true }
     let shown = tracker.update(ObjectTracker.merge(dets), time: t, dt: dt, focalPx: 1000, frameHeightPx: 1280, frameWidthPx: 720,
                                egoSpeed: nil, coverage: coverage)
     // Made-up close looks at a person (number in order of appearance), for the weapon rules.

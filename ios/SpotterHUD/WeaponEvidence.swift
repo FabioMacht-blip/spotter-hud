@@ -77,12 +77,14 @@ struct WeaponEvidence {
         var conf: Float = 0
         var rect: CGRect = .zero
         var names: [String: Double] = [:]
+        /// Which finders have seen it.
+        var finders: Set<String> = []
     }
     private(set) var accounts: [Group: Account] = [:]
 
     /// `best`: strongest find per group in this look (nothing = looked and found nothing).
     mutating func look(model: String, best: [Group: (label: String, conf: Float, rect: CGRect)], time: Double,
-                       need: Double = WeaponEvidence.alarm) {
+                       need: Double = WeaponEvidence.alarm, finders: Int = 1) {
         for g in Group.allCases {
             var a = accounts[g] ?? Account(time: time)
             a.score *= pow(0.5, max(0, time - a.time) / Self.halfLife)
@@ -91,12 +93,13 @@ struct WeaponEvidence {
             a.score = min(Self.cap, max(0, a.score + w))
             if let b = best[g], w > 0 {
                 a.hits += 1
+                a.finders.insert(model)
                 a.conf = a.conf == 0 ? b.conf : a.conf * 0.6 + b.conf * 0.4
                 a.rect = b.rect
                 a.names[HeldItem.canonical(b.label), default: 0] += w
             }
             if a.score == 0 { a = Account(time: time) }
-            if a.score >= need && a.hits >= 2 { a.active = true }
+            if a.score >= need && a.hits >= 2 && a.finders.count >= finders { a.active = true }
             if a.score < Self.keep { a.active = false }
             accounts[g] = a
         }

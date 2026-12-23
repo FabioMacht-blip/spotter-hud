@@ -63,13 +63,36 @@ for name, people, plan, want in (
     got = [t.split("POSSIBLE ")[1].split(" //")[0] for f in json.load(open("try/out.json")) for t in f["texts"]]
     print("weapon:", name, got, "expected", want)
     assert got == want
-# A firearm without a person: alarm once; a single find, a knife on a table and nothing at all: none.
-for name, dets, frames, want in (
-        ("rifle on a bed", [("rifle", .4)], range(0, 75, 8), 1), ("weak but steady", [("gun", .17)], range(0, 75, 4), 1),
-        ("seen once", [("gun", .5)], [16], 0), ("knife on a table", [("knife", .8)], range(0, 75, 8), 0)):
-    fr = [{"t": i / 15, "full": True, "dets": [], "looks": [look(i, dets if i in frames else [], person=-1)] if i % 4 == 0 and (i in frames or name == "seen once") else []} for i in range(75)]
+# A firearm without a person: alarm once, and only when both finders see it ("w" confirms what "h" noticed); a single find, a column that
+# only one of them takes for a rifle, a knife on a table and nothing at all: none.
+for name, dets, own, frames, want in (
+        ("rifle on a bed", [("rifle", .4)], [("gun", .3)], range(0, 75, 4), 1), ("weak but steady", [("gun", .17)], [("gun", .17)], range(0, 75, 4), 1),
+        ("column of a church", [("rifle", .4)], [], range(0, 75, 4), 0), ("only the own finder", [], [("gun", .8)], range(0, 75, 4), 0),
+        ("seen once", [("gun", .5)], [("gun", .5)], [16], 0), ("knife on a table", [("knife", .8)], [("knife", .8)], range(0, 75, 4), 0)):
+    fr = [{"t": i / 15, "full": True, "dets": [], "looks": [look(i, (own if i % 8 else dets) if i in frames else [], person=-1, model="w" if i % 8 else "h")] if i % 4 == 0 else []} for i in range(75)]
     json.dump({"frames": fr}, open("try/in.json", "w")); open("try/gray.bin", "wb").write(bytes(108 * 192 * 75))
     subprocess.run([prog, "try"], check=True)
     o = json.load(open("try/out.json")); n = sum("NO PERSON" in t for f in o for t in f["texts"])
     print("scene:", name, n, "expected", want, "shown", max(len(f["loose"]) for f in o))
     assert n == want and max(len(f["loose"]) for f in o) == want
+# A weapon mostly next to somebody, or on somebody who is not shown yet, is not theirs.
+for name, box, want in (("in the hands", [0.38, 0.45, 0.08, 0.08], ["RIFLE"]), ("beside the person", [0.455, 0.45, 0.06, 0.08], [])):
+    fr = [{"t": i / 15, "full": True, "dets": [{"label": "person", "conf": .8, "rect": one[0]}],
+           "looks": [{"person": 0, "model": "h", "dets": [{"label": "rifle", "conf": .6, "rect": box}]}] if i % 6 == 0 and i > 12 else []} for i in range(75)]
+    json.dump({"frames": fr}, open("try/in.json", "w")); open("try/gray.bin", "wb").write(bytes(108 * 192 * 75))
+    subprocess.run([prog, "try"], check=True)
+    got = [t.split("POSSIBLE ")[1].split(" //")[0] for f in json.load(open("try/out.json")) for t in f["texts"]]
+    print("weapon:", name, got, "expected", want)
+    assert got == want
+# Size and place: the phone looks 35 degrees down at a desk (a "car" there would be 90 m away: 50 m below the phone), 6 degrees down on a
+# street, or from a tower at many cars.
+from math import cos, radians, sin
+tilt = lambda a: [0, -cos(radians(a)), -sin(radians(a))]
+small = [[.2, .5, .06, .013], [.45, .55, .06, .013], [.7, .6, .06, .013]]
+for name, angle, rects, want in (("bottle cap on the desk", 35, small[:1], 0), ("car on the street", 6, small[:1], 1), ("cars seen from a tower", 35, small, 3)):
+    fr = [{"t": i / 15, "full": True, "dets": [{"label": "car", "conf": .8, "rect": r} for r in rects]} for i in range(30)]
+    json.dump({"gravity": tilt(angle), "frames": fr}, open("try/in.json", "w")); open("try/gray.bin", "wb").write(bytes(108 * 192 * 30))
+    subprocess.run([prog, "try"], check=True)
+    n = len(json.load(open("try/out.json"))[-1]["shown"])
+    print("size:", name, "shown", n, "expected", want)
+    assert n == want

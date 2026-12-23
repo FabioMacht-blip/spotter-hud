@@ -27,7 +27,7 @@ struct SpeedCheck {
         let moved = (north * north + east * east).squareRoot()
         var way = 0.0
         for (a, b) in zip(fixes, fixes.dropFirst()) { way += (a.speed + b.speed) / 2 * (b.time - a.time) }
-        // 40 %: also somebody going around a corner. More than the places jump about by themselves, and no single big jump.
-        return moved > 0.4 * way && moved > 0.7 * max(0, placeError) && moved < 2.5 * way + 5 ? speed : 0
+        // Half: also somebody going around a corner. More than the places jump about by themselves, and no single big jump.
+        return moved > 0.5 * way && moved > 0.8 * max(0, placeError) && moved < 2.5 * way + 5 ? speed : 0
     }
 }

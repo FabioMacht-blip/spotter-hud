@@ -12,7 +12,12 @@ struct SceneCut {
     static let cols = 6, rows = 12
     private static let bw = CameraMotion.w / cols, bh = CameraMotion.h / rows
     /// Where a part may have gone (in points of the small picture), nearest first: what stands still is found at once.
-    private static let nearby: [(x: Int, y: Int)] = (0..<25).map { ($0 % 5 * 2 - 4, $0 / 5 * 2 - 4) }.sorted { $0.0 * $0.0 + $0.1 * $0.1 < $1.0 * $1.0 + $1.1 * $1.1 }
+    private static let nearby: [(x: Int, y: Int)] = {
+        var all: [(x: Int, y: Int)] = []
+        for y in [-4, -2, 0, 2, 4] { for x in [-4, -2, 0, 2, 4] { all.append((x: x, y: y)) } }
+        func far(_ p: (x: Int, y: Int)) -> Int { p.x * p.x + p.y * p.y }
+        return all.sorted { far($0) < far($1) }
+    }()
     /// The last two pictures with the shift that led to them, the newest first, and which parts had no likeness in the picture
     /// one or two before them (nil = nothing to see in them, like clear sky).
     private var past: [(gray: [Float], dx: Double, dy: Double, lost: [[Bool?]])] = []

@@ -90,7 +90,7 @@ final class SecurityEngine {
 
     func process(tracks: [ObjectTracker.Track], detections: [Detection], handDetections: [Detection],
                  looks: [HandLook] = [], time: Double, armed: Bool, zones: [Zone], strict: Bool,
-                 luma: (mean: Double, edge: Double)?) -> (SecurityFrame, [Int: TrackSecurity]) {
+                 luma: (mean: Double, edge: Double)?, bothFinders: Bool = true) -> (SecurityFrame, [Int: TrackSecurity]) {
         var out = SecurityFrame()
         var per: [Int: TrackSecurity] = [:]
         let k = strict ? 1.5 : 1.0
@@ -185,8 +185,10 @@ final class SecurityEngine {
         }
 
         // 4. Objects in hands, with danger level (works handheld too; weapons only as "POSSIBLE")
-        weighLooks(looks.filter { $0.person != HandLook.scene }, people: people, time: time, strict: strict)
-        for look in looks where look.person == HandLook.scene { weighScene(look, people: people, time: time, strict: strict, out: &out) }
+        // Whoever is not shown yet can hold the weapon, too.
+        let anybody = tracks.filter { $0.kind == .person && !$0.rejected && !$0.noPerson && !$0.duplicate && !$0.group && $0.misses <= 5 }
+        weighLooks(looks.filter { $0.person != HandLook.scene }, people: people, anybody: anybody, time: time, strict: strict)
+        for look in looks where look.person == HandLook.scene { weighScene(look, people: people, time: time, strict: strict, both: bothFinders, out: &out) }
         updateHeld(people: people, detections: detections + handDetections, time: time, strict: strict,
                    per: &per, out: &out)
 
@@ -280,7 +282,7 @@ final class SecurityEngine {
     // MARK: held objects
 
     /// Weapons: one entry per independent look, see WeaponEvidence.
-    private func weighLooks(_ looks: [HandLook], people: [ObjectTracker.Track], time: Double, strict: Bool) {
+    private func weighLooks(_ looks: [HandLook], people: [ObjectTracker.Track], anybody: [ObjectTracker.Track], time: Double, strict: Bool) {
         for look in looks {
             guard let p = people.first(where: { $0.id == look.person }) else { continue }
             let body = p.rect.insetBy(dx: -p.rect.width * 0.2, dy: -p.rect.height * 0.05)
@@ -294,7 +296,9 @@ final class SecurityEngine {
                     let i = t.rect.intersection(d.rect)
                     return i.isNull ? 0 : i.width * i.height
                 }
-                if people.contains(where: { $0 !== p && share($0) > share(p) * 1.05 }) { continue }
+                if anybody.contains(where: { $0 !== p && share($0) > share(p) * 1.05 }) { continue }
+                // Mostly next to the person: reins, a branch, something on the table behind.
+                if share(p) < d.rect.width * d.rect.height * 0.25 { continue }
                 best[g] = (d.label, d.conf, d.rect)
             }
             var e = weapons[p.id] ?? WeaponEvidence()
@@ -304,7 +308,9 @@ final class SecurityEngine {
     }
 
     /// Look at the whole scene: firearms only (a knife on a kitchen table is nothing special).
-    private func weighScene(_ look: HandLook, people: [ObjectTracker.Track], time: Double, strict: Bool,
+    /// `both`: two finders are there, and an alarm needs both. On 501 pictures without a firearm the finder that searches by words saw one
+    /// in 0.8 % (columns, tools), the own one agreed with none of them, but with four of five real ones (tools/bench/opinions.py).
+    private func weighScene(_ look: HandLook, people: [ObjectTracker.Track], time: Double, strict: Bool, both: Bool,
                             out: inout SecurityFrame) {
         var found = look.dets.filter { WeaponEvidence.group($0.label) == .firearm && $0.rect.width * $0.rect.height < 0.5 }
             .sorted { $0.conf > $1.conf }
@@ -316,15 +322,16 @@ final class SecurityEngine {
                 found.removeAll { loose[i].matches($0.rect) }
                 loose[i].rect = d.rect
             }
-            loose[i].evidence.look(model: look.model, best: best, time: time, need: need)
+            loose[i].evidence.look(model: look.model, best: best, time: time, need: need, finders: both ? 2 : 1)
         }
-        for d in found where loose.count < 4 {
+        // The own finder learned from close looks at people: it confirms, but starts nothing on its own.
+        for d in found where loose.count < 4 && !(both && look.model == "w") {
             // Firearms at a person are judged with the closer look at that person.
             let c = CGPoint(x: d.rect.midX, y: d.rect.midY)
             if people.contains(where: { $0.rect.contains(c) }) || loose.contains(where: { $0.matches(d.rect) }) { continue }
             looseCounter += 1
             var w = LooseWeapon(id: looseCounter, rect: d.rect)
-            w.evidence.look(model: look.model, best: [.firearm: (d.label, d.conf, d.rect)], time: time, need: need)
+            w.evidence.look(model: look.model, best: [.firearm: (d.label, d.conf, d.rect)], time: time, need: need, finders: both ? 2 : 1)
             loose.append(w)
         }
         loose.removeAll { w in

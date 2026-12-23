@@ -628,7 +628,11 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                 looks.append(HandLook(person: p.id, model: tag, dets: dets))
             }
         }
-        if doSceneLook, let req = sceneReq { looks.append(sceneLook(req, handler: handler)) }
+        if doSceneLook, let req = sceneReq {
+            // At a first sign both finders look at it in turn; an alarm without a person needs both.
+            let own = handRequest != nil && hint && sceneCount % 2 == 0 ? weaponRequest : nil
+            looks.append(sceneLook(own ?? req, model: own != nil || handRequest == nil ? "w" : "h", handler: handler))
+        }
         personDets = personDets.filter { ts - $0.value.time < 1.5 }
         lastHandDets = personDets.values.flatMap { $0.dets }
 
@@ -670,7 +674,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         }
         let (secFrame, perTrack) = security.process(
             tracks: tracker.tracks, detections: all, handDetections: lastHandDets, looks: looks, time: ts,
-            armed: flags.armed, zones: zones, strict: flags.strict, luma: luma)
+            armed: flags.armed, zones: zones, strict: flags.strict, luma: luma, bothFinders: weaponRequest != nil && handRequest != nil)
         for i in snaps.indices {
             if let sec = perTrack[snaps[i].id] { snaps[i].sec = sec }
         }
@@ -803,6 +807,14 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             guard r.width > 0.01, r.height > 0.01 else { continue }
             verifyRequest.regionOfInterest = CGRect(x: r.minX, y: 1 - r.maxY, width: r.width, height: r.height)
             do { try handler.perform([verifyRequest]) } catch { continue }
+            if t.label == "train", let other = usingFast ? accurate?.tile ?? cropRequest : cropRequest {
+                t.trainSeen = secondOpinion(t, by: other, handler: handler, size: size)
+                t.verified = t.trainSeen
+                t.verifyArea = t.area
+                t.verifyTime = lastTS
+                changed = true
+                continue
+            }
             let words = Self.evidence[t.label] ?? []
             var score: Float = 0
             for obs in verifyRequest.results ?? [] where obs.confidence > 0.02 {
@@ -812,11 +824,25 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             // A confident detector result wins over a weak classifier result.
             let ok = score >= 0.08 || (t.meanConf >= 0.75 && score >= 0.02) || t.meanConf >= 0.88
             t.verified = ok
+            t.trainSeen = ok
             t.verifyArea = t.area
             t.verifyTime = lastTS
             changed = true
         }
         return changed
+    }
+
+    /// The other object finder looks at the place from close up. Measured on 368 pictures of houses, churches, desks and landscapes and
+    /// on 53 real trains (tools/bench/opinions.py): it agrees with 96 to 100 % of the real ones and with none of the false ones.
+    private func secondOpinion(_ t: ObjectTracker.Track, by req: VNCoreMLRequest, handler: VNImageRequestHandler, size: CGSize) -> Bool {
+        let w = min(1, max(t.rect.width, t.rect.height) * 1.3)             // same share of width and height: the shape of the model's picture
+        let a = CGRect(x: min(1 - w, max(0, t.rect.midX - w / 2)), y: min(1 - w, max(0, t.rect.midY - w / 2)), width: w, height: w)
+        req.regionOfInterest = CGRect(x: a.minX, y: 1 - a.maxY, width: a.width, height: a.height)
+        guard (try? handler.perform([req])) != nil else { return false }
+        return Self.detections(req.results).contains { d in
+            let r = CGRect(x: a.minX + d.rect.minX * a.width, y: a.minY + d.rect.minY * a.height, width: d.rect.width * a.width, height: d.rect.height * a.height)
+            return d.label == t.label && d.conf >= 0.2 && ObjectTracker.iou(r, t.rect) > 0.4
+        }
     }
 
     /// People count only when Apple's human detector agrees (a hand is not a person).
@@ -1236,10 +1262,10 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     }
 
     /// Whole picture and its middle in turn; at a first sign of a firearm the area around it.
-    private func sceneLook(_ req: VNCoreMLRequest, handler: VNImageRequestHandler) -> HandLook {
+    private func sceneLook(_ req: VNCoreMLRequest, model: String, handler: VNImageRequestHandler) -> HandLook {
         sceneCount += 1
         var area = sceneCount % 2 == 0 ? CGRect(x: 0, y: 0, width: 1, height: 1) : CGRect(x: 0.15, y: 0.2, width: 0.6, height: 0.6)
-        if let r = security.looseSuspect, sceneCount % 3 != 0 {
+        if let r = security.looseSuspect, model == "w" || sceneCount % 3 != 0 {
             let side = min(1, max(0.35, max(r.width, r.height) * 1.8))
             area = CGRect(x: min(1 - side, max(0, r.midX - side / 2)), y: min(1 - side, max(0, r.midY - side / 2)), width: side, height: side)
         }
@@ -1250,7 +1276,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                                    width: d.rect.width * area.width, height: d.rect.height * area.height),
                       label: d.label, conf: d.conf)
         }
-        return HandLook(person: HandLook.scene, model: handRequest != nil ? "h" : "w", dets: dets, area: area)
+        return HandLook(person: HandLook.scene, model: model, dets: dets, area: area)
     }
 
     /// Somebody without a face, skeleton or good close look in the last seconds; the one waiting longest first.

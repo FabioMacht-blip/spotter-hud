@@ -138,6 +138,8 @@ final class ObjectTracker {
         var rejected = false
         /// From before a cut: stays only when the next look at the whole picture finds the same thing at the same place.
         var doubted = false
+        /// Called a train, and the other finder agrees (CameraPipeline.verifyObjects).
+        var trainSeen = false
         /// Only a hand in front of the camera, no person (CameraPipeline.findOwnHands).
         var isHand = false
         /// Close looks in a row that found nobody here (large boxes only: far people are often missed) (plush toy, coat on a hook), and when a face, a
@@ -365,6 +367,7 @@ final class ObjectTracker {
     func needsVerification(time: Double, minWidthPx: Double, minHeightPx: Double,
                            frameWidthPx: Double, frameHeightPx: Double) -> [Track] {
         tracks.filter { t in
+            if t.label == "train", !t.rejected, t.hits >= 3, t.misses == 0 { return !t.trainSeen && time - t.verifyTime > 0.7 }
             guard !t.rejected, t.kind != .person, t.hits >= 3, t.misses == 0,
                   Double(t.rect.width) * frameWidthPx >= minWidthPx,
                   Double(t.rect.height) * frameHeightPx >= minHeightPx else { return false }
@@ -550,7 +553,15 @@ final class ObjectTracker {
     }
 
     private func isOdd(_ t: Track, speed: Double?) -> Bool {
-        Plausibility.implausible(label: t.label, rect: t.rect, conf: Double(t.meanConf),
+        if t.kind == .vehicle, let h = range.impliedHeight(label: t.label, rect: t.rect), h > RangeModel.highest {
+            // From a tower all cars say the same; a single small thing far below the horizon is a toy or a bottle cap.
+            let same = tracks.filter { o in
+                guard o !== t, o.kind == .vehicle, o.misses == 0, let x = range.impliedHeight(label: o.label, rect: o.rect) else { return false }
+                return x > h * 0.6 && x < h * 1.7
+            }
+            if same.count < 2 { return true }
+        }
+        return Plausibility.implausible(label: t.label, rect: t.rect, conf: Double(t.meanConf),
                                  frame: CGSize(width: frameWidthPx, height: frameHeightPx), speed: speed,
                                  horizon: horizon?(Double(t.rect.midX)))
     }
@@ -674,6 +685,8 @@ final class ObjectTracker {
         let k = ObjectTracker.tuning
         let still = t.hits >= 15 && hypot(t.kx.v, t.ky.v) < 0.03
         let keep = Int(still ? max(k.keepStill, k.keepShown) : k.keepShown)
+        // A long house looks like a train to one finder now and then, hardly ever to both.
+        if t.label == "train" && !t.trainSeen { return false }
         guard !t.rejected, !t.noPerson, !t.duplicate, !t.odd, t.hits >= Int(k.minHits) + (night ? 2 : 0),
               t.misses <= (t.published ? (panning > 0.015 ? min(4, keep) : keep) : min(3, keep)),
               Double(t.conf) >= k.recent,

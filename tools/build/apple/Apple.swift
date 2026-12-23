@@ -195,7 +195,7 @@ class VNImageRequestHandler { init(cvPixelBuffer: CVPixelBuffer, orientation: CG
 
 // MARK: Core Location, Core Motion
 struct CLLocationCoordinate2D { var latitude: Double, longitude: Double }
-class CLLocation { var coordinate: CLLocationCoordinate2D { fatalError() }; var horizontalAccuracy: Double { 0 }; var verticalAccuracy: Double { 0 }; var speed: Double { 0 }; var course: Double { 0 }; var altitude: Double { 0 } }
+class CLLocation { var timestamp: Date { Date() }; var speedAccuracy: Double { 0 }; var coordinate: CLLocationCoordinate2D { fatalError() }; var horizontalAccuracy: Double { 0 }; var verticalAccuracy: Double { 0 }; var speed: Double { 0 }; var course: Double { 0 }; var altitude: Double { 0 } }
 class CLHeading { var headingAccuracy: Double { 0 }; var trueHeading: Double { 0 }; var magneticHeading: Double { 0 } }
 let kCLLocationAccuracyBest = 0.0, kCLLocationAccuracyNearestTenMeters = 10.0, kCLDistanceFilterNone = 0.0
 enum CLAuthorizationStatus { case notDetermined, restricted, denied, authorizedAlways, authorizedWhenInUse }
