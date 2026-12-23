@@ -25,7 +25,15 @@ LEAST = (10, 12)              # smaller things (points, width and height) are no
 SHARP = (14, 20)              # the same for the sharp single pictures (1280x720)
 NOTED = 30                    # smaller things in a single picture are counted, but not written down one by one
 LARGE = 40                    # points high in the camera's own picture: from here on a poor camera costs the phone's model little (measured)
-SEEN = .5                     # both big models must be this sure before something counts as "was there"
+SEEN = .5                     # both big models must be this sure before a mistake is written down
+# Nobody has marked what is really there, and in fog or when things are smeared the big models overlook a lot, too. Counting only what both
+# are sure of made the phone's model look far too good. So everything one of them suspects counts with the chance that it is real: offset and
+# weight of each big model (log odds), fitted on one half of 320 photos marked by people and checked on the other (tools/roads/chance.py). Vehicles found, as counted → in truth: photos as they are 82 → 85 of 100 (before: 92), spoiled
+# like fog and motion 66 → 54 (before: 87), small like London 58 → 52 (before: 70). Few people were in the photos, so one set does for both.
+CHANCE = {"sharp": {"car": (-.07, .21, .94), "person": (.94, .72, .80)}, "small": {"car": (.53, .41, 1.05), "person": (.94, .72, .80)}}
+FITS = .4                     # a frame that covers less of the thing than this has not found it
+WHOLE = .6                    # road cameras hang high: a "vehicle" over more of the picture than this is the empty road itself
+FAINT, MAYBE = .1, .2         # suspected from here on (what one model says); shown as "perhaps" from here on (chance)
 BIG = 640                     # these pictures have 352x288 points; looking at 960 finds no more, at 1536 far less (measured on 320 labelled ones)
 # From ios/SpotterHUD/ObjectTracker.swift: how sure the model must be to begin a track, and on average before it is shown.
 START = {"car": .3, "truck": .38, "bus": .42, "motorcycle": .33, "bicycle": .33, "train": .7, "person": .3}
@@ -92,6 +100,39 @@ def there(judges, W, H, least=LEAST):
     return out
 
 
+def evidence(judges, W, H, least, most=1.):
+    """Everything a big model suspects, once each: [(sort, label, box, [log odds of each model])]. What most agree on comes first."""
+    pool = [(w.sort_of(l), l, box) for j in judges for l, c, box in j if c >= FAINT and w.sort_of(l) and box[2] * W >= least[0] and box[3] * H >= least[1]
+            and box[2] * box[3] <= most]
+    say = lambda sort, box: [w.odds(max((c for l, c, b in j if w.sort_of(l) == sort and w.overlap(b, box) >= .5), default=0.)) for j in judges]
+    out = []
+    for sort, label, box, o in sorted(((*x, say(x[0], x[2])) for x in pool), key=lambda x: -sum(x[3])):
+        if not any(s == sort and (w.overlap(box, b) >= .5 or w.inside(box, b) > .8 or w.inside(b, box) > .8) for s, _, b, _ in out):
+            out.append((sort, label, box, o))
+    return out
+
+
+def suspects(judges, W, H, least=LEAST, kind="small"):
+    """[(sort, label, box, the chance that it is really there)]"""
+    out = []
+    for sort, label, box, o in evidence(judges, W, H, least, WHOLE):
+        a, b, c = CHANCE[kind]["person" if sort == "person" else "car"]
+        out.append((sort, label, box, 1 / (1 + math.exp(-(a + b * o[0] + c * o[-1])))))
+    return out
+
+
+def judge(judges, shown, W, H, sums, big, least=LEAST, kind="small"):
+    """Counts one picture (sums and big: None = not yet) and returns what the phone does not show although it is, or may be, there."""
+    lost = []
+    for sort, label, box, chance in suspects(judges, W, H, least, kind):
+        ok = any(w.sort_of(i["label"]) == sort and w.overlap(i["box"], box) >= FITS for i in shown)
+        if sums:
+            count(sums, big, sort, box[3] * H, ok, chance)
+        if not ok and chance >= MAYBE:
+            lost.append({"label": label, "box": [round(v, 4) for v in box], "sure": chance >= .5})
+    return lost
+
+
 def read(video: bytes) -> tuple[list, float]:
     """FPS pictures per second of the clip and how long it is. The file is gone before anybody looks at them."""
     import cv2
@@ -122,15 +163,28 @@ def still(missed, shown):
     return [m for m in missed if not any(w.sort_of(i["label"]) == w.sort_of(m["label"]) and w.touch(i["box"], m["box"]) for i in shown)]
 
 
+def between(before, after, share):
+    """The big models look at every second picture only. For the one in between: what both looks have, halfway from one place to the other.
+    Without this a frame hangs behind a driving car."""
+    out, left = [], list(after)
+    for m in before:
+        near = max((a for a in left if w.sort_of(a["label"]) == w.sort_of(m["label"])), default=None,
+                   key=lambda a: -math.dist([a["box"][i] + a["box"][i + 2] / 2 for i in (0, 1)], [m["box"][i] + m["box"][i + 2] / 2 for i in (0, 1)]))
+        if near and all(abs(near["box"][i] + near["box"][i + 2] / 2 - m["box"][i] - m["box"][i + 2] / 2) < 1.2 * max(near["box"][i + 2], m["box"][i + 2]) for i in (0, 1)):
+            left.remove(near)
+            out.append({**m, "box": [round(a + (b - a) * share, 4) for a, b in zip(m["box"], near["box"])]})
+    return out
+
+
 def tally():
     return {"vehicle": [0, 0], "person": [0, 0]}
 
 
-def count(sums, big, sort, high, ok):
-    """[was there, the phone had it]; big: only what is large enough to be seen well."""
+def count(sums, big, sort, high, ok, chance=1):
+    """[was there, the phone had it]; big: only what is large enough to be seen well. A thing with a chance of 0.3 counts as 0.3 things."""
     for s in (sums, big) if high >= LARGE else (sums,):
-        s["person" if sort == "person" else "vehicle"][0] += 1
-        s["person" if sort == "person" else "vehicle"][1] += ok
+        v = s["person" if sort == "person" else "vehicle"]
+        v[0], v[1] = round(v[0] + chance, 3), round(v[1] + chance * ok, 3)
 
 
 def facts(pic, box, real):
@@ -175,22 +229,18 @@ def glance(finds):
 
 
 def stills(eyes, small, pics, strict):
-    """Sharp single pictures, each from another camera. Only what both big models are sure of is noted as missed: there is no second look."""
+    """Sharp single pictures, each from another camera. Only what both big models are sure of is written down as missed: there is no second look."""
     frames, found = [], []
     for n, pic in enumerate(pics):
         if pic is None or not 1.6 < pic.shape[1] / pic.shape[0] < 1.9 or not 900 <= pic.shape[1] <= 1920 or nothing_to_see(pic):
             continue
         H, W = pic.shape[:2]
         shown, judges = glance(eyes._run(small, pic, 1024, .1)), eyes.look(pic)
-        real, sums, big, missed = there(judges, W, H, SHARP), tally(), tally(), []
-        for sort, label, box in real:
-            ok = any(w.sort_of(i["label"]) == sort and w.touch(i["box"], box) for i in shown)
-            count(sums, big, sort, box[3] * H, ok)
-            if not ok:
-                missed.append({"label": label, "box": [round(v, 4) for v in box]})
+        real, sums, big = there(judges, W, H, SHARP), tally(), tally()
+        missed = judge(judges, shown, W, H, sums, big, SHARP, "sharp")
         for d in w.compare(shown, judges, W, H, True, SHARP):
             sure = 1 / (1 + math.exp(-d["odds"] / 2))
-            if d["box"][3] * H >= NOTED and sure >= .7 + .1 * strict.get(d["kind"], 0) and (d["kind"] == "false" or d["kind"] in ("missed", "mixup") and any(w.overlap(d["box"], m["box"]) >= .5 for m in missed)):
+            if d["box"][3] * H >= NOTED and sure >= .7 + .1 * strict.get(d["kind"], 0) and (d["kind"] == "false" or d["kind"] in ("missed", "mixup") and any(w.overlap(d["box"], b) >= .5 for _, _, b in real)):
                 found.append({k: d[k] for k in ("kind", "label", "was")} | {"conf": round(sure, 2), "seconds": None, "at": len(frames)} | facts(pic, d["box"], real))
         frames.append({"n": n, "jpeg": masked(eyes, pic, [judges], shown), "missed": missed, "shown": boxes(shown), "sums": sums, "big": big, "size": [W, H],
                        "light": round(float(pic.mean()) / 255, 2)})
@@ -210,25 +260,20 @@ def study(eyes, small, pics, t0, strict):
             continue
         judges = eyes.look(pic, BIG)
         real = there(judges, W, H)
-        missed = []
-        for sort, label, box in real:
-            ok = any(w.sort_of(i["label"]) == sort and w.touch(i["box"], box) for i in shown[-1])
-            if n >= FPS:                    # in the first second even the phone could not show anything yet
-                count(sums, big, sort, box[3] * H, ok)
-            if not ok:
-                missed.append({"label": label, "box": [round(v, 4) for v in box]})
+        missed = judge(judges, shown[-1], W, H, sums if n >= FPS else None, big)            # in the first second even the phone could not show anything yet
         looks.append((n, judges, missed))
         if n >= FPS:
-            # "Missed" is only noted where both big models are sure, so the list says the same as the dashed frames in the picture.
-            doubts = [d for d in w.compare(shown[-1], judges, W, H, True, LEAST) if d["kind"] not in ("missed", "mixup") or any(w.overlap(d["box"], m["box"]) >= .5 for m in missed)]
+            doubts = [d for d in w.compare(shown[-1], judges, W, H, True, LEAST) if d["kind"] not in ("missed", "mixup") or any(w.overlap(d["box"], b) >= .5 for _, _, b in real)]
             for f in memory.look(doubts, t, strict, shown[-1], w.backed(shown[-1], judges)):
                 f.pop("late")
-                found.append({**f, "at": n, **facts(pic, f["box"], real)})
-    frames = []
+                found.append({**f, "at": n - FPS, **facts(pic, f["box"], real)})
+    frames, lost = [], {k: m for k, _, m in looks}
     for n, pic in enumerate(pics):
+        if n < FPS:                         # nothing could be framed yet, that would look like cars nobody has seen
+            continue
         near = [j for k, j, _ in looks if abs(k - n) <= EVERY]          # the looks before and after: nobody slips through in between
-        frames.append({"jpeg": masked(eyes, pic, near, shown[n]), "missed": still(next(m for k, _, m in reversed(looks) if k <= n), shown[n]) if n >= FPS else [],
-                       "shown": boxes(shown[n])})
+        gone = lost[n] if n in lost else between(lost[n - n % EVERY], lost.get(n - n % EVERY + EVERY, []), n % EVERY / EVERY)
+        frames.append({"jpeg": masked(eyes, pic, near, shown[n]), "missed": still(gone, shown[n]), "shown": boxes(shown[n])})
     light = sum(float(cv2.cvtColor(p, cv2.COLOR_BGR2GRAY).mean()) for p in pics) / len(pics) / 255
     return {"frames": frames, "fps": FPS, "size": [W, H], "found": found, "sums": sums, "big": big, "light": round(light, 2)}
 

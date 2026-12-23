@@ -3,6 +3,7 @@ import json
 import logging
 import sys
 import tempfile
+import threading
 import time
 import types
 from pathlib import Path
@@ -73,6 +74,39 @@ sums, big = eyes.tally(), eyes.tally()
 eyes.count(sums, big, "car", 30, True)
 eyes.count(sums, big, "car", 90, False)
 check("small and large are counted apart", (sums["vehicle"], big["vehicle"]), ([2, 1], [1, 0]))
+
+# nobody knows the truth: what the big models suspect counts with its chance
+eyes.CHANCE = {k: {s: (0., .5, .5) for s in ("car", "person")} for k in ("sharp", "small")}
+sus = lambda *judges: [(s, round(p, 2)) for s, _, _, p in eyes.suspects(list(judges), 352, 288)]
+check("both are sure: nearly a whole car", sus([car(.1, .95)], [car(.11, .95)]), [("car", .95)])
+check("one is sure, the other sees nothing", sus([car(.1, .9)], []), [("car", .34)])
+check("two cars are two, parts of one are not", len(sus([car(.1), car(.6), ("car", .5, (.12, .42, .08, .08))], [car(.1)])), 2)
+check("too small or too unsure", sus([("car", .9, (.1, .1, .02, .02)), car(.1, .05)], []), [])
+sums, big = eyes.tally(), eyes.tally()
+check("the empty road is no vehicle and hides none", len(sus([("train", .9, (0., 0., .96, 1.)), car(.1, .8)], [("train", .9, (0., 0., .96, 1.))])), 1)
+lost = eyes.judge([[car(.1, .95), car(.6, .9)], [car(.1, .95)]], [], 352, 288, sums, big)
+check("counted with the chance, and nothing found", (sums["vehicle"], [m["sure"] for m in lost]), ([1.292, 0], [True, False]))
+eyes.judge([[car(.1, .95)], [car(.1, .95)]], [{"label": "truck", "box": (.1, .4, .2, .2)}], 352, 288, sums, big)
+check("found by the phone", sums["vehicle"], [2.242, .95])
+
+m = lambda x, l="car": {"label": l, "box": [x, .4, .2, .2], "sure": True}
+check("halfway between two looks", [i["box"][0] for i in eyes.between([m(.1)], [m(.2), m(.8)], .5)], [.15])
+check("gone in the next look: no frame that stays behind", eyes.between([m(.1)], [m(.9)], .5) + eyes.between([m(.1)], [m(.1, "person")], .5), [])
+
+
+class Seen:                             # a car drives to the right; the big models see it, the phone's model does not
+    plates, n = None, -1
+    def _run(self, *a): self.n += 1; return []
+    def look(self, pic, size=None): return [[car(.1 + .02 * self.n, .95)]] * 2
+
+
+import numpy as np
+sys.modules.setdefault("cv2", types.SimpleNamespace(cvtColor=lambda p, how: p[..., 0], COLOR_BGR2GRAY=0, Laplacian=lambda g, how: g.astype(float), CV_32F=0,      # a stand-in, if it is not there
+                                                    IMWRITE_JPEG_QUALITY=1, imencode=lambda kind, p, how: (True, np.zeros(4, np.uint8))))
+film = eyes.study(Seen(), None, [np.full((288, 352, 3), 90, np.uint8)] * 20, 1000., {})
+check("the first second is not shown, nothing can be framed there yet", len(film["frames"]), 20 - eyes.FPS)
+check("the frame drives along with the car", [round(f["missed"][0]["box"][0], 2) for f in film["frames"][:4]], [.2, .22, .24, .26])
+check("the mistake is written down once and leads to its picture", ([f["kind"] for f in film["found"]], 0 <= film["found"][0]["at"] < 15), (["missed"], True))
 
 missed = [{"label": "car", "box": [.1, .4, .2, .2]}]
 check("found since the last look: not missed any more", eyes.still(missed, [{"label": "truck", "box": [.11, .4, .2, .2]}]), [])
@@ -166,6 +200,11 @@ check("answers here do not change the watchdog of the phone", (db.verdicts(), db
 
 Net.code = 401; r, _ = room("b"); r.set_key(SECRET); r.set(True)
 check("a refused key stops it with a clear word", until(lambda: r.state == "error") and "Schlüssel" in r.error and not r.on and not r.info()["key"])
+roads.KEY.write_text(SECRET)
+with open(roads.KEY) as f:                                                  # somebody is reading the file: Windows does not let it be deleted
+    threading.Timer(.2, f.close).start()
+    roads.forget()
+check("the key can be deleted although somebody reads it", roads.KEY.exists(), False)
 Net.code = 0; r, _ = room("c"); r.set_key(SECRET); r.set(True)
 check("no network: it waits", until(lambda: r.state == "offline") and r.on); r.set(False)
 Net.code = 200; roads.training = lambda: True; Net.asked.clear(); r, _ = room("d"); r.set_key(SECRET); r.set(True)
@@ -191,8 +230,9 @@ rows = db.roads(0, 9e9)
 one = next(x for x in rows if x.get("src") == "london")
 s = {x["src"]: x["all"] for x in roads.summary([x for x in rows if x["src"] == "finland"][:2] + [one])["sources"]}
 check("counted apart, by source and by size", (s["london"]["vehicle"], s["london"]["large"], s["london"]["small"], s["finland"]["vehicle"], s["finland"]["clips"]), ([7, 10], [4, 4], [3, 6], [1, 2], 3))
-old = [{"t": time.time(), "sums": {"vehicle": [5, 4], "person": [0, 0]}, "light": .3, "found": 0}]
-check("rows from before Finland still count", [(x["src"], x["all"]["vehicle"], x["all"]["large"]) for x in roads.summary(old)["sources"]], [("london", [4, 5], [0, 0])])
+old = {"t": time.time(), "sums": {"vehicle": [5, 4], "person": [0, 0]}, "light": .3, "found": 0}
+check("rows of the first, too friendly way of counting do not spoil the shares", ([(x["all"]["vehicle"], x["all"]["clips"]) for x in roads.summary([old, one])["sources"]], roads.summary([old])["sources"], roads.summary([old])["today"]["clips"]),
+      ([([7, 10], 2)], [], 1))
 check("the key never goes to Finland", [u for u, p in Net.asked if p and u != roads.LIST] + [h for _, h in Net.told if h and SECRET in str(h)], [])
 Net.code = 401; r, db = room("g", "london finland"); r.set_key(SECRET); r.set(True)
 check("a refused key: Finland goes on alone", until(lambda: r.n == 0 and "Schlüssel" in r.error, 2) and (r.skip() or until(lambda: r.n >= 1)) and r.on and r.info()["active"] == ["finland"]); r.set(False)

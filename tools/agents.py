@@ -197,14 +197,14 @@ def streets(data, width, tick):
     on = live.get("on") and live.get("state") in ("watch", "load") and time.time() - live.get("t", 0) < 200
     text = f"prüft {live.get('place') or 'die erste Kamera'}" if on else live.get("why") or "startet gleich" if live.get("on") else live.get("error") or "ausgeschaltet (Leitstelle → Teststraßen)"
     def share(src):
-        mine = [r["sums"]["vehicle"] for r in today if r.get("src", "london") == src]
+        mine = [r["sums"]["vehicle"] for r in today if r.get("src", "london") == src and r.get("how") == 2]       # HOW in server/roads.py
         there = sum(v[0] for v in mine)
-        return f"{100 * sum(v[1] for v in mine) / there:.0f} %" if there else "-"
+        return f"{100 * sum(v[1] for v in mine) / there:.0f} %" if there >= 1 else "-"
 
     out = [Text("testet an Kameras in London und Finnland", style=DIM, no_wrap=True, overflow="ellipsis"), Text(text, style=INK, no_wrap=True, overflow="ellipsis"),
            Text("".join("━" if (i - tick) % 9 < 3 else "─" for i in range(max(6, width - 5))) if on else "─" * max(6, width - 5), style=GREEN if on else "grey27"),
            Text.assemble(("Heute ", DIM), (f"{sum(r.get('n', 1) for r in today)} Bilder/Clips", f"bold {GOLD}"), (f", {sum(r['found'] for r in today)} Fehler notiert", DIM), no_wrap=True, overflow="ellipsis"),
-           Text(f"Fahrzeuge: London {share('london')}, Finnland {share('finland')}" if today else "Heute noch nichts geprüft", style=DIM, no_wrap=True, overflow="ellipsis")]
+           Text(f"Fahrzeuge etwa: London {share('london')}, Finnland {share('finland')}" if today else "Heute noch nichts geprüft", style=DIM, no_wrap=True, overflow="ellipsis")]
     return card("TESTSTRASSEN", "work" if on else "fail" if live.get("state") == "error" else "wait", out, tick, 8)
 
 

@@ -8,6 +8,8 @@ through the phone's fast model and, as a second opinion, through the two big mod
 - They are counted apart: what the phone's model misses in London is often the camera's fault, in Finland hardly ever.
 - Clips and pictures are only looked at, never collected: the newest ones stay in memory until the next, with people and plates masked; what
   is kept are numbers and text. Nobody is followed from one camera to another.
+- Nobody has counted what is really there. What the big models suspect counts with the chance that it is real (roads_eyes.py, CHANCE); what
+  they overlook, too, counts for nobody, so the shares are still a little too good, most of all in fog.
 - It is a test, no training: nobody has marked what is really in these pictures, and a model must not learn from its own opinion.
 - It rests while a training runs, while the watchdog looks at the phone's picture, and at night.
 """
@@ -44,6 +46,7 @@ EVERY = 60                                  # seconds from one clip to the next:
 LIST_AGE, OLD = 3600, 30 * 60               # the list is fetched once an hour; older clips are not "now"
 BIGGEST = 6_000_000
 NIGHT = (22, 7)                             # the PC stands in a home
+HOW = 2                                     # the way of counting; rows of an older way would spoil the shares, so they are left out of them
 NAMES = {"london": "London", "finland": "Finnland"}
 SOURCE = {"london": {"text": "Powered by TfL Open Data. Contains OS data © Crown copyright and database rights 2016 and Geomni UK Map data © and database rights 2019.",
                      "url": "https://tfl.gov.uk/corporate/terms-and-conditions/transport-data-service"},
@@ -295,7 +298,7 @@ class Roads:
                             self.turn = active.index(src) + 1
                 except Refused:
                     self.error = "TfL nimmt den Schlüssel nicht an. Bitte prüfe ihn und gib ihn neu ein."
-                    KEY.unlink(missing_ok=True)         # the control room asks for a new one
+                    forget()                            # the control room asks for a new one
                     self.clips.pop("london", None)
                     pause = 2
                     if not self.active:                 # without London, Finland goes on alone
@@ -337,7 +340,7 @@ class Roads:
         rows = [self.db.add_mistake(SESSION + cam(f)["id"], t, {**f, "place": cam(f)["place"], "src": src}, None) for f in a["found"]]
         for r in rows:
             log.info("TESTSTRASSE %s: %s", r["place"], watch.sentence(r))
-        row = lambda sums, big, light, n, found: {"src": src, "n": n, "sums": sums, "big": big, "light": light, "found": found, "model": model().name}
+        row = lambda sums, big, light, n, found: {"src": src, "how": HOW, "n": n, "sums": sums, "big": big, "light": light, "found": found, "model": model().name}
         if still:
             by, at = {}, [f["at"] for f in a["found"]]
             for k, f in enumerate(frames):
@@ -364,14 +367,24 @@ class Roads:
         return report(self.db.roads(a, b), self.db.mistakes(a, b, 5000, road=True))
 
 
+def forget():
+    """Deletes the key. Windows refuses that for a moment while somebody reads the file, and the control room reads it every second."""
+    for _ in range(40):
+        try:
+            return KEY.unlink(missing_ok=True)
+        except PermissionError:
+            time.sleep(.05)
+    log.warning("street test: the key could not be deleted")
+
+
 def add(sums) -> dict:
     """[was there, the phone had it] of several pictures together."""
     sums = list(sums)
-    return {k: [sum(s[k][i] for s in sums) for i in (0, 1)] for k in ("vehicle", "person")}
+    return {k: [round(sum(s[k][i] for s in sums), 2) for i in (0, 1)] for k in ("vehicle", "person")}
 
 
 def share(rows: list[dict], kind: str, field="sums") -> list[int]:
-    """[found by the phone's model, seen by both big models]."""
+    """[found by the phone's model, probably there]."""
     return add(r[field] for r in rows)[kind][::-1]
 
 
@@ -381,9 +394,9 @@ def summary(rows: list[dict]) -> dict:
     today = f"{datetime.now():%Y-%m-%d}"
 
     def part(rs):
-        sized = [r for r in rs if "big" in r]                   # the first clips were counted without the size
-        big, every = share(sized, "vehicle", "big"), share(sized, "vehicle")
-        return {"vehicle": share(rs, "vehicle"), "person": share(rs, "person"), "large": big, "small": [a - b for a, b in zip(every, big)],
+        new = [r for r in rs if r.get("how") == HOW]
+        big, every = share(new, "vehicle", "big"), share(new, "vehicle")
+        return {"vehicle": every, "person": share(new, "person"), "large": big, "small": [round(a - b, 2) for a, b in zip(every, big)],
                 "clips": sum(r.get("n", 1) for r in rs), "found": sum(r["found"] for r in rs)}
 
     out = {"today": part([r for r in rows if day(r) == today]), "sources": []}
@@ -392,7 +405,7 @@ def summary(rows: list[dict]) -> dict:
         for r in mine:
             days.setdefault(day(r), []).append(r)
             lights.setdefault(watch.light(r), []).append(r)
-        if mine:
+        if any(r.get("how") == HOW for r in mine):
             out["sources"].append({"src": src, "name": name, "today": part(days.get(today, [])), "all": part(mine),
                                    "days": [{"day": d, **part(rs)} for d, rs in sorted(days.items())][-14:],
                                    "light": [{"light": k, **part(lights[k])} for k in ("hell", "dämmrig", "dunkel") if k in lights]})
@@ -403,10 +416,11 @@ def report(rows: list[dict], mistakes: list[dict]) -> str:
     """The part of the street test in the report on mistakes."""
     if not rows:
         return ""
-    p = lambda v: f"{100 * v[0] / v[1]:.0f} % von {v[1]}" if v[1] else "-"
+    p = lambda v: f"{100 * v[0] / v[1]:.0f} % von {v[1]:.0f}" if v[1] >= .5 else "-"
     line = lambda name, d: f"| {name} | {d['clips']} | {p(d['large'])} | {p(d['small'])} | {p(d['vehicle'])} | {p(d['person'])} | {d['found']} |"
     out = ["", "# Teststraßen (öffentliche Verkehrskameras), letzte 7 Tage", "",
-           "Anteil der Fahrzeuge und Personen, die das schnelle Modell des iPhones gefunden hat, gemessen an dem, was beide großen Modelle sicher sahen.",
+           "Geschätzter Anteil der Fahrzeuge und Personen, die das schnelle Modell des iPhones gefunden hat. Was die beiden großen Modelle vermuten, zählt mit der Wahrscheinlichkeit, dass es stimmt.",
+           "Was auch sie übersehen, fehlt in der Rechnung: In Wirklichkeit ist der Anteil eher noch kleiner, vor allem bei Nebel und Bewegung.",
            "Große Fahrzeuge sind im Kamerabild mindestens 40 Punkte hoch: Was dort fehlt, liegt eher am Modell, bei den kleinen in London eher an der Kamera.",
            "Nur ein Test: nicht zum Trainieren verwenden, niemand hat eingetragen, was wirklich zu sehen ist."]
     for s in summary(rows)["sources"]:

@@ -520,7 +520,7 @@ async function loadRoads() {
   S.road = r.info;
   drawRoads();
   const t = r.today;
-  $("roadFigures").replaceChildren(...(t.clips ? [...r.sources.filter(s => s.today.clips).map(s => [rate(s.today.vehicle), `der Fahrzeuge heute in ${s.name} erkannt`]),
+  $("roadFigures").replaceChildren(...(t.clips ? [...r.sources.filter(s => s.today.clips).map(s => [rate(s.today.vehicle), `der Fahrzeuge heute in ${s.name} erkannt (geschätzt)`]),
     [num(t.clips), "Clips und Bilder heute geprüft"], [num(t.found), "Fehler heute notiert"]].map(([v, n]) => h("div", {}, h("b", {}, v), h("span", {}, n))) : []));
   roadSums = r.sources;
   drawRoadSums();
@@ -543,11 +543,12 @@ function roadCam(src) {
     toast(`${ROAD_NAMES[src]}: Die nächste Kamera kommt gleich`);
   })}, "Nächste Kamera");
   const wait = h("p", {className: "empty"}, h("b", {}, ROAD_NAMES[src]), "Die ersten Bilder kommen gleich.");
-  const now = h("section", {className: "panel"}, place, screen, h("div", {className: "legendRow"}, h("span", {}, h("i", {className: "key found"}), "vom schnellen Modell erkannt"), h("span", {}, h("i", {className: "key lost"}), "übersehen")),
+  const now = h("section", {className: "panel"}, place, screen, h("div", {className: "legendRow"}, h("span", {}, h("i", {className: "key found"}), "vom schnellen Modell erkannt"), h("span", {}, h("i", {className: "key lost"}), "übersehen"),
+      h("span", {}, h("i", {className: "key maybe"}), "vielleicht übersehen")),
     h("div", {className: "actions"}, play, next), source);
   const facts = h("section", {className: "panel"}, h("h2", {}, still ? "In diesen Bildern" : "In diesem Clip"), sums, found);
   c.el = h("div", {className: "roadCam"}, h("section", {className: "panel"}, wait), now, facts);
-  const said = ([seen, hit]) => seen ? `${num(hit)} von ${num(seen)} ${still ? "" : "Mal "}erkannt` : "keine zu sehen";
+  const said = ([seen, hit]) => seen >= .5 ? `etwa ${num(hit)} von ${num(seen)} ${still ? "" : "Mal "}erkannt` : "keine zu sehen";
   c.set = clip => {
     c.road = clip;
     c.at = 0;
@@ -567,7 +568,7 @@ function roadCam(src) {
     })}, text);
     found.replaceChildren(...(road.found.length ? road.found.map(m => roadRow(m, (still ? m.place + " · " : "") + mistakeFacts(m), h("div", {className: "actions"},
       h("button", {onclick: () => { c.at = m.at; c.paused = true; c.frame(); screen.scrollIntoView({block: "nearest"}); }}, "Zeigen"), answer(m, "right", "Stimmt"), answer(m, "wrong", "Stimmt nicht"))))
-      : [h("p", {className: "empty"}, h("b", {}, "Nichts auszusetzen"), still ? "Hier hat das schnelle Modell nichts übersehen, was beide großen sicher sehen." : "In diesem Clip hat das schnelle Modell nichts länger übersehen.")]));
+      : [h("p", {className: "empty"}, h("b", {}, "Kein sicherer Fehler"), "Hier stehen nur Fehler, bei denen beide großen Modelle sicher sind" + (still ? "" : " und die länger dauern") + ". Rahmen, die nur wahrscheinlich stimmen, siehst du im Bild, und sie zählen oben mit.")]));
     c.frame();
   };
   c.frame = () => {
@@ -587,7 +588,7 @@ function roadCam(src) {
       b.firstChild.hidden = w < .07;                    // far away: the frame alone says enough
     };
     for (const i of f.shown) put(`${road.n}-${still ? c.at : ""}-${i.id}`, "box " + i.kind, i.box, label(i.label));
-    f.missed.forEach((m, k) => put("miss" + k, "miss", m.box, label(m.label) + " übersehen"));
+    f.missed.forEach((m, k) => put("miss" + k, m.sure ? "miss" : "miss maybe", m.box, label(m.label) + (m.sure ? " übersehen" : "?")));
     for (const id of Object.keys(boxes)) if (!seen.has(id)) { boxes[id].remove(); delete boxes[id]; }
   };
   c.step = () => {

@@ -158,7 +158,16 @@ Jede Minute prüft der PC Bilder von öffentlichen Straßenkameras. Das schnelle
 - **Datenschutz:** Gespeichert werden nur Zahlen und Text. Zum Öffnen liegt ein Clip kurz als Zwischendatei auf der Festplatte und wird sofort gelöscht, die Einzelbilder bleiben im Arbeitsspeicher. Dort bleiben die neuesten Bilder bis zu den nächsten, Personen und Kennzeichen, die eines der Modelle findet, sind darin verpixelt. Niemand wird über mehrere Kameras verfolgt. Der Schlüssel von TfL liegt in `server/data/tfl_key.txt` und geht nur an TfL. Finnland erfährt den Namen des Programms, sonst nichts über dich außer deiner Internetadresse, wie bei jedem Seitenaufruf.
 - **Nur ein Test, kein Training:** Niemand hat eingetragen, was auf diesen Bildern wirklich zu sehen ist. Ein Modell, das daraus lernt, lernt seine eigenen Fehler.
 - **Pausen:** solange ein Training läuft, solange der Wächter das Livebild prüft, und von 22 bis 7 Uhr. Ein Durchgang kostet eine RX 6600 etwa 5 bis 14 Sekunden Rechenzeit.
-- **Wie gut die Prüfer sind:** auf denselben 320 Fotos, auf 352 × 288 Punkte verkleinert, stimmten 361 von 372 Fahrzeugen ab 40 Punkten Höhe, die beide großen Modelle sicher sahen, und 59 von 65 Personen. Das waren normale Fotos; bei Nacht, Nebel und Regen ist es vermutlich schlechter. Die Prozentwerte zeigen deshalb vor allem, ob es besser oder schlechter wird.
+- **Die Zahlen sind geschätzt:** Niemand zählt nach, und bei Nebel und Bewegung übersehen auch die großen Modelle viel. Deshalb zählt alles, was eines von ihnen vermutet, mit der Wahrscheinlichkeit, dass es stimmt (`tools/roads/chance.py`, eingestellt auf der einen Hälfte von 320 Fotos mit Angaben von Menschen, geprüft auf der anderen). Bis zum 23. Dezember 2026 zählte nur, was beide sicher sahen, das war viel zu freundlich:
+
+  | Vom iPhone-Modell gefundene Fahrzeuge | wirklich | früher angezeigt | jetzt angezeigt |
+  |---|---|---|---|
+  | Fotos, wie sie sind | 85 % | 92 % | 82 % |
+  | dieselben Fotos mit Nebel, Bewegung, Unschärfe | 54 % | 87 % | 66 % |
+  | klein und gestaucht wie in London | 52 % | 70 % | 58 % |
+
+  Gegenprobe an 39 finnischen Bildern, Fahrzeug für Fahrzeug von der KI Claude am Bild abgeglichen: Das iPhone-Modell fand 21 von 37 Fahrzeugen, die mindestens 20 Punkte breit sind (57 %), angezeigt würden 64 %. Die Anzeige ist also weiterhin etwas zu freundlich, bei schlechtem Wetter am meisten, und was weit weg und winzig ist, zählt sie kaum mit. Für Personen gab es nur wenige Fotos.
+- **Rahmen:** grün hat das iPhone-Modell gefunden, orange gestrichelt hat es wahrscheinlich übersehen, fein gepunktet ist nur eine Vermutung.
 - **Prüfen:** `python tools/roads/cases.py` testet Ablauf, Pausen, beide Quellen und den Umgang mit dem Schlüssel ohne Netz und ohne Grafikkarte.
 
 ### Anzeige der Agenten
