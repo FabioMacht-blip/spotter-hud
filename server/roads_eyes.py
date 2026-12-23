@@ -23,6 +23,7 @@ FPS, EVERY = 5, 2             # pictures per second for the phone's model; the b
 SHORTEST = 3.0                # seconds; shorter ones are only a notice
 LEAST = (10, 12)              # smaller things (points, width and height) are not held against the phone
 SHARP = (14, 20)              # the same for the sharp single pictures (1280x720)
+NOTED = 30                    # smaller things in a single picture are counted, but not written down one by one
 LARGE = 40                    # points high in the camera's own picture: from here on a poor camera costs the phone's model little (measured)
 SEEN = .5                     # both big models must be this sure before something counts as "was there"
 BIG = 640                     # these pictures have 352x288 points; looking at 960 finds no more, at 1536 far less (measured on 320 labelled ones)
@@ -189,7 +190,7 @@ def stills(eyes, small, pics, strict):
                 missed.append({"label": label, "box": [round(v, 4) for v in box]})
         for d in w.compare(shown, judges, W, H, True, SHARP):
             sure = 1 / (1 + math.exp(-d["odds"] / 2))
-            if sure >= .7 + .1 * strict.get(d["kind"], 0) and (d["kind"] == "false" or d["kind"] in ("missed", "mixup") and any(w.overlap(d["box"], m["box"]) >= .5 for m in missed)):
+            if d["box"][3] * H >= NOTED and sure >= .7 + .1 * strict.get(d["kind"], 0) and (d["kind"] == "false" or d["kind"] in ("missed", "mixup") and any(w.overlap(d["box"], m["box"]) >= .5 for m in missed)):
                 found.append({k: d[k] for k in ("kind", "label", "was")} | {"conf": round(sure, 2), "seconds": None, "at": len(frames)} | facts(pic, d["box"], real))
         frames.append({"n": n, "jpeg": masked(eyes, pic, [judges], shown), "missed": missed, "shown": boxes(shown), "sums": sums, "big": big, "size": [W, H],
                        "light": round(float(pic.mean()) / 255, 2)})

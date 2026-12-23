@@ -159,7 +159,7 @@ check("numbers in the database", (db.roads(0, 9e9)[0]["sums"]["vehicle"], len(db
 check("the clip itself is not", b"jpeg" in (config.DATA / "a.db").read_bytes(), False)
 check("the key goes to TfL's list only", [p for u, p in Net.asked if u != roads.LIST and p], [])
 r.skip(); check("the next camera on demand", until(lambda: r.n == 2))
-r.set(False); check("off is off, and the pictures are gone", until(lambda: not r.thread.is_alive()) and r.clip is None)
+r.set(False); check("off is off, and the pictures are gone", until(lambda: not r.thread.is_alive()) and r.clips == {})
 check("the report has a part of its own", "70 % von 20" in r.report(0, 9e9) and "100 % von 8" in r.report(0, 9e9) and "nicht zum Trainieren" in r.report(0, 9e9))
 db.judge_mistake(db.mistakes(0, 9e9, road=True)[0]["id"], "wrong")
 check("answers here do not change the watchdog of the phone", (db.verdicts(), db.verdicts(road=True)), ([], [("missed", 0, 1)]))
@@ -179,9 +179,12 @@ check("Finland needs no key", until(lambda: r.n == 1) and r.info()["active"] == 
 check("twenty pictures from Finland's own address, with the program's name", (sum(u.startswith(roads.VIEWS + "C01503") for u, _ in Net.told), [h for u, h in Net.told if h != roads.NAMED]), (roads.BATCH, []))
 rows = db.roads(0, 9e9)
 check("one row for each sort of light", sorted((x["light"], x["n"], x["found"]) for x in rows), [(.1, 1, 0), (.5, 2, 1)])
-check("only roads with something on them are shown, and the find leads to its picture", (len(r.clip["frames"]), r.clip["found"][0]["at"], r.clip["found"][0]["place"], r.clip["pics"]), (1, 0, "Straße 4, Oulu bKello", 3))
+check("only roads with something on them are shown, and the find leads to its picture", (lambda c: (len(c["frames"]), c["found"][0]["at"], c["found"][0]["place"], c["pics"]))(r.clips["finland"]), (1, 0, "Straße 4, Oulu bKello", 3))
 r.set_key(SECRET)
-check("with a key both take turns", until(lambda: r.clip["src"] == "london" or r.skip()))
+check("with a key both take turns", until(lambda: "london" in r.clips or r.skip()) and "finland" in r.clips)
+k = r.clips["finland"]["n"]
+r.skip("finland")
+check("the next camera of the source that was asked for", until(lambda: r.clips["finland"]["n"] > k) and r.n == r.clips["finland"]["n"])
 r.set(False)
 until(lambda: not r.thread.is_alive())
 rows = db.roads(0, 9e9)
@@ -194,9 +197,11 @@ check("the key never goes to Finland", [u for u, p in Net.asked if p and u != ro
 Net.code = 401; r, db = room("g", "london finland"); r.set_key(SECRET); r.set(True)
 check("a refused key: Finland goes on alone", until(lambda: r.n == 0 and "Schlüssel" in r.error, 2) and (r.skip() or until(lambda: r.n >= 1)) and r.on and r.info()["active"] == ["finland"]); r.set(False)
 Net.code = 0; r, db = room("h", "london finland"); r.set_key(SECRET); r.set(True)
-check("London cannot be reached: Finland is next", until(lambda: "London" in r.why) and (r.skip() or until(lambda: r.n == 1)) and r.clip["src"] == "finland"); r.set(False)
+check("London cannot be reached: Finland is next", until(lambda: "London" in r.why) and (r.skip() or until(lambda: r.n == 1)) and list(r.clips) == ["finland"]); r.set(False)
 Net.code = 200
-r.choose("london", False); check("a source can be left out, and stays out", (r.active, roads.Roads(r.hub, db).active), (["finland"], ["finland"]))
+r.clips["london"] = {"n": 1}
+r.choose("london", False)
+check("a source can be left out, and stays out", (r.active, roads.Roads(r.hub, db).active, "london" in r.clips), (["finland"], ["finland"], False))
 check("the key is in no line of the log and in no state", [x for x in lines + [json.dumps(r.info()), roads.STATE.read_text(encoding="utf-8")] if SECRET in x], [])
 
 print("all cases right" if not bad else f"{len(bad)} cases wrong")

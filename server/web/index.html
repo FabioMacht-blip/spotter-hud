@@ -98,16 +98,8 @@
           <div class="filters"><label class="wide">Schlüssel von TfL<input id="roadSecret" type="password" autocomplete="off" required></label><button class="primary">Speichern und einschalten</button></div>
         </form>
       </section>
-      <div class="split" id="roadNow" hidden>
-        <section class="panel">
-          <h2 id="roadPlace"></h2>
-          <div id="roadScreen"><img id="roadImg" alt="Verkehrskamera, Personen verpixelt"><div id="roadBoxes"></div></div>
-          <div class="legendRow"><span><i class="key found"></i>vom schnellen Modell erkannt</span><span><i class="key lost"></i>übersehen</span></div>
-          <div class="actions" id="roadActions"><button id="roadPlay">Anhalten</button><button id="roadNext">Nächste Kamera</button></div>
-          <p class="hint" id="roadSource"></p>
-        </section>
-        <section class="panel"><h2 id="roadWhat"></h2><dl id="roadSums"></dl><div id="roadFound" class="rows"></div></section>
-      </div>
+      <div class="filters" id="roadView" hidden></div>
+      <div id="roadNow" hidden></div>
       <div id="roadFigures"></div>
       <div class="split even" id="roadSources"></div>
       <p class="hint" id="roadSizes" hidden>Groß heißt: im Kamerabild mindestens 40 Punkte hoch. Was dort fehlt, liegt eher am Modell. Bei kleinen Fahrzeugen in London liegt es oft an der Kamera.</p>

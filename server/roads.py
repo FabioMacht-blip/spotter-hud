@@ -114,7 +114,8 @@ class Roads:
         self.cameras: dict[str, list[dict]] = {k: [] for k in NAMES}
         self.listed = {k: 0. for k in NAMES}
         self.turn = 0
-        self.clip: dict | None = None       # the newest one, masked, in memory only
+        self.clips: dict[str, dict] = {}    # the newest one of each source, masked, in memory only
+        self.place, self.want = "", None
         self.n, self.ms, self.last = 0, 0, 0.
         self.wake = threading.Event()
         self.proc: subprocess.Popen | None = None
@@ -137,7 +138,8 @@ class Roads:
     def info(self) -> dict:
         return {"on": self.on, "possible": self.possible, "key": bool(self.agreed and self.key), "use": sorted(self.use), "active": self.active,
                 "state": self.state if self.on or self.state == "error" else "off", "error": self.error,
-                "why": self.why, "n": self.n, "ms": self.ms, "last": self.last, "t": time.time(), "every": EVERY, "place": self.clip["place"] if self.clip else ""}
+                "why": self.why, "n": self.n, "ms": self.ms, "last": self.last, "t": time.time(), "every": EVERY, "place": self.place,
+                "clips": {k: c["n"] for k, c in list(self.clips.items())}}
 
     def note(self):
         try:
@@ -153,6 +155,8 @@ class Roads:
 
     def choose(self, src: str, on: bool):
         self.use = self.use | {src} if on else self.use - {src}
+        if not on:
+            self.clips.pop(src, None)
         self.db.set_setting("roads_use", " ".join(sorted(self.use)))
         self.note()
 
@@ -169,8 +173,9 @@ class Roads:
             self.thread = threading.Thread(target=self.run, name="roads", daemon=True)
             self.thread.start()
 
-    def skip(self):
-        """The next camera, now."""
+    def skip(self, src: str | None = None):
+        """The next camera, now; on request one of this source."""
+        self.want = src
         self.wake.set()
 
     # work ----------------------------------------------------------------------------
@@ -272,7 +277,7 @@ class Roads:
                 active = self.active
                 if not active:
                     break
-                src = active[self.turn % len(active)]
+                src, self.want = self.want if self.want in active else active[self.turn % len(active)], None
                 try:
                     got = self.fetch(net, src)
                     if got is None:
@@ -287,10 +292,11 @@ class Roads:
                             pause = 2
                         else:
                             self.keep(src, got[0], answer)
-                            self.turn += 1
+                            self.turn = active.index(src) + 1
                 except Refused:
                     self.error = "TfL nimmt den Schlüssel nicht an. Bitte prüfe ihn und gib ihn neu ein."
                     KEY.unlink(missing_ok=True)         # the control room asks for a new one
+                    self.clips.pop("london", None)
                     pause = 2
                     if not self.active:                 # without London, Finland goes on alone
                         self.on, self.state = False, "error"
@@ -306,7 +312,7 @@ class Roads:
                     text = type(e).__name__ if isinstance(e, httpx.HTTPError) else str(e)
                     log.warning("street test: %s", text)
                     if isinstance(e, httpx.HTTPError) or isinstance(e, OSError) and not dead:
-                        self.turn += 1                  # the other source may be there
+                        self.turn = active.index(src) + 1                   # the other source may be there
                         self.why = f"{NAMES[src]} ist gerade nicht erreichbar" if isinstance(e, httpx.HTTPError) else text
                         self.state, pause = ("offline", 120) if len(active) == 1 else (self.state, EVERY)
                     else:
@@ -320,7 +326,8 @@ class Roads:
                     self.wake.wait(max(1, pause - (time.time() - begun)))
                     self.wake.clear()
         self.stop()
-        self.clip = None
+        self.clips.clear()
+        self.place = ""
         self.note()
 
     def keep(self, src: str, cams: list[dict], a: dict):
@@ -346,7 +353,8 @@ class Roads:
             shows, clip = range(len(frames)), {"place": cams[0]["place"], **{x: a[x] for x in ("fps", "size", "frames", "sums", "big", "light")}, "pics": 1}
         shows = list(shows)
         self.n, self.ms, self.last = self.n + 1, a["ms"], t
-        self.clip = {"n": self.n, "t": t, "src": src, **clip, "found": [{**watch.describe(r), "at": shows.index(f["at"]) if f["at"] in shows else 0} for r, f in zip(rows, a["found"])]}
+        self.place = clip["place"]
+        self.clips[src] = {"n": self.n, "t": t, "src": src, **clip, "found": [{**watch.describe(r), "at": shows.index(f["at"]) if f["at"] in shows else 0} for r, f in zip(rows, a["found"])]}
         if self.hub.watch.loop:
             self.hub.watch.loop.call_soon_threadsafe(self.hub.broadcast, {"type": "road", "n": self.n})
         self.hub.watch.report()

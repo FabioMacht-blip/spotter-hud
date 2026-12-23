@@ -145,7 +145,7 @@ Zwei viel größere Modelle auf dem PC (YOLO26x und RT-DETR-x) sehen das Livebil
 
 ### Teststraßen
 
-Jede Minute prüft der PC Bilder von öffentlichen Straßenkameras. Das schnelle Modell des iPhones (YOLO26s) sucht darin Fahrzeuge und Personen, die beiden großen Modelle des Wächters prüfen nach. Die Leitstelle zeigt die Bilder mit Rahmen, was übersehen wurde, und den Anteil der erkannten Fahrzeuge nach Größe, Licht und Tag. Zwei Quellen wechseln sich ab und werden getrennt gezählt:
+Jede Minute prüft der PC Bilder von öffentlichen Straßenkameras. Das schnelle Modell des iPhones (YOLO26s) sucht darin Fahrzeuge und Personen, die beiden großen Modelle des Wächters prüfen nach. Die Leitstelle zeigt die Bilder mit Rahmen, was übersehen wurde, und den Anteil der erkannten Fahrzeuge nach Größe, Licht und Tag. Zwei Quellen wechseln sich ab und werden getrennt gezählt. In der Ansicht stehen sie nebeneinander (am Handy untereinander), oder du zeigst nur eine an:
 
 | | London | Finnland |
 |---|---|---|
@@ -154,7 +154,7 @@ Jede Minute prüft der PC Bilder von öffentlichen Straßenkameras. Das schnelle
 | Herausgeber | [Transport for London](https://tfl.gov.uk/corporate/terms-and-conditions/transport-data-service), Powered by TfL Open Data | [Fintraffic / digitraffic.fi](https://www.digitraffic.fi/en/terms-of-service/), Lizenz [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | Schlüssel | eigener Schlüssel von [api-portal.tfl.gov.uk](https://api-portal.tfl.gov.uk/), ohne ihn und ohne Zustimmung zu den Bedingungen wird dort nichts geladen | keiner |
 
-- **Groß und klein getrennt:** Groß heißt mindestens 40 Punkte hoch im Kamerabild. Auf 320 freien Fotos fand das schnelle Modell Autos ab 80 Punkten Höhe in Londoner Bildgröße zu 86 % und in voller Größe zu 89 %, Autos von 10 bis 20 Punkten dagegen zu 24 % und 76 % (nur 29 Autos). Was bei kleinen Fahrzeugen in London fehlt, liegt also oft an der Kamera, bei großen eher am Modell.
+- **Groß und klein getrennt:** Groß heißt mindestens 40 Punkte hoch im Kamerabild. Auf 320 freien Fotos fand das schnelle Modell Autos ab 80 Punkten Höhe in Londoner Bildgröße zu 86 % und in voller Größe zu 89 %, Autos von 10 bis 20 Punkten dagegen zu 24 % und 76 % (nur 29 Autos). Was bei kleinen Fahrzeugen in London fehlt, liegt also oft an der Kamera, bei großen eher am Modell. Auf den Einzelbildern zählt alles mit, einzeln notiert wird ein Fehler erst ab 30 Punkten Höhe.
 - **Datenschutz:** Gespeichert werden nur Zahlen und Text. Zum Öffnen liegt ein Clip kurz als Zwischendatei auf der Festplatte und wird sofort gelöscht, die Einzelbilder bleiben im Arbeitsspeicher. Dort bleiben die neuesten Bilder bis zu den nächsten, Personen und Kennzeichen, die eines der Modelle findet, sind darin verpixelt. Niemand wird über mehrere Kameras verfolgt. Der Schlüssel von TfL liegt in `server/data/tfl_key.txt` und geht nur an TfL. Finnland erfährt den Namen des Programms, sonst nichts über dich außer deiner Internetadresse, wie bei jedem Seitenaufruf.
 - **Nur ein Test, kein Training:** Niemand hat eingetragen, was auf diesen Bildern wirklich zu sehen ist. Ein Modell, das daraus lernt, lernt seine eigenen Fehler.
 - **Pausen:** solange ein Training läuft, solange der Wächter das Livebild prüft, und von 22 bis 7 Uhr. Ein Durchgang kostet eine RX 6600 etwa 5 bis 14 Sekunden Rechenzeit.

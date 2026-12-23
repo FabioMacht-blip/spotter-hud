@@ -488,9 +488,10 @@ def make_router(hub: Hub) -> APIRouter:
     @r.get("/api/roads/clip")
     async def road_clip(req: Request):
         need(req)
-        if not hub.roads.clip:
-            raise HTTPException(404, "Noch kein Clip")
-        return hub.roads.clip
+        clip = hub.roads.clips.get(req.query_params.get("src", ""))
+        if not clip:
+            raise HTTPException(404, "Noch kein Bild")
+        return clip
 
     @r.post("/api/roads")
     async def road_switch(req: Request):
@@ -519,8 +520,8 @@ def make_router(hub: Hub) -> APIRouter:
         if isinstance(on, bool):
             t.set(on)
             db.audit(who(req), "Teststraßen " + ("eingeschaltet" if on else "ausgeschaltet"), "")
-        if data.get("next") is True:
-            t.skip()
+        if data.get("next") is True or data.get("next") in roads.NAMES:
+            t.skip(data["next"] if data["next"] is not True else None)
         return t.info()
 
     # system ---------------------------------------------------------------------
