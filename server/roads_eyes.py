@@ -1,15 +1,16 @@
-"""The eyes of the street test ("Teststraßen"): one short clip of a public traffic camera goes in, what the phone's model and the two big
-models see in it comes out. Started by roads.py, needs the same Python as the watchdog (watchdog.py).
+"""The eyes of the street test ("Teststraßen"): one short clip or some single pictures of public traffic cameras go in, what the phone's
+model and the two big models see in them comes out. Started by roads.py, needs the same Python as the watchdog (watchdog.py).
 
-  in : 4 bytes length + JSON {t, strict}, 4 bytes length + video (MP4)
-  out: one line of JSON per clip: {skip: why} or {frames, found, sums, light, seconds, ms}
+  in : 4 bytes length + JSON {t, strict}, 4 bytes length + video (MP4); or JSON {t, strict, stills: [length, …]} and the JPEGs one after another
+  out: one line of JSON each time: {skip: why} or {frames, found, sums, big, light, seconds, ms}; single pictures have sums, big and light each
 
 No network, no token. The video needs a file for a moment, because the decoder cannot read from memory; it is deleted before anybody
-looks at the pictures. Every picture that leaves this process has all people and all plates masked.
+looks at the pictures. Single pictures never touch the disk. Every picture that leaves this process has all people and all plates masked.
 What the phone does is copied only in outline here: its fast model, its limits, and a much simpler tracker.
 """
 import base64
 import json
+import math
 import os
 import struct
 import sys
@@ -21,6 +22,8 @@ import watchdog as w
 FPS, EVERY = 5, 2             # pictures per second for the phone's model; the big models look at every second one
 SHORTEST = 3.0                # seconds; shorter ones are only a notice
 LEAST = (10, 12)              # smaller things (points, width and height) are not held against the phone
+SHARP = (14, 20)              # the same for the sharp single pictures (1280x720)
+LARGE = 40                    # points high in the camera's own picture: from here on a poor camera costs the phone's model little (measured)
 SEEN = .5                     # both big models must be this sure before something counts as "was there"
 BIG = 640                     # these pictures have 352x288 points; looking at 960 finds no more, at 1536 far less (measured on 320 labelled ones)
 # From ios/SpotterHUD/ObjectTracker.swift: how sure the model must be to begin a track, and on average before it is shown.
@@ -118,12 +121,87 @@ def still(missed, shown):
     return [m for m in missed if not any(w.sort_of(i["label"]) == w.sort_of(m["label"]) and w.touch(i["box"], m["box"]) for i in shown)]
 
 
+def tally():
+    return {"vehicle": [0, 0], "person": [0, 0]}
+
+
+def count(sums, big, sort, high, ok):
+    """[was there, the phone had it]; big: only what is large enough to be seen well."""
+    for s in (sums, big) if high >= LARGE else (sums,):
+        s["person" if sort == "person" else "vehicle"][0] += 1
+        s["person" if sort == "person" else "vehicle"][1] += ok
+
+
+def facts(pic, box, real):
+    """What the report wants to know about a mistake."""
+    import cv2
+    H, W = pic.shape[:2]
+    gray = cv2.cvtColor(pic, cv2.COLOR_BGR2GRAY)
+    return {"box": [round(v, 4) for v in box], "px": [round(box[2] * W), round(box[3] * H)], "light": round(float(gray.mean()) / 255, 2),
+            "sharp": round(float(cv2.Laplacian(gray, cv2.CV_32F).var())), "people": sum(s == "person" for s, *_ in real), "cars": sum(s == "car" for s, *_ in real)}
+
+
+def masked(eyes, pic, near, shown):
+    """The picture as it may leave this process: every person and every plate that anybody has found is hidden. near: what the big models saw."""
+    import cv2
+    plates = eyes.plates_in(pic, [x for j in near for x in j[0] if w.VEHICLES.get(x[0]) == "car" and x[1] >= .3]) if eyes.plates else []
+    pic = pic.copy()
+    for j in near:
+        for o in j:
+            for l, c, (x, y, bw, bh) in o:
+                if l == "person" and c >= .1:
+                    w.hide(pic, x - .1 * bw, y - .05 * bh, 1.2 * bw, 1.1 * bh)
+    for i in shown:
+        if i["kind"] == "person":
+            w.hide(pic, *i["box"])
+    for _, _, b in plates:
+        w.hide(pic, b[0] - .1 * b[2], b[1] - .2 * b[3], 1.2 * b[2], 1.4 * b[3])
+    return base64.b64encode(cv2.imencode(".jpg", pic, [cv2.IMWRITE_JPEG_QUALITY, 80])[1].tobytes()).decode()
+
+
+def boxes(shown):
+    return [{"id": i["id"], "kind": i["kind"], "label": i["label"], "box": [round(v, 4) for v in i["box"]]} for i in shown]
+
+
+def glance(finds):
+    """What the phone's model is sure enough of in a single picture: here no tracker helps it."""
+    out = []
+    for label, conf, box in sorted(finds, key=lambda f: -f[1]):
+        sort = w.sort_of(label)
+        if sort and conf >= SHOW.get(label, 1) and not any(w.sort_of(i["label"]) == sort and w.overlap(i["box"], box) >= .5 for i in out):
+            out.append({"id": len(out) + 1, "kind": "person" if sort == "person" else "vehicle", "label": label, "conf": round(conf, 2), "sure": True, "box": tuple(box)})
+    return out
+
+
+def stills(eyes, small, pics, strict):
+    """Sharp single pictures, each from another camera. Only what both big models are sure of is noted as missed: there is no second look."""
+    frames, found = [], []
+    for n, pic in enumerate(pics):
+        if pic is None or not 1.6 < pic.shape[1] / pic.shape[0] < 1.9 or not 900 <= pic.shape[1] <= 1920 or nothing_to_see(pic):
+            continue
+        H, W = pic.shape[:2]
+        shown, judges = glance(eyes._run(small, pic, 1024, .1)), eyes.look(pic)
+        real, sums, big, missed = there(judges, W, H, SHARP), tally(), tally(), []
+        for sort, label, box in real:
+            ok = any(w.sort_of(i["label"]) == sort and w.touch(i["box"], box) for i in shown)
+            count(sums, big, sort, box[3] * H, ok)
+            if not ok:
+                missed.append({"label": label, "box": [round(v, 4) for v in box]})
+        for d in w.compare(shown, judges, W, H, True, SHARP):
+            sure = 1 / (1 + math.exp(-d["odds"] / 2))
+            if sure >= .7 + .1 * strict.get(d["kind"], 0) and (d["kind"] == "false" or d["kind"] in ("missed", "mixup") and any(w.overlap(d["box"], m["box"]) >= .5 for m in missed)):
+                found.append({k: d[k] for k in ("kind", "label", "was")} | {"conf": round(sure, 2), "seconds": None, "at": len(frames)} | facts(pic, d["box"], real))
+        frames.append({"n": n, "jpeg": masked(eyes, pic, [judges], shown), "missed": missed, "shown": boxes(shown), "sums": sums, "big": big, "size": [W, H],
+                       "light": round(float(pic.mean()) / 255, 2)})
+    return {"frames": frames, "found": found}
+
+
 def study(eyes, small, pics, t0, strict):
     """The whole clip: what is shown, what is there, and which mistakes last."""
     import cv2
     H, W = pics[0].shape[:2]
     phone, memory, judges = Phone(), w.Memory(), []
-    shown, looks, found, sums = [], [], [], {k: [0, 0] for k in ("vehicle", "person")}
+    shown, looks, found, sums, big = [], [], [], tally(), tally()
     for n, pic in enumerate(pics):
         t = t0 + n / FPS
         shown.append(phone.step(eyes._run(small, pic, 1024, .1), t))
@@ -135,9 +213,7 @@ def study(eyes, small, pics, t0, strict):
         for sort, label, box in real:
             ok = any(w.sort_of(i["label"]) == sort and w.touch(i["box"], box) for i in shown[-1])
             if n >= FPS:                    # in the first second even the phone could not show anything yet
-                s = sums["person" if sort == "person" else "vehicle"]
-                s[0] += 1
-                s[1] += ok
+                count(sums, big, sort, box[3] * H, ok)
             if not ok:
                 missed.append({"label": label, "box": [round(v, 4) for v in box]})
         looks.append((n, judges, missed))
@@ -145,37 +221,23 @@ def study(eyes, small, pics, t0, strict):
             # "Missed" is only noted where both big models are sure, so the list says the same as the dashed frames in the picture.
             doubts = [d for d in w.compare(shown[-1], judges, W, H, True, LEAST) if d["kind"] not in ("missed", "mixup") or any(w.overlap(d["box"], m["box"]) >= .5 for m in missed)]
             for f in memory.look(doubts, t, strict, shown[-1], w.backed(shown[-1], judges)):
-                gray = cv2.cvtColor(pic, cv2.COLOR_BGR2GRAY)
                 f.pop("late")
-                f.update(at=n, box=[round(v, 4) for v in f["box"]], px=[round(f["box"][2] * W), round(f["box"][3] * H)], light=round(float(gray.mean()) / 255, 2),
-                         sharp=round(float(cv2.Laplacian(gray, cv2.CV_32F).var())), people=sum(s == "person" for s, *_ in real), cars=sum(s == "car" for s, *_ in real))
-                found.append(f)
+                found.append({**f, "at": n, **facts(pic, f["box"], real)})
     frames = []
     for n, pic in enumerate(pics):
         near = [j for k, j, _ in looks if abs(k - n) <= EVERY]          # the looks before and after: nobody slips through in between
-        plates = [b for l, c, b in eyes.plates_in(pic, [x for j in near for x in j[0] if w.VEHICLES.get(x[0]) == "car" and x[1] >= .3])] if eyes.plates else []
-        pic = pic.copy()
-        for j in near:
-            for o in j:
-                for l, c, (x, y, bw, bh) in o:
-                    if l == "person" and c >= .1:
-                        w.hide(pic, x - .1 * bw, y - .05 * bh, 1.2 * bw, 1.1 * bh)
-        for i in shown[n]:
-            if i["kind"] == "person":
-                w.hide(pic, *i["box"])
-        for b in plates:
-            w.hide(pic, b[0] - .1 * b[2], b[1] - .2 * b[3], 1.2 * b[2], 1.4 * b[3])
-        ok, jpeg = cv2.imencode(".jpg", pic, [cv2.IMWRITE_JPEG_QUALITY, 80])
-        frames.append({"jpeg": base64.b64encode(jpeg.tobytes()).decode(), "missed": still(next(m for k, _, m in reversed(looks) if k <= n), shown[n]) if n >= FPS else [],
-                       "shown": [{"id": i["id"], "kind": i["kind"], "label": i["label"], "box": [round(v, 4) for v in i["box"]]} for i in shown[n]]})
+        frames.append({"jpeg": masked(eyes, pic, near, shown[n]), "missed": still(next(m for k, _, m in reversed(looks) if k <= n), shown[n]) if n >= FPS else [],
+                       "shown": boxes(shown[n])})
     light = sum(float(cv2.cvtColor(p, cv2.COLOR_BGR2GRAY).mean()) for p in pics) / len(pics) / 255
-    return {"frames": frames, "fps": FPS, "size": [W, H], "found": found, "sums": sums, "light": round(light, 2)}
+    return {"frames": frames, "fps": FPS, "size": [W, H], "found": found, "sums": sums, "big": big, "light": round(light, 2)}
 
 
 def main():
     answers = os.fdopen(os.dup(1), "w", encoding="utf-8")
     os.dup2(2, 1)               # whatever the libraries print must not end up between the answers
     say = lambda d: (answers.write(json.dumps(d) + "\n"), answers.flush())
+    import cv2
+    import numpy as np
     from ultralytics import YOLO
     for old in Path(".").glob("roads-*.mp4"):       # left behind by a crash
         old.unlink(missing_ok=True)
@@ -187,6 +249,12 @@ def main():
         if len(head) < 4:
             return
         job = json.loads(source.read(struct.unpack(">I", head)[0]))
+        if "stills" in job:
+            raw = [source.read(k) for k in job["stills"]]
+            start = time.time()
+            out = stills(eyes, small, [cv2.imdecode(np.frombuffer(b, np.uint8), cv2.IMREAD_COLOR) if b else None for b in raw], job.get("strict") or {})
+            say({**out, "ms": round((time.time() - start) * 1000)} if out["frames"] else {"skip": "gerade kein Bild"})
+            continue
         video = source.read(struct.unpack(">I", source.read(4))[0])
         start = time.time()
         pics, seconds = read(video)

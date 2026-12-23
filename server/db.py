@@ -231,7 +231,7 @@ class DB:
         return {k: r[k] for k in ("id", "t", "kind", "label", "was", "conf", "picture", "verdict")} | json.loads(r["data"])
 
     def add_mistake(self, session: str, t: float, m: dict, picture: str | None) -> dict:
-        more = {k: m[k] for k in ("box", "px", "seconds", "light", "sharp", "people", "cars", "place") if k in m}
+        more = {k: m[k] for k in ("box", "px", "seconds", "light", "sharp", "people", "cars", "place", "src") if k in m}
         n = self._x("INSERT INTO mistakes(session, t, kind, label, was, conf, data, picture) VALUES(?,?,?,?,?,?,?,?)",
                     (session, t, m["kind"], m["label"], m.get("was", ""), m["conf"], json.dumps(more), picture)).lastrowid
         return self.mistake(n)

@@ -82,12 +82,12 @@
     <section id="roads" hidden>
       <section class="panel">
         <h2>Dauertest mit öffentlichen Straßenkameras <span id="roadState"></span></h2>
-        <p class="hint">Jede Minute ein kurzer Clip aus London. Das schnelle Modell des iPhones sucht darin Fahrzeuge und Personen, zwei viel größere Modelle prüfen nach. So siehst du, was es übersieht, auch bei Regen und Dunkelheit. Gelernt wird aus diesen Bildern nichts.</p>
+        <p class="hint">Im Wechsel ein bewegter Clip aus London und 20 scharfe Einzelbilder aus Finnland. Das schnelle Modell des iPhones sucht darin Fahrzeuge und Personen, zwei viel größere Modelle prüfen nach. So siehst du, was es übersieht, auch bei Regen, Schnee und Dunkelheit. Gelernt wird aus diesen Bildern nichts.</p>
         <div class="filters" id="roadSwitches"></div>
         <p class="hint" id="roadHint"></p>
       </section>
       <section class="panel" id="roadSetup" hidden>
-        <h2>Vor dem ersten Start</h2>
+        <h2>London freischalten</h2>
         <ol>
           <li>Bei der Londoner Verkehrsbehörde TfL anmelden: <a href="https://api-portal.tfl.gov.uk/" target="_blank" rel="noopener noreferrer">api-portal.tfl.gov.uk</a></li>
           <li>Dort unter „Products“ das Paket „500 Requests per min“ abonnieren. Der Schlüssel steht danach in deinem Profil.</li>
@@ -106,13 +106,11 @@
           <div class="actions" id="roadActions"><button id="roadPlay">Anhalten</button><button id="roadNext">Nächste Kamera</button></div>
           <p class="hint" id="roadSource"></p>
         </section>
-        <section class="panel"><h2>In diesem Clip</h2><dl id="roadSums"></dl><div id="roadFound" class="rows"></div></section>
+        <section class="panel"><h2 id="roadWhat"></h2><dl id="roadSums"></dl><div id="roadFound" class="rows"></div></section>
       </div>
       <div id="roadFigures"></div>
-      <div class="split even" id="roadTrend">
-        <section class="panel"><h2>Erkannte Fahrzeuge nach Licht <span>letzte 14 Tage</span></h2><div id="roadLight"></div></section>
-        <section class="panel"><h2>Erkannte Fahrzeuge nach Tag</h2><div id="roadDays"></div></section>
-      </div>
+      <div class="split even" id="roadSources"></div>
+      <p class="hint" id="roadSizes" hidden>Groß heißt: im Kamerabild mindestens 40 Punkte hoch. Was dort fehlt, liegt eher am Modell. Bei kleinen Fahrzeugen in London liegt es oft an der Kamera.</p>
       <section class="panel" id="roadLogPanel"><h2>Heute notiert <span id="roadCount"></span></h2><div id="roadLog" class="rows"></div></section>
     </section>
 

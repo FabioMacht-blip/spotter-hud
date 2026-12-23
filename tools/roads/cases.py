@@ -39,6 +39,14 @@ check("clips from elsewhere are not", ids(camera("https://example.org/00001.mp4"
 check("nor cameras without a picture or with a strange name", ids(camera(available="false"), camera(cam="../../x")), [])
 check("nonsense instead of a list", roads.clean_list({"message": "no"}) + roads.clean_list([None, {}, {"additionalProperties": 3}]), [])
 check("no markup in names", roads.clean_list([camera()])[0]["place"], "A1 bRoad/b")
+def station(cam="C0150301", status="GATHERING", on=True, name="vt4_Oulu_<b>Kello"):
+    return {"properties": {"name": name, "collectionStatus": status, "presets": [{"id": cam, "inCollection": on}]}}
+
+
+views = lambda *s: roads.clean_stations({"features": list(s)})
+check("a Finnish view with a readable name", views(station()), [{"id": "C0150301", "place": "Straße 4, Oulu bKello"}])
+check("no views that are off, and no strange ids", views(station(status="REMOVED"), station(on=False), station("../../x"), station("C015030")), [])
+check("nonsense instead of stations", roads.clean_stations([1]) + roads.clean_stations({"features": [None, {}, {"properties": {"presets": 3, "collectionStatus": "GATHERING"}}]}), [])
 
 # the phone in outline: shown after three finds, coasts for a moment, one frame per thing
 car = lambda x, c=.6, l="car": (l, c, (x, .4, .2, .2))
@@ -60,6 +68,12 @@ check("only one sees it", both(car(.1), car(.7)), 0)
 check("one is unsure", both(car(.1), car(.1, .4)), 0)
 check("too small", both(("car", .9, (.1, .1, .02, .02)), ("car", .9, (.1, .1, .02, .02))), 0)
 
+check("a single picture: sure finds only, each once", [i["label"] for i in eyes.glance([car(.1), car(.11, .5), car(.6, .3), ("bench", .9, (.4, .4, .1, .1)), ("person", .7, (.8, .2, .1, .3))])], ["person", "car"])
+sums, big = eyes.tally(), eyes.tally()
+eyes.count(sums, big, "car", 30, True)
+eyes.count(sums, big, "car", 90, False)
+check("small and large are counted apart", (sums["vehicle"], big["vehicle"]), ([2, 1], [1, 0]))
+
 missed = [{"label": "car", "box": [.1, .4, .2, .2]}]
 check("found since the last look: not missed any more", eyes.still(missed, [{"label": "truck", "box": [.11, .4, .2, .2]}]), [])
 check("found elsewhere: still missed", eyes.still(missed, [{"label": "car", "box": [.7, .4, .2, .2]}]), missed)
@@ -68,18 +82,22 @@ check("found elsewhere: still missed", eyes.still(missed, [{"label": "car", "box
 # the loop: a stand-in for the network and for the process with the models
 class Net:
     code, text = 200, json.dumps([camera(), camera(), camera(), camera()])
-    asked = []
+    asked, told = [], []
 
     def __init__(self, **k): self.headers = {}
     def __enter__(self): return self
     def __exit__(self, *a): return False
-    def get(self, url, params=None):
+    def get(self, url, params=None, headers=None):
         Net.asked.append((url, params))
+        Net.told.append((url, headers))
+        if url == roads.STATIONS:
+            return httpx.Response(200, text=json.dumps({"features": [station(f"C01503{n:02d}") for n in range(50)]}))
         if Net.code == 0:
             raise httpx.ConnectError(f"cannot reach {url}?app_key={params['app_key']}")
         return httpx.Response(Net.code, text=Net.text)
-    def stream(self, how, url):
+    def stream(self, how, url, headers=None):
         Net.asked.append((url, None))
+        Net.told.append((url, headers))
         r = httpx.Response(200, content=b"clip")
         return Stream(r)
 
@@ -101,20 +119,27 @@ class Keep(logging.Handler):
     def emit(self, r): lines.append(r.getMessage())
 roads.log.addHandler(Keep()); roads.log.setLevel(logging.INFO); roads.log.propagate = False
 FOUND = {"kind": "missed", "label": "car", "was": "", "box": [.1, .1, .2, .2], "conf": .8, "seconds": 1., "px": [70, 58], "light": .1, "sharp": 5, "people": 0, "cars": 1, "at": 9}
-ANSWER = {"frames": [{"jpeg": "", "missed": [], "shown": []}], "fps": 5, "size": [352, 288], "found": [FOUND], "sums": {"vehicle": [10, 7], "person": [0, 0]}, "light": .1, "ms": 5, "seconds": 9.}
+ANSWER = {"frames": [{"jpeg": "", "missed": [], "shown": []}], "fps": 5, "size": [352, 288], "found": [FOUND], "sums": {"vehicle": [10, 7], "person": [0, 0]}, "big": {"vehicle": [4, 4], "person": [0, 0]},
+          "light": .1, "ms": 5, "seconds": 9.}
+VIEW = {"jpeg": "", "size": [1280, 720], "big": {"vehicle": [1, 1], "person": [0, 0]}}
+STILLS = {"ms": 5, "found": [{**FOUND, "seconds": None, "at": 1}],          # the second picture of three; the first and the last are empty roads
+          "frames": [{**VIEW, "n": 0, "missed": [], "shown": [], "light": .1, "sums": {"vehicle": [0, 0], "person": [0, 0]}, "big": {"vehicle": [0, 0], "person": [0, 0]}},
+                     {**VIEW, "n": 2, "missed": [{"label": "car", "box": [.1, .1, .2, .2]}], "shown": [], "light": .5, "sums": {"vehicle": [2, 1], "person": [0, 0]}},
+                     {**VIEW, "n": 3, "missed": [], "shown": [], "light": .5, "sums": {"vehicle": [0, 0], "person": [0, 0]}, "big": {"vehicle": [0, 0], "person": [0, 0]}}]}
 roads.httpx = types.SimpleNamespace(Client=Net, HTTPError=httpx.HTTPError)
 roads.model, roads.training = lambda: Path("yolo26s.pt"), lambda: False
 roads.NIGHT = (24, 0)
 
 
-def room(name):
+def room(name, use="london"):
     db = DB(config.DATA / f"{name}.db")
+    db.set_setting("roads_use", use)
     hub = types.SimpleNamespace(watch=types.SimpleNamespace(possible="", on=False, last=0, loop=None, report=lambda: None), broadcast=lambda m: None)
     r = roads.Roads(hub, db)
     def start():
         r.proc = Proc()
         return True
-    r.start, r.look = start, lambda video: json.loads(json.dumps(ANSWER))
+    r.start, r.look = start, lambda what: json.loads(json.dumps(STILLS if isinstance(what, list) else ANSWER))
     return r, db
 
 
@@ -135,12 +160,12 @@ check("the clip itself is not", b"jpeg" in (config.DATA / "a.db").read_bytes(), 
 check("the key goes to TfL's list only", [p for u, p in Net.asked if u != roads.LIST and p], [])
 r.skip(); check("the next camera on demand", until(lambda: r.n == 2))
 r.set(False); check("off is off, and the pictures are gone", until(lambda: not r.thread.is_alive()) and r.clip is None)
-check("the report has a part of its own", "70 % von 20" in r.report(0, 9e9) and "nicht zum Trainieren" in r.report(0, 9e9))
+check("the report has a part of its own", "70 % von 20" in r.report(0, 9e9) and "100 % von 8" in r.report(0, 9e9) and "nicht zum Trainieren" in r.report(0, 9e9))
 db.judge_mistake(db.mistakes(0, 9e9, road=True)[0]["id"], "wrong")
 check("answers here do not change the watchdog of the phone", (db.verdicts(), db.verdicts(road=True)), ([], [("missed", 0, 1)]))
 
 Net.code = 401; r, _ = room("b"); r.set_key(SECRET); r.set(True)
-check("a refused key stops it with a clear word", until(lambda: r.state == "error") and "Schlüssel" in r.error and not r.on and not r.info()["ready"])
+check("a refused key stops it with a clear word", until(lambda: r.state == "error") and "Schlüssel" in r.error and not r.on and not r.info()["key"])
 Net.code = 0; r, _ = room("c"); r.set_key(SECRET); r.set(True)
 check("no network: it waits", until(lambda: r.state == "offline") and r.on); r.set(False)
 Net.code = 200; roads.training = lambda: True; Net.asked.clear(); r, _ = room("d"); r.set_key(SECRET); r.set(True)
@@ -148,6 +173,30 @@ check("it rests while a training runs", until(lambda: r.state == "rest") and Net
 roads.training = lambda: False; roads.NIGHT = (0, 24); r, _ = room("e"); r.set_key(SECRET); r.set(True)
 check("it rests at night", until(lambda: r.state == "rest") and "Nachtruhe" in r.why)
 r.set(False)
+Net.code, roads.NIGHT = 200, (24, 0)
+Net.asked.clear(); Net.told.clear(); r, db = room("f", "london finland"); roads.KEY.unlink(missing_ok=True); r.set(True)
+check("Finland needs no key", until(lambda: r.n == 1) and r.info()["active"] == ["finland"] and not any(u == roads.LIST for u, _ in Net.asked))
+check("twenty pictures from Finland's own address, with the program's name", (sum(u.startswith(roads.VIEWS + "C01503") for u, _ in Net.told), [h for u, h in Net.told if h != roads.NAMED]), (roads.BATCH, []))
+rows = db.roads(0, 9e9)
+check("one row for each sort of light", sorted((x["light"], x["n"], x["found"]) for x in rows), [(.1, 1, 0), (.5, 2, 1)])
+check("only roads with something on them are shown, and the find leads to its picture", (len(r.clip["frames"]), r.clip["found"][0]["at"], r.clip["found"][0]["place"], r.clip["pics"]), (1, 0, "Straße 4, Oulu bKello", 3))
+r.set_key(SECRET)
+check("with a key both take turns", until(lambda: r.clip["src"] == "london" or r.skip()))
+r.set(False)
+until(lambda: not r.thread.is_alive())
+rows = db.roads(0, 9e9)
+one = next(x for x in rows if x.get("src") == "london")
+s = {x["src"]: x["all"] for x in roads.summary([x for x in rows if x["src"] == "finland"][:2] + [one])["sources"]}
+check("counted apart, by source and by size", (s["london"]["vehicle"], s["london"]["large"], s["london"]["small"], s["finland"]["vehicle"], s["finland"]["clips"]), ([7, 10], [4, 4], [3, 6], [1, 2], 3))
+old = [{"t": time.time(), "sums": {"vehicle": [5, 4], "person": [0, 0]}, "light": .3, "found": 0}]
+check("rows from before Finland still count", [(x["src"], x["all"]["vehicle"], x["all"]["large"]) for x in roads.summary(old)["sources"]], [("london", [4, 5], [0, 0])])
+check("the key never goes to Finland", [u for u, p in Net.asked if p and u != roads.LIST] + [h for _, h in Net.told if h and SECRET in str(h)], [])
+Net.code = 401; r, db = room("g", "london finland"); r.set_key(SECRET); r.set(True)
+check("a refused key: Finland goes on alone", until(lambda: r.n == 0 and "Schlüssel" in r.error, 2) and (r.skip() or until(lambda: r.n >= 1)) and r.on and r.info()["active"] == ["finland"]); r.set(False)
+Net.code = 0; r, db = room("h", "london finland"); r.set_key(SECRET); r.set(True)
+check("London cannot be reached: Finland is next", until(lambda: "London" in r.why) and (r.skip() or until(lambda: r.n == 1)) and r.clip["src"] == "finland"); r.set(False)
+Net.code = 200
+r.choose("london", False); check("a source can be left out, and stays out", (r.active, roads.Roads(r.hub, db).active), (["finland"], ["finland"]))
 check("the key is in no line of the log and in no state", [x for x in lines + [json.dumps(r.info()), roads.STATE.read_text(encoding="utf-8")] if SECRET in x], [])
 
 print("all cases right" if not bad else f"{len(bad)} cases wrong")

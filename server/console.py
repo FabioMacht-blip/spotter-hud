@@ -5,7 +5,7 @@ Privacy rules built in here:
   The phone only sends them while somebody has the live view open and only if it is allowed in the app.
 - The watchdog (watch.py) is off until it is switched on here. It looks at the same masked picture and notes the phone's mistakes as
   text. Pictures of mistakes are only kept if that is switched on, too: masked again, a few days, on this PC.
-- The street test (roads.py) looks at public traffic cameras, needs the user's own key for them and keeps numbers only, no pictures.
+- The street test (roads.py) looks at public traffic cameras, needs the user's own key for London and keeps numbers only, no pictures.
 - The search covers vehicles and objects of one single day. People are only counted.
 - Every access that matters (login, live view, alarm handling, export, deletion) goes into a hash-chained log.
 """
@@ -506,8 +506,16 @@ def make_router(hub: Hub) -> APIRouter:
             db.audit(who(req), "Teststraßen: Schlüssel von TfL eingetragen", "")
         if on is True and t.possible:
             raise HTTPException(409, t.possible)
-        if on is True and not (t.agreed and t.key):
-            raise HTTPException(409, "Zuerst fehlt dein Schlüssel von TfL")
+        use = data.get("use")
+        if isinstance(use, dict):
+            for src in roads.NAMES:
+                if isinstance(use.get(src), bool):
+                    if not use[src] and t.on and t.active == [src]:
+                        raise HTTPException(409, "Eine Quelle muss an bleiben. Du kannst den Dauertest ganz ausschalten.")
+                    t.choose(src, use[src])
+                    db.audit(who(req), f"Teststraßen: {roads.NAMES[src]} " + ("dazugenommen" if use[src] else "weggelassen"), "")
+        if on is True and not t.active:
+            raise HTTPException(409, "Zuerst fehlt dein Schlüssel von TfL, oder nimm Finnland dazu")
         if isinstance(on, bool):
             t.set(on)
             db.audit(who(req), "Teststraßen " + ("eingeschaltet" if on else "ausgeschaltet"), "")

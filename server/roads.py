@@ -1,11 +1,14 @@
-"""The street test ("Teststraßen"): a lasting test on public traffic cameras. Every minute one short clip goes through the phone's fast
-model and, as a second opinion, through the two big models of the watchdog (roads_eyes.py); the differences are noted.
+"""The street test ("Teststraßen"): a lasting test on public traffic cameras. Every minute one short clip or some single pictures go
+through the phone's fast model and, as a second opinion, through the two big models of the watchdog (roads_eyes.py); the differences are noted.
 
-- Source: the traffic cameras ("JamCams") that Transport for London publishes as open data. TfL wants everybody to register and to send
-  their own key, so nothing is fetched before the user has entered one and agreed to the terms. No other webcams.
-- Clips are only looked at, never collected: the newest one stays in memory until the next, with people and plates masked; what is kept
-  are numbers and text. Nobody is followed from one camera to another.
-- It is a test, no training: nobody has marked what is really in these clips, and a model must not learn from its own opinion.
+- Two sources of open data take turns, no other webcams:
+  London, the traffic cameras ("JamCams") of Transport for London: moving, but only 352x288 points. TfL wants everybody to register and to
+  send their own key, so nothing is fetched there before the user has entered one and agreed to the terms.
+  Finland, the road cameras of Fintraffic / digitraffic.fi (CC BY 4.0, no key): 1280x720 points, but a single picture every ten minutes.
+- They are counted apart: what the phone's model misses in London is often the camera's fault, in Finland hardly ever.
+- Clips and pictures are only looked at, never collected: the newest ones stay in memory until the next, with people and plates masked; what
+  is kept are numbers and text. Nobody is followed from one camera to another.
+- It is a test, no training: nobody has marked what is really in these pictures, and a model must not learn from its own opinion.
 - It rests while a training runs, while the watchdog looks at the phone's picture, and at night.
 """
 import json
@@ -29,6 +32,10 @@ import watch
 log = logging.getLogger("spotter")
 LIST = "https://api.tfl.gov.uk/Place/Type/JamCam"
 CLIPS = "https://s3-eu-west-1.amazonaws.com/jamcams.tfl.gov.uk/"        # clips from anywhere else are not opened
+STATIONS = "https://tie.digitraffic.fi/api/weathercam/v1/stations"
+VIEWS = "https://weathercam.digitraffic.fi/"
+NAMED = {"Digitraffic-User": "Spotter/street-test 1.0"}                  # Digitraffic wants to know the program, and no personal data
+BATCH = 20                                  # single pictures at a time, each from another camera: many roads are empty
 KEY = config.DATA / "tfl_key.txt"
 STATE = config.DATA / "roads.json"          # for tools/agents.py
 RUNNING = watch.HERE.parent / "training/nights/running"
@@ -37,7 +44,11 @@ EVERY = 60                                  # seconds from one clip to the next:
 LIST_AGE, OLD = 3600, 30 * 60               # the list is fetched once an hour; older clips are not "now"
 BIGGEST = 6_000_000
 NIGHT = (22, 7)                             # the PC stands in a home
-SOURCE = "Powered by TfL Open Data. Contains OS data © Crown copyright and database rights 2016 and Geomni UK Map data © and database rights 2019."
+NAMES = {"london": "London", "finland": "Finnland"}
+SOURCE = {"london": {"text": "Powered by TfL Open Data. Contains OS data © Crown copyright and database rights 2016 and Geomni UK Map data © and database rights 2019.",
+                     "url": "https://tfl.gov.uk/corporate/terms-and-conditions/transport-data-service"},
+          "finland": {"text": "Quelle: Fintraffic / digitraffic.fi, Lizenz CC BY 4.0. Verändert: Personen und Kennzeichen verpixelt, Rahmen eingezeichnet.",
+                      "url": "https://creativecommons.org/licenses/by/4.0/"}}
 
 
 class Refused(Exception):
@@ -78,14 +89,31 @@ def clean_list(raw) -> list[dict]:
     return out
 
 
+def clean_stations(raw) -> list[dict]:
+    """Every view of the Finnish road cameras that delivers pictures: {id, place}. The address is built here, not taken from the list."""
+    out = []
+    for f in raw.get("features") if isinstance(raw, dict) and isinstance(raw.get("features"), list) else []:
+        p = f.get("properties") if isinstance(f, dict) else None
+        if not isinstance(p, dict) or p.get("collectionStatus") != "GATHERING" or not isinstance(p.get("presets"), list):
+            continue
+        name = re.sub(r"[^\w .-]", "", str(p.get("name", "")))[:60]            # "vt4_Oulu_Kello": main road 4, place
+        road = re.fullmatch(r"[^\W\d_]*(\d+)_(.+)", name)
+        place = f"Straße {road[1]}, {road[2]}" if road else name
+        out += [{"id": v["id"], "place": place.replace("_", " ")} for v in p["presets"]
+                if isinstance(v, dict) and v.get("inCollection") is True and re.fullmatch(r"C\d{7}", str(v.get("id", "")))]
+    return out
+
+
 class Roads:
     def __init__(self, hub, db):
         self.hub, self.db = hub, db
         self.agreed = db.setting("roads_terms", "")
         self.on = db.setting("roads", "0") == "1"
+        self.use = set(db.setting("roads_use", "london finland").split()) & set(NAMES)
         self.state, self.error, self.why = "wait", "", ""
-        self.cameras: list[dict] = []
-        self.listed = 0.
+        self.cameras: dict[str, list[dict]] = {k: [] for k in NAMES}
+        self.listed = {k: 0. for k in NAMES}
+        self.turn = 0
         self.clip: dict | None = None       # the newest one, masked, in memory only
         self.n, self.ms, self.last = 0, 0, 0.
         self.wake = threading.Event()
@@ -101,10 +129,15 @@ class Roads:
     def possible(self) -> str:
         return self.hub.watch.possible or ("" if model() else "Das schnelle Modell yolo26s.pt fehlt.")
 
+    @property
+    def active(self) -> list[str]:
+        """The sources that take turns: London only with the user's own key and consent."""
+        return [k for k in NAMES if k in self.use and (k != "london" or self.agreed and self.key)]
+
     def info(self) -> dict:
-        return {"on": self.on, "possible": self.possible, "ready": bool(self.agreed and self.key), "state": self.state if self.on or self.state == "error" else "off", "error": self.error,
-                "why": self.why, "n": self.n, "ms": self.ms, "last": self.last, "t": time.time(), "cameras": len(self.cameras), "every": EVERY,
-                "place": self.clip["place"] if self.clip else ""}
+        return {"on": self.on, "possible": self.possible, "key": bool(self.agreed and self.key), "use": sorted(self.use), "active": self.active,
+                "state": self.state if self.on or self.state == "error" else "off", "error": self.error,
+                "why": self.why, "n": self.n, "ms": self.ms, "last": self.last, "t": time.time(), "every": EVERY, "place": self.clip["place"] if self.clip else ""}
 
     def note(self):
         try:
@@ -116,7 +149,12 @@ class Roads:
         KEY.write_text(key, encoding="utf-8")
         self.agreed = f"{datetime.now():%Y-%m-%d}"
         self.db.set_setting("roads_terms", self.agreed)
-        self.listed = 0.
+        self.listed["london"], self.error = 0., ""
+
+    def choose(self, src: str, on: bool):
+        self.use = self.use | {src} if on else self.use - {src}
+        self.db.set_setting("roads_use", " ".join(sorted(self.use)))
+        self.note()
 
     def set(self, on: bool):
         self.on = on
@@ -126,7 +164,7 @@ class Roads:
         self.note()
 
     def begin(self):
-        if self.on and (self.thread is None or not self.thread.is_alive()) and self.agreed and self.key and not self.possible:
+        if self.on and (self.thread is None or not self.thread.is_alive()) and self.active and not self.possible:
             self.wake.clear()
             self.thread = threading.Thread(target=self.run, name="roads", daemon=True)
             self.thread.start()
@@ -146,21 +184,34 @@ class Roads:
             return "Pause, solange der Wächter dein Livebild prüft"
         return ""
 
-    def fetch(self, net: httpx.Client) -> tuple[dict, bytes] | None:
-        """The next camera and its newest clip. The key goes to TfL's own address only and never into an error text."""
-        if not self.cameras or time.time() - self.listed > LIST_AGE:
-            r = net.get(LIST, params={"app_key": self.key})
-            if r.status_code in (401, 403):
-                raise Refused
-            if r.status_code != 200:
-                raise OSError(f"Liste der Kameras: Antwort {r.status_code}")
-            self.cameras, self.listed = clean_list(r.json()), time.time()
-            random.shuffle(self.cameras)
-            if not self.cameras:
-                raise OSError("keine Kamera hat gerade ein Bild")
-        cam = self.cameras.pop()
+    def fetch(self, net: httpx.Client, src: str) -> tuple[list[dict], bytes | list[bytes]] | None:
+        """What the next turn looks at: (cameras, a clip) or (cameras, their single pictures)."""
+        if not self.cameras[src] or time.time() - self.listed[src] > LIST_AGE:
+            self.cameras[src], self.listed[src] = self.listing(net, src), time.time()
+            random.shuffle(self.cameras[src])
+            if not self.cameras[src]:
+                raise OSError(f"{NAMES[src]}: keine Kamera hat gerade ein Bild")
+        if src == "london":
+            cam = self.cameras[src].pop()
+            clip = self.load(net, cam["url"])
+            return ([cam], clip) if clip else None
+        cams, self.cameras[src] = self.cameras[src][-BATCH:], self.cameras[src][:-BATCH]
+        got = [(c, p) for c in cams if self.on and (p := self.load(net, f"{VIEWS}{c['id']}.jpg", NAMED))]
+        return ([c for c, _ in got], [p for _, p in got]) if got else None
+
+    def listing(self, net: httpx.Client, src: str) -> list[dict]:
+        """The key goes to TfL's own address only and never into an error text."""
+        r = net.get(LIST, params={"app_key": self.key}) if src == "london" else net.get(STATIONS, headers=NAMED)
+        if src == "london" and r.status_code in (401, 403):
+            raise Refused
+        if r.status_code != 200:
+            raise OSError(f"{NAMES[src]}: Liste der Kameras, Antwort {r.status_code}")
+        return clean_list(r.json()) if src == "london" else clean_stations(r.json())
+
+    def load(self, net: httpx.Client, url: str, headers=None) -> bytes | None:
+        """One clip or picture, if it is there, fresh and not oversized."""
         body = b""
-        with net.stream("GET", cam["url"]) as r:
+        with net.stream("GET", url, headers=headers) as r:
             if r.status_code != 200:
                 return None
             try:
@@ -173,7 +224,7 @@ class Roads:
                 body += part
                 if len(body) > BIGGEST:
                     return None
-        return cam, body
+        return body
 
     def start(self) -> bool:
         self.state = "load"
@@ -192,9 +243,14 @@ class Roads:
         for f in config.DATA.glob("roads-*.mp4"):       # if it was in the middle of opening one
             f.unlink(missing_ok=True)
 
-    def look(self, video: bytes) -> dict:
-        head = json.dumps({"t": time.time(), "strict": watch.strict(self.db.verdicts(road=True))}).encode()
-        self.proc.stdin.write(struct.pack(">I", len(head)) + head + struct.pack(">I", len(video)) + video)
+    def look(self, what: bytes | list[bytes]) -> dict:
+        head = {"t": time.time(), "strict": watch.strict(self.db.verdicts(road=True))}
+        if isinstance(what, list):
+            head = json.dumps({**head, "stills": [len(p) for p in what]}).encode()
+            self.proc.stdin.write(struct.pack(">I", len(head)) + head + b"".join(what))
+        else:
+            head = json.dumps(head).encode()
+            self.proc.stdin.write(struct.pack(">I", len(head)) + head + struct.pack(">I", len(what)) + what)
         self.proc.stdin.flush()
         line = self.proc.stdout.readline()
         if not line:
@@ -213,8 +269,12 @@ class Roads:
                     self.wake.wait(30)
                     self.wake.clear()
                     continue
+                active = self.active
+                if not active:
+                    break
+                src = active[self.turn % len(active)]
                 try:
-                    got = self.fetch(net)
+                    got = self.fetch(net, src)
                     if got is None:
                         pause = 2
                     else:
@@ -226,11 +286,15 @@ class Roads:
                         if answer.get("skip"):
                             pause = 2
                         else:
-                            self.keep(got[0], answer)
+                            self.keep(src, got[0], answer)
+                            self.turn += 1
                 except Refused:
-                    self.on, self.state, self.error = False, "error", "TfL nimmt den Schlüssel nicht an. Bitte prüfe ihn und gib ihn neu ein."
-                    self.db.set_setting("roads", "0")
+                    self.error = "TfL nimmt den Schlüssel nicht an. Bitte prüfe ihn und gib ihn neu ein."
                     KEY.unlink(missing_ok=True)         # the control room asks for a new one
+                    pause = 2
+                    if not self.active:                 # without London, Finland goes on alone
+                        self.on, self.state = False, "error"
+                        self.db.set_setting("roads", "0")
                 except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError, RuntimeError, AttributeError) as e:
                     if self.proc is not None and self.proc.poll() is None and isinstance(e, (httpx.HTTPError, OSError)):
                         fails = 0           # the network, not the models
@@ -242,7 +306,9 @@ class Roads:
                     text = type(e).__name__ if isinstance(e, httpx.HTTPError) else str(e)
                     log.warning("street test: %s", text)
                     if isinstance(e, httpx.HTTPError) or isinstance(e, OSError) and not dead:
-                        self.state, self.why, pause = "offline", "TfL ist gerade nicht erreichbar" if isinstance(e, httpx.HTTPError) else text, 120
+                        self.turn += 1                  # the other source may be there
+                        self.why = f"{NAMES[src]} ist gerade nicht erreichbar" if isinstance(e, httpx.HTTPError) else text
+                        self.state, pause = ("offline", 120) if len(active) == 1 else (self.state, EVERY)
                     else:
                         fails += 1
                         self.stop()
@@ -257,16 +323,30 @@ class Roads:
         self.clip = None
         self.note()
 
-    def keep(self, cam: dict, a: dict):
-        """Numbers and text go into the database, the masked pictures stay in memory until the next clip."""
-        t = time.time()
-        rows = [self.db.add_mistake(SESSION + cam["id"], t, {**f, "place": cam["place"]}, None) for f in a["found"]]
+    def keep(self, src: str, cams: list[dict], a: dict):
+        """Numbers and text go into the database, the masked pictures stay in memory until the next ones."""
+        t, still, frames = time.time(), src == "finland", a["frames"]
+        cam = lambda f: cams[frames[f["at"]]["n"]] if still else cams[0]
+        rows = [self.db.add_mistake(SESSION + cam(f)["id"], t, {**f, "place": cam(f)["place"], "src": src}, None) for f in a["found"]]
         for r in rows:
-            log.info("TESTSTRASSE %s: %s", cam["place"], watch.sentence(r))
-        self.db.add_road(t, cam["id"], cam["place"], {"sums": a["sums"], "light": a["light"], "found": len(rows), "model": model().name})
+            log.info("TESTSTRASSE %s: %s", r["place"], watch.sentence(r))
+        row = lambda sums, big, light, n, found: {"src": src, "n": n, "sums": sums, "big": big, "light": light, "found": found, "model": model().name}
+        if still:
+            by, at = {}, [f["at"] for f in a["found"]]
+            for k, f in enumerate(frames):
+                by.setdefault(watch.light(f), []).append((f, at.count(k)))
+            for group in by.values():           # one row for each sort of light, not for each picture
+                self.db.add_road(t, src, "", row(add(f["sums"] for f, _ in group), add(f["big"] for f, _ in group), round(sum(f["light"] for f, _ in group) / len(group), 2),
+                                                 len(group), sum(n for _, n in group)))
+            shows = [k for k, f in enumerate(frames) if f["shown"] or f["missed"]] or [0]                # empty roads are counted, but not shown
+            clip = {"place": f"{len(frames)} Kameras in Finnland", "fps": 0, "size": frames[0]["size"], "sums": add(f["sums"] for f in frames), "big": add(f["big"] for f in frames),
+                    "light": None, "pics": len(frames), "frames": [{**{x: frames[k][x] for x in ("jpeg", "shown", "missed", "size")}, "place": cams[frames[k]["n"]]["place"]} for k in shows]}
+        else:
+            self.db.add_road(t, cams[0]["id"], cams[0]["place"], row(a["sums"], a["big"], a["light"], 1, len(rows)))
+            shows, clip = range(len(frames)), {"place": cams[0]["place"], **{x: a[x] for x in ("fps", "size", "frames", "sums", "big", "light")}, "pics": 1}
+        shows = list(shows)
         self.n, self.ms, self.last = self.n + 1, a["ms"], t
-        self.clip = {"n": self.n, "t": t, "place": cam["place"], "fps": a["fps"], "size": a["size"], "frames": a["frames"], "sums": a["sums"], "light": a["light"],
-                     "found": [{**watch.describe(r), "at": f["at"]} for r, f in zip(rows, a["found"])]}
+        self.clip = {"n": self.n, "t": t, "src": src, **clip, "found": [{**watch.describe(r), "at": shows.index(f["at"]) if f["at"] in shows else 0} for r, f in zip(rows, a["found"])]}
         if self.hub.watch.loop:
             self.hub.watch.loop.call_soon_threadsafe(self.hub.broadcast, {"type": "road", "n": self.n})
         self.hub.watch.report()
@@ -276,42 +356,63 @@ class Roads:
         return report(self.db.roads(a, b), self.db.mistakes(a, b, 5000, road=True))
 
 
-def share(rows: list[dict], kind: str) -> tuple[int, int]:
-    """(found by the phone's model, seen by both big models) over some clips."""
-    return sum(r["sums"][kind][1] for r in rows), sum(r["sums"][kind][0] for r in rows)
+def add(sums) -> dict:
+    """[was there, the phone had it] of several pictures together."""
+    sums = list(sums)
+    return {k: [sum(s[k][i] for s in sums) for i in (0, 1)] for k in ("vehicle", "person")}
+
+
+def share(rows: list[dict], kind: str, field="sums") -> list[int]:
+    """[found by the phone's model, seen by both big models]."""
+    return add(r[field] for r in rows)[kind][::-1]
 
 
 def summary(rows: list[dict]) -> dict:
-    """What the control room draws: today, the last days, and by light."""
+    """What the control room draws: today, and for each source the last days, by size and by light."""
     day = lambda r: f"{datetime.fromtimestamp(r['t']):%Y-%m-%d}"
-    part = lambda rs: {k: share(rs, k) for k in ("vehicle", "person")} | {"clips": len(rs), "found": sum(r["found"] for r in rs)}
-    days, lights = {}, {}
-    for r in rows:
-        days.setdefault(day(r), []).append(r)
-        lights.setdefault(watch.light(r), []).append(r)
-    return {"today": part(days.get(f"{datetime.now():%Y-%m-%d}", [])), "days": [{"day": d, **part(rs)} for d, rs in sorted(days.items())][-14:],
-            "light": [{"light": k, **part(lights[k])} for k in ("hell", "dämmrig", "dunkel") if k in lights]}
+    today = f"{datetime.now():%Y-%m-%d}"
+
+    def part(rs):
+        sized = [r for r in rs if "big" in r]                   # the first clips were counted without the size
+        big, every = share(sized, "vehicle", "big"), share(sized, "vehicle")
+        return {"vehicle": share(rs, "vehicle"), "person": share(rs, "person"), "large": big, "small": [a - b for a, b in zip(every, big)],
+                "clips": sum(r.get("n", 1) for r in rs), "found": sum(r["found"] for r in rs)}
+
+    out = {"today": part([r for r in rows if day(r) == today]), "sources": []}
+    for src, name in NAMES.items():
+        mine, days, lights = [r for r in rows if r.get("src", "london") == src], {}, {}
+        for r in mine:
+            days.setdefault(day(r), []).append(r)
+            lights.setdefault(watch.light(r), []).append(r)
+        if mine:
+            out["sources"].append({"src": src, "name": name, "today": part(days.get(today, [])), "all": part(mine),
+                                   "days": [{"day": d, **part(rs)} for d, rs in sorted(days.items())][-14:],
+                                   "light": [{"light": k, **part(lights[k])} for k in ("hell", "dämmrig", "dunkel") if k in lights]})
+    return out
 
 
 def report(rows: list[dict], mistakes: list[dict]) -> str:
     """The part of the street test in the report on mistakes."""
     if not rows:
         return ""
-    s = summary(rows)
     p = lambda v: f"{100 * v[0] / v[1]:.0f} % von {v[1]}" if v[1] else "-"
-    out = ["", "# Teststraßen (Londoner Verkehrskameras), letzte 7 Tage", "",
+    line = lambda name, d: f"| {name} | {d['clips']} | {p(d['large'])} | {p(d['small'])} | {p(d['vehicle'])} | {p(d['person'])} | {d['found']} |"
+    out = ["", "# Teststraßen (öffentliche Verkehrskameras), letzte 7 Tage", "",
            "Anteil der Fahrzeuge und Personen, die das schnelle Modell des iPhones gefunden hat, gemessen an dem, was beide großen Modelle sicher sahen.",
-           "Nur ein Test: nicht zum Trainieren verwenden, niemand hat eingetragen, was wirklich zu sehen ist.", "",
-           "| Wann | Clips | Fahrzeuge | Personen | notierte Fehler |", "|---|---|---|---|---|"]
-    out += [f"| {d['day'][8:]}.{d['day'][5:7]}. | {d['clips']} | {p(d['vehicle'])} | {p(d['person'])} | {d['found']} |" for d in s["days"]]
-    out += [f"| Licht: {d['light']} | {d['clips']} | {p(d['vehicle'])} | {p(d['person'])} | {d['found']} |" for d in s["light"]]
+           "Große Fahrzeuge sind im Kamerabild mindestens 40 Punkte hoch: Was dort fehlt, liegt eher am Modell, bei den kleinen in London eher an der Kamera.",
+           "Nur ein Test: nicht zum Trainieren verwenden, niemand hat eingetragen, was wirklich zu sehen ist."]
+    for s in summary(rows)["sources"]:
+        what = "Clips" if s["src"] == "london" else "Bilder"
+        out += ["", f"## {s['name']} ({'Clips mit 352 × 288 Punkten' if s['src'] == 'london' else 'Einzelbilder mit 1280 × 720 Punkten'})", "",
+                f"| Wann | {what} | große Fahrzeuge | kleine Fahrzeuge | alle Fahrzeuge | Personen | notierte Fehler |", "|---|---|---|---|---|---|---|"]
+        out += [line(f"{d['day'][8:]}.{d['day'][5:7]}.", d) for d in s["days"]] + [line(f"Licht: {d['light']}", d) for d in s["light"]]
     kinds = {}
     for m in mistakes:
         if m["verdict"] != "wrong":
-            kinds.setdefault(watch.sentence(m), []).append(m)
-    out += ["", "| Notiert | Anzahl | Größe | Licht |", "|---|---|---|---|"]
-    for text, g in sorted(kinds.items(), key=lambda x: -len(x[1]))[:12]:
+            kinds.setdefault((watch.sentence(m), NAMES[m.get("src", "london")]), []).append(m)
+    out += ["", "## Was notiert wurde", "", "| Notiert | Wo | Anzahl | Größe | Licht |", "|---|---|---|---|---|"]
+    for (text, where), g in sorted(kinds.items(), key=lambda x: -len(x[1]))[:12]:
         heights = sorted(m["px"][1] for m in g)
         lights = {k: sum(watch.light(m) == k for m in g) for k in ("hell", "dämmrig", "dunkel")}
-        out.append(f"| {text} | {len(g)} | Mitte {heights[len(g) // 2]} Punkte hoch | {', '.join(f'{k} {n}' for k, n in lights.items() if n)} |")
+        out.append(f"| {text} | {where} | {len(g)} | Mitte {heights[len(g) // 2]} Punkte hoch | {', '.join(f'{k} {n}' for k, n in lights.items() if n)} |")
     return "\n".join(out) + "\n"
