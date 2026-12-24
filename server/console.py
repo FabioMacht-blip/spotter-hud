@@ -574,7 +574,12 @@ def make_router(hub: Hub) -> APIRouter:
             db.audit(who(req), "Prüfplatz: Aufnahme gelöscht", rid[:15])
             return {"ok": True}
         try:
-            return await asyncio.to_thread(hub.review.save, recording(rid), data)
+            before, out = hub.review.heads[recording(rid)], await asyncio.to_thread(hub.review.save, rid, data)
+            if out.get("ok") and not before["ok"]:
+                db.audit(who(req), "Prüfplatz: Aufnahme freigegeben", rid[:15])
+            elif before["done"] and not out["done"] and out["back"]:
+                db.audit(who(req), "Prüfplatz: Aufnahme zurückgegeben", rid[:15])
+            return out
         except ValueError as e:
             raise HTTPException(400, str(e))
 

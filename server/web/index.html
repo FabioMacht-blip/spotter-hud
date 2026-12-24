@@ -78,6 +78,7 @@
           <div class="scroll"><table id="revTable" hidden></table></div>
           <p class="hint" id="revFew"></p>
           <p class="hint" id="revLearn"></p>
+          <div class="hint" id="revUse"></div>
           <details><summary>So wird gezählt</summary>
             <ul class="hint">
               <li><b>Rechtzeitig erkannt:</b> Der Rahmen sitzt spätestens 1 Sekunde, nachdem etwas zu sehen war. Das zählt als Treffer. Er muss mindestens 0,4 Sekunden bleiben, ein kurzes Aufblitzen gilt nicht.</li>
@@ -86,6 +87,13 @@
               <li><b>Falscher Rahmen:</b> Dort ist nichts, und der Rahmen bleibt länger als 0,4 Sekunden.</li>
               <li><b>Fehler:</b> zu spät, nie erkannt, falscher Rahmen, doppelter Rahmen und falscher Name, alles zusammen.</li>
               <li><b>Stichprobe:</b> Der Zufall wählt, was aufgehoben wird. Würden nur auffällige Stellen zählen, sähe das System schlechter aus, als es ist. Aus Stichproben wird nie gelernt, sonst wäre die Prüfung verraten.</li>
+            </ul>
+          </details>
+          <details><summary>Was mit geprüften Aufnahmen passiert</summary>
+            <ul class="hint">
+              <li><b>Kontrolle:</b> Was du fertig geprüft hast, steht unter „Zu kontrollieren“. Der PC sucht Stellen, an denen deine Rahmen nicht zu dem passen, was die Modelle gesehen haben. Jemand schaut sie an und gibt die Aufnahme frei oder gibt sie mit einer Notiz zurück. Am besten macht das jemand anderes, oder du selbst an einem anderen Tag.</li>
+              <li><b>Freigegebene Fehler und Alarme:</b> Das nächste Training auf diesem PC lernt daraus.</li>
+              <li><b>Freigegebene Stichproben:</b> Nach jedem Training wird das neue Modell daran gemessen, neben dem Modell, das jetzt in der App ist.</li>
             </ul>
           </details>
         </section>
@@ -118,6 +126,7 @@
             <details><summary>Tasten</summary><p class="hint">Leertaste: abspielen. Pfeile: ein Bild vor oder zurück, mit Umschalt eine Sekunde. Mausrad: vergrößern, mit der rechten Maustaste verschieben. Ziehen: neuer Rahmen. 1 bis 9: Art des ausgewählten Rahmens. Entf: Rahmen entfernen. J und N: Vorschlag annehmen oder ablehnen. H: deine Rahmen aus, um erst selbst zu schauen. S: zeigt dazu, was das System wirklich eingerahmt hat. Eingabe: fertig.</p></details>
           </section>
           <div class="deskSide">
+            <section class="panel" id="revCheck" hidden></section>
             <section class="panel" id="revOne"></section>
             <section class="panel" id="revNotes"><h2>Darum geht es</h2><div class="rows" id="revNoteList"></div></section>
             <section class="panel"><h2>Alles im Bild <span id="revCount"></span></h2><p class="hint" id="revEarly"></p><div class="rows" id="revLanes"></div></section>

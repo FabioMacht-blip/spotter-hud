@@ -6,6 +6,7 @@ So that the PC stays smooth meanwhile, it takes only GB=3 of the graphics memory
 
 <folder> keeps the weights and the pictures for checking; the pictures that were learned from are deleted after every specialist.
 What the specialist is doing at the moment lies in <folder>/show, for the page "Agents" of the control room (show.py).
+Recordings that were corrected and released on the page "Prüfplatz" of the control room beside it are learned from, too (own.py).
 Nothing leaves this PC. The lists of pictures and the first models come from this
 project's own runs on GitHub (needs the program `gh`, signed in, and GH_REPO=owner/name outside of a checkout); only files made by
 its own branches, because a model file can contain a program. Night.py runs inside this small file so that Windows can load pictures in several processes at once.
@@ -78,10 +79,11 @@ def night(subject, folder, hours, latest=None):
             return print(f"{subject}: its first training is not finished yet")
     (folder / "pictures").mkdir(exist_ok=True)
     big = folder.parent / "watch/models/yolo26l.pt"      # the big model of the watchdog fills in what people did not mark (night.py, `others`)
+    checked = folder.parent.parent / "server/data/review"           # what a person has corrected and somebody has released (own.py)
     try:
         with open(folder / f"{subject}.log", "w", encoding="utf-8") as log:
             r = subprocess.run([sys.executable, __file__, "one", subject, str(state), str(hours)], cwd=folder, stdout=log, stderr=subprocess.STDOUT, timeout=latest and latest[0],
-                               env={**({"TEACHER": str(big)} if big.exists() else {}), **os.environ, "DEVICE": "0", "MORE": "3", "GB": os.environ.get("GB", "3"), "END": str(latest[1]) if latest else "", "SHOW": str(folder / "show"), "PICTURES": str(folder / "pictures"), "PYTHONUTF8": "1", "MIOPEN_LOG_LEVEL": "2",
+                               env={**({"TEACHER": str(big)} if big.exists() else {}), **({"OWN": str(checked)} if checked.is_dir() else {}), **os.environ, "DEVICE": "0", "MORE": "3", "GB": os.environ.get("GB", "3"), "END": str(latest[1]) if latest else "", "SHOW": str(folder / "show"), "PICTURES": str(folder / "pictures"), "PYTHONUTF8": "1", "MIOPEN_LOG_LEVEL": "2",
                                     "OPENBLAS_NUM_THREADS": "1"},          # else each of its five processes sets 0.3 GB aside for nothing
                                creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))        # whoever uses the PC goes first
     finally:

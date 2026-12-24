@@ -35,6 +35,15 @@ for f in sorted(root.glob("*-objects/duel-*.json"))[-1:]:
         print(f"| {n} | {a:.1f} % | {b:.1f} % | {low:+.1f} bis {high:+.1f} |")
     for k, (a, b) in d["each_poor"].items():
         print(f"| {PART[k]} auf schlechten Bildern | {a:.1f} % | {b:.1f} % | |")
+# What a person has checked in the control room (own.py): the only measure that no model had a say in.
+mine = {n: next((x["yours"] for x in reversed(h) if x.get("yours")), None) for n, h in states.items()}
+if any(mine.values()):
+    print("\n## Auf deinen eigenen Stichproben\n\n| Spezialist | Aufnahmen | Dinge | Modell in der App findet | neues Modell findet | Unterschied (zu 95 % dazwischen) | falsche Funde auf 100 Bildern |\n|---|---|---|---|---|---|---|")
+    for n, y in mine.items():
+        if y:
+            a, b = y["found"] or (None, None)
+            print(f"| {NAME[n]} | {y['recordings']} | {y['things']} | {'–' if a is None else f'{a:.0f} %'} | {'–' if b is None else f'{b:.0f} %'} | "
+                  + (f"{y['between'][0]:+.0f} bis {y['between'][1]:+.0f}" if y["between"] else "zu wenige Aufnahmen") + f" | {y['wrong'][0]:.0f} → {y['wrong'][1]:.0f} |")
 # How much a night still brings: the user wants to go on until it is next to nothing.
 print("\n| Spezialist | Gewinn pro Lauf (Schnitt der letzten 7) | Stand |\n|---|---|---|")
 for n, h in states.items():

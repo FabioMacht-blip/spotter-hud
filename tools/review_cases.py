@@ -4,7 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace as N
 os.environ["SPOTTER_TOKEN"] = "x"; sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 import review as r
-r.FOLDER = Path(tempfile.mkdtemp()) / "review"
+r.FOLDER = Path(tempfile.mkdtemp()) / "review"; r.USED = r.FOLDER.parent / "used.json"
 ok = []
 def check(name, good, more=""): ok.append(bool(good)); print("ok  " if good else "BAD ", name, "" if good else more)
 car = lambda x, i=1, label="car", y=.5, w=.2, h=.15: {"id": i, "kind": "vehicle", "label": label, "conf": .8, "box": [x, y, w, h]}
@@ -93,6 +93,41 @@ def bad(o):
     try: v.save(rid, {"objects": o}); return False
     except ValueError: return True
 check("nonsense is refused", all(map(bad, ["x", [{"id": "h1"}], [{**mine[-1], "to": 5000}], [{**mine[-1], "label": "<b>"}], [{**mine[-1], "keys": {"0": [0, 0, float("nan"), 1]}}], [mine[-1], mine[-1]], [{**mine[-1], "keys": {"../x": [0, 0, 1, 1]}}]])))
+# the second look
+frames = v.load(rid)[1]; hd = v.load(rid)[0]; seen = lambda **k: [d["kind"] for d in r.doubts({**hd, **k.pop("head", {})}, k.pop("frames", frames), marks(*k.pop("things", [])))]
+check("finished is not released: nothing for the training yet", v.heads[rid]["ok"] == 0 and "material" not in v.marks(rid) and v.info()["check"] == 1)
+check("only a person saw it: please look again", "alone" in [d["kind"] for d in m["doubts"]], m["doubts"])
+back = v.save(rid, {"objects": mine, "done": False, "back": "Hinten fehlt ein Auto"}); check("given back with a note, open again", back["back"] == "Hinten fehlt ein Auto" and not back["done"] and v.info()["check"] == 0 and not back["doubts"])
+check("no release without being finished", v.save(rid, {"objects": mine, "ok": True})["ok"] == 0)
+m = v.save(rid, {"objects": mine, "done": True, "ok": True}); mat = v.marks(rid)["material"]
+check("released: one picture a second, the material stays on the server", m["ok"] and "material" not in m and "material" not in v.open(rid)["marks"] and 18 <= len(mat) <= 20 and v.stats()["released"]["learn"] == [1, len(mat)], len(mat))
+check("changed afterwards: the release is gone", v.save(rid, {"objects": mine, "done": True})["ok"] == 0 and "material" not in v.marks(rid)); v.save(rid, {"objects": mine, "done": True, "ok": True})
+whole = thing(0, 39)
+c40 = clip(lambda k: [car(at(k))], 40)
+check("nothing to say when everything fits", r.doubts(head, c40, marks(whole)) == [], r.doubts(head, c40, marks(whole)))
+c40b = [{**f, "big": [["truck", .9, [.7, .6, .1, .1]]] if k in (5, 10, 15) else None} for k, f in enumerate(c40)]
+d = r.doubts(head, c40b, marks(whole)); check("the big model saw a thing that nobody marked", [x["kind"] for x in d] == ["left"] and d[0]["at"] == 10 and "Lkw" in d[0]["text"], d)
+weak = [{**f, "big": [["car", .4, [.7, .6, .1, .1]]] if k in (5, 15, 25)[:n] else None} for n in (2, 3) for k, f in enumerate(c40)]
+check("not sure, but again and again: a hint; only twice: nothing", r.doubts(head, weak[:40], marks(whole)) == [] and [x["kind"] for x in r.doubts(head, weak[40:], marks(whole))] == ["maybe"])
+check("... marked as not counting: fine", r.doubts(head, c40b, marks(whole, {"id": "h9", "label": "truck", "from": 0, "to": 39, "keys": {"0": [.7, .6, .1, .1]}, "skip": True})) == [])
+c40c = [{**f, "big": [["truck", .9, f["shown"][0]["box"]]] if k in (5, 10, 15) else None} for k, f in enumerate(c40)]
+d = r.doubts(head, c40c, marks(whole)); check("the big model calls it something else", [x["kind"] for x in d] == ["name"], d)
+gun = clip(lambda k: [car(at(k))] + ([{"id": None, "kind": "arm", "label": "KNIFE", "box": [.5, .5, .05, .05]}] if 5 < k < 12 else []), 40)
+d = r.doubts(head, gun, marks(whole)); check("a possible weapon that was none is always looked at", [x["kind"] for x in d] == ["weapon"], d)
+hop = {**whole, "keys": {"0": [.1, .1, .1, .1], "10": [.1, .1, .1, .1], "11": [.6, .6, .1, .1], "39": [.6, .6, .1, .1]}}
+check("a frame that jumps", "jump" in [x["kind"] for x in r.doubts(head, c40, marks(hop))])
+check("two frames on one thing", "double" in [x["kind"] for x in r.doubts(head, c40, marks(whole, {**whole, "id": "h2"}))])
+
+# what the training gets
+mk = lambda fr, *things, use="learn", src="phone": r.material({**head, "use": use, "src": src, "size": [540, 960]}, [{**f, "at": 0, "len": 1} for f in fr], (lambda q: {**q, "score": r.score(head, fr, q)})(marks(*things)))
+g = mk(gun, whole); check("the alarm that was none becomes a warning example", any(x["alarms"] for x in g) and all(x["items"][0][0] == "car" for x in g), g[0])
+check("... but not if there was a weapon", not any(x["alarms"] for x in mk(gun, whole, {"id": "h5", "label": "weapon", "from": 0, "to": 39, "keys": {"0": [.8, .1, .05, .05]}})))
+walk = {"id": "h3", "label": "person", "from": 0, "to": 39, "keys": {"0": [.5, .2, .1, .4]}}
+a, b = mk(c40, walk)[0], mk(c40, walk, src="london")[0]; check("people of the phone are learned, blocks of pixels in street pictures are painted over", a["items"][0][0] == "person" and not a["hide"] and not b["items"] and b["hide"], (a, b))
+b = mk(c40, {**walk, "skip": True})[0]; check("what does not count is painted over", not b["items"] and b["hide"] == [[.5, .2, .1, .4]], b)
+late = clip(lambda k: [car(.1 + .002 * k)] if k > 20 else [], 200); f = [x["k"] for x in mk(late, thing(0, 199, step=.002))]
+check("to learn from: those with a mistake first, a second apart, not more than twenty", len(f) == 20 and {0, 5, 10, 15, 20} <= set(f) and min(b - a for a, b in zip(f, f[1:])) >= 5, f)
+
 st = v.stats(); check("a piece with a mistake is no sample", st["learn"]["recordings"] == 1 and st["test"]["recordings"] == 0 and st["test"]["per15"] is None)
 again = r.Review(None, db); check("everything is there after a restart", again.heads.keys() == v.heads.keys() and again.where == v.where and again.stats() == st)
 now[0] += 4 * 86400; again.cleanup(); check("after some days only what was worked on is left", list(again.heads) == [rid] and len(list(r.FOLDER.iterdir())) == 3)

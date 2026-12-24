@@ -8,6 +8,7 @@ With TEACHER set, that model also fills in the things people were not asked abou
 Some of the new pictures are chosen on purpose (`choose`). Half of those with people or vehicles: as many each with cars, trucks, buses,
 motorcycles and bicycles; by chance alone 51 of 4800 showed a truck. And half of the look-alikes of the weapon finder: phones, umbrellas,
 baseball bats and so on that people marked. Until December 2026 it learned from 5 bats and 10 phones in 11992 pictures, and forgot bats.
+OWN names the folder with the recordings of the page "Prüfplatz", on the user's own PC only: own.py.
 
 <state> goes from night to night: model.pt (the best so far), first.pt (where it all began), trail.pt (tonight's pupil, if it was not
 clearly better yet, but not worse either: small gains may add up over several nights), hard.json, history.json.
@@ -46,6 +47,7 @@ from PIL import Image
 from ultralytics import YOLO
 
 from lists import CARS, COCO, PEOPLE, SUBJECTS
+import own
 from crops import roi                       # weapons/crops.py: cut the way the app looks at a person (path set in lists.py)
 from rough import rough
 from show import Show
@@ -83,6 +85,7 @@ if not small: FRESH, KEEP, CHECK = FRESH * MORE, KEEP * MORE, CHECK * min(MORE, 
 APART = .2 if subject == "objects" else .5  # this share of the new pictures are look-alikes
 TEACHER, FILL = os.environ.get("TEACHER") if subject == "objects" else None, .4        # the file of a big model that knows the same things
 AIM = .5                                    # this share of the new pictures is chosen on purpose, where lists.py says "often"
+OWN = os.environ.get("OWN")                 # what a person has checked and somebody has released, see own.py
 SURE, TINY = .25, 8                         # counts as found; smaller faces (points in the picture) are not worth arguing about
 show = Show(os.environ.get("SHOW") if mode == "run" else None, subject, NAMES, KIND, small)              # for the page "Agents" of the control room
 
@@ -237,7 +240,7 @@ def look(model, rows, title="", old=None):
             found = [(KIND[i[0]], max([q for c, q, b in det if KIND.get(c) == KIND[i[0]] and overlap(b, i[1:]) >= .3], default=0.)) for i in real
                      if min(i[3] * W, i[4] * H) * scale >= TINY]
             # In most pictures not everything is marked; there only the pictures without a target tell what is wrong.
-            count = r["neg"] or subject == "faces"
+            count = r["neg"] or subject == "faces" or bool(r.get("own"))
             wrong = [(KIND[c], q) for c, q, b in det if c in KIND and not any(overlap(b, i[1:]) >= .3 for i in real)] if count else []
             out.append({"found": found, "wrong": wrong, "count": count, "sure": [(c, q, b) for c, q, b in det if q >= .5 and not (r["neg"] and c in KIND)], "det": [d for d in det if d[1] >= SURE]})
         show.count(len(part))
@@ -310,10 +313,10 @@ if mode == "test":
     sys.exit()
 
 
-def complete(rows):
+def complete(rows, text="Sucht in den Bildern nach eigenen Fehlern"):
     """Counts the model's mistakes and adds things of a kind nobody marked in a picture: better the model's own opinion there
     than teaching "nothing there". What people did mark or deny stays as they said."""
-    show.step("search", "Sucht in den Bildern nach eigenen Fehlern", len(rows))
+    show.step("search", text, len(rows))
     said = look(YOLO(pupil), rows)
     for r, s in zip(rows, said):
         r["marked"] = r["items"]
@@ -322,7 +325,7 @@ def complete(rows):
         r["errors"] = sum(q < SURE for _, q in s["found"]) + 2 * sum(q >= SURE for _, q in s["wrong"]) \
             + 2 * sum(c in KIND and any(overlap(b, i[1:]) >= .5 for i in r["items"]) for c, _, b in s["det"] if alike)
         have = {i[0] for i in r["items"]} | {c for c, t in KIND.items() if t in {KIND.get(i[0]) for i in r["items"]}}
-        r["items"] = r["items"] + [[c, *b] for c, q, b in s["sure"] if c not in have and not (alike and c in KIND)]
+        r["items"] = r["items"] + [[c, *b] for c, q, b in s["sure"] if c not in have and not ((alike or r.get("own")) and c in KIND)]      # in our own pictures everything that counts is marked
     return {t: [sum(k == t and q < SURE for s in said for k, q in s["found"]), sum(k == t for s in said for k, _ in s["found"]), sum(k == t and q >= SURE for s in said for k, q in s["wrong"])] for t in S["targets"]}
 
 
@@ -342,10 +345,11 @@ def others(rows):
             marked, more = r["marked"], []
             finds = [((x0 / W, y0 / H, (x1 - x0) / W, (y1 - y0) / H), q, c) for (x0, y0, x1, y1), q, c in zip(p.boxes.xyxy.tolist(), p.boxes.conf.tolist(), p.boxes.cls.int().tolist())]
             for b, q, c in finds:
+                if r.get("own") and (c in KIND or any(i[0] == c and overlap(b, i[1:]) >= .3 for i in marked)): continue
                 if c in KIND and (r["neg"] or q < .5 or any(i[0] == c or KIND.get(i[0]) == KIND[c] and overlap(b, i[1:]) >= .3 for i in marked)): continue
                 more.append((c, q, b))
             called = [max(((overlap(b, i[1:]), c) for b, q, c in finds if q >= .5 and KIND.get(c) == KIND[i[0]]), default=(0, 0)) for i in marked]
-            named = [[c if o >= .6 else i[0], *i[1:]] for i, (o, c) in zip(marked, called)]
+            named = marked if r.get("own") else [[c if o >= .6 else i[0], *i[1:]] for i, (o, c) in zip(marked, called)]
             renamed += sum(a[0] != b[0] for a, b in zip(named, marked))
             r["items"] = named + [[c, *b] for c, _, b in more]
             added += len(more)
@@ -406,16 +410,23 @@ again = [r for k in ("pos", "neg") for r in prepare([h for h in old if h in list
 if again: complete(again)
 learn = (bad[:KEEP // 3] + again)[:KEEP // 2]
 learn += random.Random(night).sample(good, min(len(good), max(KEEP // 10, 3 * len(learn)), KEEP - len(learn)))
+ours, whose = own.gather(OWN, work / "own", "learn", subject, NAMES) if not first else ([], {})
+if ours:
+    ours = random.Random(night).sample(ours, min(len(ours), max(10, KEEP // 10)))
+    complete(ours, "Schaut sich an, was du im Prüfplatz korrigiert hast")
+    print(f"{len(ours)} pictures of {whose['recordings']} released recordings, mistakes in {sum(bool(r['errors']) for r in ours)}, {whose['left_out']} recordings left out", flush=True)
+    learn += ours
 random.Random(night).shuffle(learn)
 if TEACHER and not first:
     began = time.time()
     others(learn)
     hours = max(hours * .6, hours - (time.time() - began) / 3600)      # it takes this time from the learning, so that the night ends when it should
 sharp = learn
-show.facts(new=len(rows), without=sum(r["neg"] for r in rows), mistakes=len(bad), learn=len(learn), own=sum(bool(r.get("errors")) for r in learn), again=len(again), checked=0,
+show.facts(new=len(rows), without=sum(r["neg"] for r in rows), mistakes=len(bad), learn=len(learn), own=sum(bool(r.get("errors")) for r in learn), again=len(again), checked=0, yours=len(ours),
            things={t: sum(KIND.get(i[0]) == t for r in learn for i in r["items"]) for t in S["targets"]})
 show.step("spoil", "Macht die Hälfte der Bilder absichtlich schlecht: verwackelt, dunkel, weit weg", len(learn) // 2)
-learn = [r for r in learn if zlib.crc32(f"{night} {r['id']}".encode()) % 2] + spoil([r for r in learn if not zlib.crc32(f"{night} {r['id']}".encode()) % 2], work / "rough")
+fine = lambda r: bool(r.get("own") or zlib.crc32(f"{night} {r['id']}".encode()) % 2)         # our own look like the app's already
+learn = [r for r in learn if fine(r)] + spoil([r for r in learn if not fine(r)], work / "rough")
 
 
 def lay(rows, data):
@@ -541,7 +552,14 @@ if taken: shutil.copy(new, model)
 goes_on = not taken and not worse and both[1] >= both[0] - .5
 if goes_on: shutil.copy(new, trail)
 else: trail.unlink(missing_ok=True)
-history.append({"night": night + 1, "date": str(today), "new_pictures": len(rows), "with_mistakes": len(bad), "learned_from": len(learn), "way": WAYS[0] if first else way,
+samples, which = own.gather(OWN, work / "samples", "test", subject, NAMES) if not first else ([], {})
+yours = None
+if samples:                                 # only told, it decides nothing
+    show.step("check", "Prüfung an deinen eigenen Stichproben", 2 * len(samples))
+    a = look(YOLO(START or state / "first.pt"), samples, "Modell in der App")
+    yours = own.against(a, look(YOLO(new), samples, "Neues Modell", a), samples, SURE)
+if OWN and (ours or samples): own.note(OWN, subject, {"learned": {"recordings": whose.get("recordings", 0), "pictures": len(ours), "left_out": whose.get("left_out", 0)}, "measured": yours, "not_measured": which.get("left_out", 0)})
+history.append({"yours": yours, "own": len(ours), "night": night + 1, "date": str(today), "new_pictures": len(rows), "with_mistakes": len(bad), "learned_from": len(learn), "way": WAYS[0] if first else way,
                 "checked_on": len(gate), "before": round(now[0], 2), "after": round(now[1], 2), "shaky": [round(x, 2) for x in phone], "surely_between": sure and [round(x, 2) for x in sure], "each": each, "each_shaky": each_shaky, "taken": bool(taken)})
 (state / "history.json").write_text(json.dumps(history, indent=1))
 (state / "hard.json").write_text(json.dumps(list(dict.fromkeys(old + [r["id"] for r in bad[:KEEP // 3]]))[-KEEP:]))
@@ -551,6 +569,10 @@ say(f"### {title}: Nacht {night + 1}\n"
     + f"**{now[1]:.1f} %**" + ("" if first else f" (Unterschied mit den verwackelten Bildern zu 95 % zwischen {sure[0]:+.1f} und {sure[1]:+.1f}" + ("; die Mitte aus altem und neuem Modell war besser als das neue" if way.endswith("middle") else "") + "). " + ("**Übernommen** als neuer Vorschlag." if taken else "**Nicht übernommen**, das alte Modell bleibt" + (f", weil schlechter bei: {', '.join(worse)}." if worse else ". Der neue Stand lernt morgen weiter." if goes_on else "."))))
 say("\n| Prüfer für | vorher | neu |\n|---|---|---|\n" + "\n".join(f"| {t} | {a:.1f} % | {b:.1f} % |" for t, (a, b) in [*((GERMAN[t], x) for t, x in each.items()), ("alles auf schlechten Bildern (unscharf, dunkel, verwackelt)", phone), *((GERMAN[t] + " auf schlechten Bildern", x) for t, x in each_shaky.items() if len(each) > 1)]))
 say("\n| Nacht | vorher | neu | übernommen |\n|---|---|---|---|\n" + "\n".join(f"| {h['date']} | {h['before']:.1f} % | {h['after']:.1f} % | {'ja' if h['taken'] else 'nein'} |" for h in history[-14:]))
+if yours:
+    say(f"\nAuf deinen eigenen Stichproben ({yours['recordings']} Aufnahmen, {yours['pictures']} Bilder): "
+        + (f"von {yours['things']} Dingen findet das Modell in der App {yours['found'][0]:.0f} %, das neue {yours['found'][1]:.0f} %" + (f" (Unterschied zu 95 % zwischen {yours['between'][0]:+.0f} und {yours['between'][1]:+.0f})" if yours["between"] else " (zu wenige Aufnahmen für ein Urteil)") + "; " if yours["found"] else "")
+        + f"falsche Funde auf 100 Bildern: {yours['wrong'][0]:.0f}, neu {yours['wrong'][1]:.0f}.")
 show.facts(before=now[0], after=now[1], poor=phone, taken=bool(taken))
 show.step("done", "Fertig: " + ("erstes Modell" if first else "besser geworden, wird übernommen" if taken else "nicht besser, das bisherige Modell bleibt"))
 print(f"RESULT done in {(time.time() - start) / 60:.0f} minutes")

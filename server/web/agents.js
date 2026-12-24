@@ -160,9 +160,9 @@ function drawFacts(a) {
     const sorts = Object.entries(a.kinds), missed = f.missed || {};
     out.push(part("Womit er übt", h("dl", {}, ...dl([["Neue Bilder angesehen", num(f.new)], f.without && ["davon ohne gesuchte Dinge", num(f.without)], f.mistakes != null && ["Bilder mit eigenen Fehlern", num(f.mistakes)],
         ...sorts.filter(([k]) => missed[k] && missed[k][1]).map(([k, name]) => [name + " übersehen", `${num(missed[k][0])} von ${num(missed[k][1])}`]),
-        f.learn && ["Lernt aus", num(f.learn) + " Bildern"], f.learn && ["davon mit Fehlern", num(f.own)], f.learn && ["davon absichtlich verschlechtert", "etwa die Hälfte"],
+        f.learn && ["Lernt aus", num(f.learn) + " Bildern"], f.learn && ["davon mit Fehlern", num(f.own)], f.yours && ["davon von dir im Prüfplatz geprüft", num(f.yours)], f.learn && ["davon absichtlich verschlechtert", "etwa die Hälfte"],
         ...sorts.filter(([k]) => f.things && f.things[k]).map(([k, name]) => [name + " darauf", num(f.things[k])]), f.checked && ["Prüfbilder", num(f.checked)]])),
-      h("p", {className: "hint"}, "Freie Fotos aus der Sammlung Open Images, von Menschen markiert. Deine eigenen Aufnahmen sind nie dabei. Nach dem Training werden die Übungsbilder gelöscht.")));
+      h("p", {className: "hint"}, f.yours ? "Freie Fotos aus der Sammlung Open Images, von Menschen markiert, dazu verpixelte Bilder, die du im Prüfplatz geprüft und freigegeben hast. Nach dem Training werden die Übungsbilder gelöscht." : "Freie Fotos aus der Sammlung Open Images, von Menschen markiert. Nach dem Training werden die Übungsbilder gelöscht.")));
   }
   const ways = Object.entries(a.marks || {}).filter(([, v]) => v.length);
   if (ways.length) out.push(part("Übungsnote nach jeder Runde", ...ways.map(([way, v]) => h("div", {className: "marks"}, h("span", {}, ways.length > 1 || way !== "plain" ? way === "teacher" ? "Mit Lehrer" : "Normal" : ""), curve(v), h("b", {}, num(v[v.length - 1], 1)))),

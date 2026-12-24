@@ -57,7 +57,9 @@ jobs:
       - if: env.GO == 'true'
         run: |
           if [ "${{ inputs.open_test }}" = true ]; then python tools/nightly/night.py test $SUBJECT state
-          elif [ "$TRIAL" = true ]; then for k in 1 2; do python tools/nightly/night.py run $SUBJECT state 0; done; python tools/nightly/night.py test $SUBJECT state   # the first night starts from nothing, the second goes on
+          elif [ "$TRIAL" = true ]; then
+            python tools/own_cases.py own-trial/review && export OWN=$PWD/own-trial/review        # made-up recordings, as if a person had checked them
+            for k in 1 2; do python tools/nightly/night.py run $SUBJECT state 0; done; python tools/nightly/night.py test $SUBJECT state   # the first night starts from nothing, the second goes on
           else python tools/nightly/night.py run $SUBJECT state 3.5; fi
       - if: env.GO == 'true'
         uses: actions/upload-artifact@v4

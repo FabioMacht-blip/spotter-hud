@@ -12,6 +12,10 @@ Two piles that never mix, so that the figures stay honest:
 - "learn": chosen because something went wrong. They show mistakes and are material for the training, but as figures they would look too bad.
 For the street test the camera decides which pile, because the same street in both would give the test away.
 
+A finished recording is not used at once. First somebody looks over it a second time (page "Prüfplatz", "Zu kontrollieren"): `doubts` lists the
+places that do not fit what the models saw, and whoever looks over it releases it or gives it back with a note. Only what was released gets
+`material`: the pictures and frames the night training may use (tools/nightly/own.py) - "learn" to learn from, "test" to measure new models.
+
 One recording is three files: <id>.json (line 1: what it is, line 2: the frames with what the system showed), <id>.bin (the pictures
 one after the other) and <id>.marks.json (what people say is there).
 """
@@ -290,7 +294,132 @@ def part(done: list[dict]) -> dict:
     return out
 
 
+# ---- the second look -----------------------------------------------------------------------------------
+CHECK = 1                   # change it together with doubts() or material(), then finished recordings are gone through again
+STEP, MOST = 1., 20         # out of a clip one picture a second is used, and not more than so many
+LOOKS = ("weapon", "left", "name", "double", "maybe", "drift", "jump", "alone")          # the most important first
+
+
+def doubts(head: dict, frames: list[dict], marks: dict) -> list[dict]:
+    """Places a second person should look at, because the marks do not fit what the system or the big models saw. None of them has to be wrong."""
+    still, s, n, out = head["still"], [f["s"] for f in frames], len(frames), []
+    real, away = [o for o in marks["objects"] if not o.get("skip")], [o for o in marks["objects"] if o.get("skip")]
+    at = {o["id"]: {k: b for k in range(o["from"], o["to"] + 1) for b in [box_at(o, k)] if b} for o in real}
+    was = lambda label: "Waffe" if label == "weapon" else watch.name(label)
+
+    def tell(kind, k, text, box=None, o=None, label=""):
+        out.append({"key": f"{kind}-{o['id'] if o else ''}-{k}", "kind": kind, "at": k, "text": text, "box": box and [round(v, 4) for v in box], **({"id": o["id"]} if o else {"label": label if label in LABELS else "other"})})
+    finds = [[(group(l), l, b, q, True) for l, q, b in f.get("big") or []] + [(group(m["label"]), m["label"], m["box"], .8 if m["sure"] else .4, True) for m in f.get("missed") or []]
+             + [(group(i["label"], i["kind"]), i["label"], i["box"], i.get("conf") or .5, False) for i in f["shown"]] for f in frames]
+
+    # Somebody saw something, and nothing is marked there. The big model does not look at every picture of the phone: up to two of its looks may lie between.
+    chains, looks = [], [k for k, f in enumerate(frames) if f.get("big") is not None]
+    joins = lambda a, b, big: s[b] - s[a] < GONE or big and s[b] - s[a] < 6 and sum(a < k < b for k in looks) < 2
+    for k in range(n):
+        here, off = [(group(o["label"]), at[o["id"]][k]) for o in real if k in at[o["id"]]], [b for o in away for b in [box_at(o, k)] if b]
+        for g, label, b, q, big in finds[k]:
+            if g == "other" or big and q < (.6 if still else .3) or any(g == x and (overlap(b, y) >= .3 or inside(b, y) > .7) for x, y in here) or any(overlap(b, y) >= .3 or inside(b, y) > .6 for y in off):
+                continue
+            c = next((c for c in chains if c["g"] == g and (c["ks"][-1] == k if still else joins(c["ks"][-1], k, big)) and overlap(b, c["box"]) >= .25), None)
+            if c is None:
+                c = {"g": g, "ks": [], "boxes": [], "labels": [], "big": set(), "weak": set(), "q": 0}
+                chains.append(c)
+            c["ks"].append(k)
+            c["boxes"].append(b)
+            c["labels"].append(label)
+            c["box"], c["q"] = b, max(c["q"], q) if not big else c["q"]
+            if big:
+                c["big" if q >= .6 else "weak"].add(k)
+    for c in chains:
+        m, long = len(c["ks"]) // 2, s[c["ks"][-1]] - s[c["ks"][0]]
+        label = Counter(c["labels"]).most_common(1)[0][0]
+        if c["g"] == "weapon":
+            tell("weapon", c["ks"][m], "Das System hat eine mögliche Waffe gemeldet, eingetragen ist keine", c["boxes"][m], label="weapon")
+        elif len(c["big"]) >= (1 if still else 2):
+            tell("left", c["ks"][m], f"Das große Modell sieht hier etwas ({was(label)}), eingetragen ist nichts", c["boxes"][m], label=label)
+        elif len(c["big"] | c["weak"]) >= 3 and long >= 1.5:
+            tell("maybe", c["ks"][m], f"Das große Modell war nicht sicher, sieht hier aber immer wieder etwas ({was(label)})", c["boxes"][m], label=label)
+        elif not still and c["q"] >= .7 and long >= 2:
+            tell("left", c["ks"][m], f"Das System hatte hier {long:.0f} s lang einen Rahmen ({was(label)}), eingetragen ist nichts", c["boxes"][m], label=label)
+
+    for o in real:
+        g, mine, near, off, told, called = group(o["label"]), at[o["id"]], 0, [], False, []
+        for k, b in mine.items():
+            fits = [(overlap(b, x), label, q, big) for y, label, x, q, big in finds[k] if y == g]
+            best = max((f[0] for f in fits), default=0)
+            near += best >= .1
+            if best >= (FIT if b[3] >= SMALL else FIT_SMALL):
+                off = []
+            elif best >= .1:
+                off.append(k)
+            if len(off) >= (1 if still else 3) and not told:            # once is enough
+                told = True
+                tell("drift", off[len(off) // 2], f"{was(o['label'])}: Der Rahmen sitzt hier vielleicht nicht genau", mine[off[len(off) // 2]], o)
+            called += [label for f, label, q, big in fits if big and f >= .5 and q >= .6]
+        if g in ("person", "vehicle") and not near:
+            k = list(mine)[len(mine) // 2]
+            tell("alone", k, f"{was(o['label'])}: Kein Modell hat das gesehen, nur ein Mensch. Bitte bestätigen", mine[k], o)
+        if g == "vehicle" and len(called) >= (1 if still else 2):
+            most, times = Counter(called).most_common(1)[0]
+            if most != o["label"] and times * 2 > len(called):
+                tell("name", next(k for k in mine if any(label == most and big and overlap(mine[k], x) >= .5 for _, label, x, q, big in finds[k])), f"Eingetragen ist {was(o['label'])}, das große Modell sagt {was(most)}", None, o)
+        ks = list(mine)
+        for a, b in zip(ks, ks[1:]) if not still else ():
+            p, q = mine[a], mine[b]
+            edge = any(x[0] < .01 or x[1] < .01 or x[0] + x[2] > .99 or x[1] + x[3] > .99 for x in (p, q))
+            if s[b] - s[a] <= .6 and not edge and (math.hypot(p[0] + p[2] / 2 - q[0] - q[2] / 2, p[1] + p[3] / 2 - q[1] - q[3] / 2) > max(p[2], p[3]) or not .4 < p[2] * p[3] / (q[2] * q[3]) < 2.5):
+                tell("jump", b, f"{was(o['label'])}: Der Rahmen springt hier", q, o)
+                break
+    for i, a in enumerate(real):
+        for b in real[i + 1:]:
+            both = [k for k in at[a["id"]] if k in at[b["id"]]] if group(a["label"]) == group(b["label"]) else []
+            same = [k for k in both if overlap(at[a["id"]][k], at[b["id"]][k]) >= .7]
+            if same and len(same) * 2 >= len(both):
+                tell("double", same[0], f"{was(a['label'])}: Hier liegen zwei Rahmen übereinander", at[a["id"]][same[0]], a)
+    return sorted(out, key=lambda d: (LOOKS.index(d["kind"]), d["at"]))[:30]
+
+
+def material(head: dict, frames: list[dict], marks: dict) -> list[dict]:
+    """The pictures of a released recording for the night training: {k, at, len, size, items [[name, x, y, w, h]], hide [box], alarms [box], weapon}.
+    hide: what must be painted over, because the picture would teach something wrong there: things that do not count or are too small to
+    be told, and in street pictures all people, of whom only blocks of pixels are left. alarms: possible weapons that were none."""
+    wrong, hits = marks["score"]["wrong"], {i: set(o["hits"]) for i, o in marks["score"]["objects"].items()}
+    phone, rows = head["src"] == "phone", []
+    for k, f in enumerate(frames):
+        high, items, hide, weapon, faults = (f.get("size") or head["size"])[1], [], [], False, len(wrong.get(str(k), []))
+        for o in marks["objects"]:
+            b, g = box_at(o, k), group(o["label"])
+            if not b:
+                continue
+            x, y = max(0., b[0]), max(0., b[1])
+            cut = [x, y, min(1., b[0] + b[2]) - x, min(1., b[1] + b[3]) - y]
+            if min(cut[2:]) <= 0:
+                continue
+            weapon = weapon or g == "weapon"
+            if o.get("skip") or g == "person" and not phone or g in ("person", "vehicle") and (cut[2] * cut[3] < .25 * b[2] * b[3] or cut[3] * high < 8):
+                hide.append(cut)
+            elif g in ("person", "vehicle"):
+                items.append([o["label"], *cut])
+                faults += k not in hits.get(o["id"], ())
+        if not phone:
+            hide += [i["box"] for i in f["shown"] if i["kind"] == "person"]
+        gone = [i for i in items if any(inside(i[1:], h) > .6 for h in hide)]          # hardly anything of it would be left
+        arms = [i["box"] for i in f["shown"] if i["kind"] == "arm" and not any(overlap(i["box"], h) >= .3 or inside(i["box"], h) > .6 for h in hide)]
+        rows.append({"k": k, "at": f["at"], "len": f["len"], "size": f.get("size") or head["size"], "items": [[i[0], *(round(v, 4) for v in i[1:])] for i in items if i not in gone],
+                     "hide": [[round(v, 4) for v in h] for h in hide + [i[1:] for i in gone]], "alarms": [] if weapon else arms, "weapon": weapon, "faults": faults})
+    if head["still"]:
+        return rows
+    chosen = []             # neighbours look the same: a second apart. To learn from, those with a mistake come first; to measure, as they come.
+    for r in sorted(rows, key=lambda r: (-min(r["faults"], 3) if head["use"] == "learn" else 0, r["k"])):
+        if len(chosen) < MOST and all(abs(frames[r["k"]]["s"] - frames[x["k"]]["s"]) >= STEP - .01 for x in chosen):
+            chosen.append(r)
+    return sorted(chosen, key=lambda r: r["k"])
+
+
 # ---- keeping -------------------------------------------------------------------------------------------
+USED = config.DATA / "review_used.json"         # written by the night training: what it has learned from, and how the new model did on the samples
+
+
 class Review:
     def __init__(self, hub, db):
         self.hub, self.db = hub, db
@@ -313,16 +442,26 @@ class Review:
     def enter(self, head: dict):
         """Puts a recording into the list, together with what people have done with it."""
         m = self.marks(head["id"])
-        head.update(done=m["done"] if m else 0, checked=len(m["checked"]) if m else 0, begun=bool(m), score=m["score"] if m else None)
-        if m and m["score"].get("rule") != RULE:
+        if m and (m["score"].get("rule") != RULE or m["done"] and m.get("check") != CHECK):
             _, frames = self.load(head["id"])
-            head["score"] = m["score"] = score(head, frames, m)
+            m["score"] = score(head, frames, m)
+            self.look_over(head, frames, m)
             self.write(head["id"], m)
+        head.update(done=m["done"] if m else 0, checked=len(m["checked"]) if m else 0, begun=bool(m), score=m["score"] if m else None, ok=m.get("ok", 0) if m else 0,
+                    back=m.get("back", "") if m else "", doubts=len(m.get("doubts", [])) if m else 0, used=len(m.get("material", [])) if m else 0)
         self.heads[head["id"]] = head
         for n in head["notes"]:
             for key in ("mid", "aid"):
                 if n.get(key):
                     self.where[f"{key[0]}{n[key]}"] = head["id"]
+
+    @staticmethod
+    def look_over(head: dict, frames: list[dict], m: dict):
+        """Adds to the marks what the second look needs, and after the release what the training needs."""
+        m.update(check=CHECK, doubts=doubts(head, frames, m) if m["done"] else [], ok=m.get("ok", 0) if m["done"] else 0)
+        m.pop("material", None)
+        if m["ok"]:
+            m["material"] = material(head, frames, m)
 
     @property
     def size(self) -> int:
@@ -331,17 +470,19 @@ class Review:
     def info(self) -> dict:
         now = time.time()
         return {"phone": self.phone, "roads": self.roads, "size": self.size, "full": self.size >= FULL, "days": DAYS, "around": [BEFORE, AFTER], "piece": PIECE,
-                "live": sum(now - t["frames"][-1]["t"] < 3 for t in list(self.tapes.values()) if t["frames"]), "n": len(self.heads), "open": sum(not h["done"] for h in list(self.heads.values()))}
+                "live": sum(now - t["frames"][-1]["t"] < 3 for t in list(self.tapes.values()) if t["frames"]), "n": len(self.heads), "open": sum(not h["done"] for h in list(self.heads.values())),
+                "check": sum(h["done"] and not h["ok"] for h in list(self.heads.values()))}
 
     def overview(self) -> list[dict]:
-        keep = ("id", "t", "seconds", "pictures", "src", "still", "place", "why", "use", "done", "checked", "begun", "bytes")
+        keep = ("id", "t", "seconds", "pictures", "src", "still", "place", "why", "use", "done", "checked", "begun", "bytes", "ok", "back", "doubts", "used")
         return [{**{k: h[k] for k in keep}, "notes": [n["label"] if n["kind"] == "alarm" else n["text"] for n in h["notes"]][:4], "noted": len(h["notes"]), "sums": h["score"]["sums"] if h["done"] else None}
                 for h in sorted(self.heads.values(), key=lambda h: -h["t"])]
 
     def stats(self) -> dict:
         done = [h for h in list(self.heads.values()) if h["done"]]
         test, learn = [[h for h in done if h["use"] == u] for u in ("test", "learn")]
-        out = {"test": part([h["score"] for h in test]), "learn": part([h["score"] for h in learn]), "sources": {}}
+        out = {"test": part([h["score"] for h in test]), "learn": part([h["score"] for h in learn]), "sources": {},
+               "released": {u: [sum(bool(h["ok"]) for h in hs), sum(h["used"] for h in hs)] for u, hs in (("test", test), ("learn", learn))}, "trained": self.trained()}
         for src in ("phone", "london", "finland"):
             mine = [h for h in test if h["src"] == src]
             if mine:
@@ -349,6 +490,14 @@ class Review:
                 if src != "phone":          # what the models themselves had guessed for the very same pictures
                     out["sources"][src]["guess"] = [round(sum(h["guess"][i] for h in mine if h.get("guess")), 1) for i in (0, 1)]
         return out
+
+    @staticmethod
+    def trained() -> dict:
+        """What the last night training of each specialist did with the released recordings: {subject: {...}}"""
+        try:
+            return json.loads(USED.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
 
     def set(self, phone: bool | None = None, roads: bool | None = None):
         if phone is not None:
@@ -541,7 +690,7 @@ class Review:
         if not marks:
             marks = {"objects": suggest(head, frames), "checked": [], "done": 0}
             marks["score"] = score(head, frames, marks)
-        return {**head, "frames": frames, "marks": marks}
+        return {**head, "frames": frames, "marks": {k: v for k, v in marks.items() if k != "material"}}
 
     def save(self, rid: str, raw: dict) -> dict:
         """What somebody has marked, checked before it is written down. Raises ValueError if it makes no sense."""
@@ -551,10 +700,13 @@ class Review:
         checked = sorted({k for k in raw.get("checked") or [] if type(k) is int and 0 <= k < n})
         objects = clean(raw.get("objects"), n)
         done = raw.get("done") is True and (not head["still"] or len(checked) == n) and not any(o.get("ask") for o in objects)
-        marks = {"objects": objects, "checked": checked, "done": (old.get("done") or time.time()) if done else 0, "changed": time.time()}
+        # ok: somebody has looked over it a second time and releases it. back: it goes back to whoever marked it, with a note.
+        marks = {"objects": objects, "checked": checked, "done": (old.get("done") or time.time()) if done else 0, "changed": time.time(),
+                 "ok": (old.get("ok") or time.time()) if done and raw.get("ok") is True else 0, "back": "" if done else str(raw.get("back") or "")[:300]}
         marks["score"] = score(head, frames, marks)
         if raw.get("look") is True:             # only asked how it would count
             return marks
+        self.look_over(head, frames, marks)
         with self.lock:
             if rid not in self.heads:
                 raise ValueError("Die Aufnahme wurde gelöscht")
@@ -564,7 +716,7 @@ class Review:
             for mid, verdict in verdicts(head, frames, marks).items():
                 if self.db.mistake(mid):
                     self.db.judge_mistake(mid, verdict)
-        return marks
+        return {k: v for k, v in marks.items() if k != "material"}
 
 
 def clean(raw, n: int) -> list[dict]:
