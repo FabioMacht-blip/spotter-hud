@@ -42,8 +42,10 @@ if any(mine.values()):
     for n, y in mine.items():
         if y:
             a, b = y["found"] or (None, None)
-            print(f"| {NAME[n]} | {y['recordings']} | {y['things']} | {'–' if a is None else f'{a:.0f} %'} | {'–' if b is None else f'{b:.0f} %'} | "
+            print(f"| {NAME[n]} | {y['recordings']}{'*' if y.get('near') else ''} | {y['things']} | {'–' if a is None else f'{a:.0f} %'} | {'–' if b is None else f'{b:.0f} %'} | "
                   + (f"{y['between'][0]:+.0f} bis {y['between'][1]:+.0f}" if y["between"] else "zu wenige Aufnahmen") + f" | {y['wrong'][0]:.0f} → {y['wrong'][1]:.0f} |")
+    if any(y and y.get("near") for y in mine.values()):
+        print("\n\\* Darunter sind Stichproben aus derselben Stunde wie Lernmaterial, das macht die Zahl eher zu gut.")
 # How much a night still brings: the user wants to go on until it is next to nothing.
 print("\n| Spezialist | Gewinn pro Lauf (Schnitt der letzten 7) | Stand |\n|---|---|---|")
 for n, h in states.items():

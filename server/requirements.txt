@@ -8,3 +8,4 @@ tzdata
 websockets>=12
 sgp4
 numpy
+pillow

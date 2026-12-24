@@ -6,7 +6,7 @@ const review = (() => {
   const WHY = {random: "Stichprobe", mistake: "Fehler notiert", alarm: "Alarm", hand: "Von dir aufgehoben"};
   const DRAWN = {right: "erkannt", missed: "nicht erkannt", wrong: "falscher Rahmen", extra: "bitte entscheiden", other: "zählt nicht"};
   const R = {list: [], stats: null, source: {}, pick: "open", rec: null, objects: [], checked: [], done: false, score: null, at: 0, sel: null, note: null, playing: 0, speed: 1,
-    mine: true, system: false, bright: false, last: "car", undo: [], seq: 0, sent: 0, timer: 0, zoom: {k: 1, x: 0, y: 0}, blobs: [], maps: new Map(), busy: false, early: 0, ok: false, back: "", doubts: [], looked: new Set(), asks: false};
+    mine: true, system: false, bright: false, last: "car", undo: [], seq: 0, sent: 0, timer: 0, zoom: {k: 1, x: 0, y: 0}, blobs: [], maps: new Map(), busy: false, early: 0, ok: false, back: "", doubts: [], looked: new Set(), asks: false, full: false, film: false};
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const sec = v => num(v, 1) + " s";
   const called = o => o.name && o.label === "other" ? (typeof word === "function" ? word(o.name) : label(o.name)) : NAMES[o.label] || label(o.label);
@@ -82,22 +82,24 @@ const review = (() => {
     const t = R.stats.test, both = ["vehicle", "person"], sum = k => both.reduce((n, g) => n + t[g][k], 0), tile = (v, ...n) => h("div", {}, h("b", {}, v), h("span", {}, ...n));
     const all = both.concat("weapon", "other").reduce((n, g) => n + t[g].false + t[g].double, 0);
     const figure = (g, name) => tile(share(t[g]), `der ${name} rechtzeitig erkannt`, t[g].n ? h("small", {}, `${num(t[g].hit)} von ${num(t[g].n)}, sicher zwischen ${t[g].likely[0]} und ${t[g].likely[1]} %`) : "");
-    $("revFigures").replaceChildren(...(t.recordings ? [
+    const shown = both.concat("weapon", "other").reduce((n, g) => n + t[g].frames, 0);
+    const right = tile(shown ? num((shown - all) / shown * 100) + " %" : "–", "der Rahmen des Systems waren richtig", h("small", {}, `${num(shown - all)} von ${num(shown)}, aus ${num(t.recordings)} ${t.recordings === 1 ? "Stichprobe" : "Stichproben"}`));
+    $("revFigures").replaceChildren(...(t.recordings && !t.whole ? [right, tile("–", "der Personen und Fahrzeuge erkannt", h("small", {}, "erst mit Stichproben, in denen auch alles Fehlende eingezeichnet ist"))] : t.recordings ? [
       tile(t.per15 == null || t.seconds < 120 ? "–" : num(t.per15), "Fehler in 15 Minuten Film", h("small", {}, t.seconds < 120 ? `erst ab 2 geprüften Minuten, bisher ${num(t.seconds)} Sekunden` : `gezählt in ${num(t.seconds / 60, 1)} Minuten`)),
       figure("vehicle", "Fahrzeuge"), figure("person", "Personen"),
       tile(num(sum("late")), "zu spät erkannt", h("small", {}, both.filter(g => t[g].delay).map(g => `${g === "person" ? "Personen" : "Fahrzeuge"} meist nach ${sec(t[g].delay)}`).join(", "))),
-      tile(num(sum("missed")), "nie erkannt"), tile(num(all), "falsche oder doppelte Rahmen")]
+      tile(num(sum("missed")), "nie erkannt"), right]
       : [h("p", {className: "empty"}, h("b", {}, "Noch keine Stichprobe geprüft"), "Sobald du eine Aufnahme mit dem Schild „Stichprobe“ fertig geprüft hast, stehen hier echte Zahlen.")]));
     const rows = Object.entries(R.stats.sources), cell = v => `${share(v)}${v.n ? ` (${num(v.hit)} von ${num(v.n)})` : ""}`;
     $("revTable").hidden = !rows.length;
     $("revTable").replaceChildren(h("tr", {}, ...["Quelle", "Geprüft", "Fahrzeuge rechtzeitig", "Personen rechtzeitig", "Zu spät", "Nie", "Falscher Name", "Falsche Rahmen", "Rahmen saß, von der sichtbaren Zeit", "Das hatten die Modelle geschätzt"].map(x => h("th", {}, x))),
       ...rows.map(([src, p]) => {
         const add = k => p.vehicle[k] + p.person[k], [a, b] = p.vehicle.cover, g = p.guess;
-        return h("tr", {}, ...[SRC[src], src === "finland" ? `${num(p.pictures)} Bilder` : `${num(p.recordings)} ${p.recordings === 1 ? "Clip" : "Clips"}`, cell(p.vehicle), cell(p.person), num(add("late")), num(add("missed")), num(add("misnamed")), num(["vehicle", "person", "weapon", "other"].reduce((n, x) => n + p[x].false + p[x].double, 0)),
+        return h("tr", {}, ...[SRC[src], src === "finland" ? `${num(p.pictures)} Bilder` : `${num(p.recordings)} ${p.recordings === 1 ? "Clip" : "Clips"}`, cell(p.vehicle), cell(p.person), p.whole ? num(add("late")) : "–", p.whole ? num(add("missed")) : "–", num(add("misnamed")), num(["vehicle", "person", "weapon", "other"].reduce((n, x) => n + p[x].false + p[x].double, 0)),
           b ? `Fahrzeuge: ${num(a / b * 100)} %` : "–", g && g[0] >= 5 ? `Fahrzeuge: ${num(g[1] / g[0] * 100)} %` : "–"].map(x => h("td", {}, x)));
       }));
     const few = both.reduce((n, g) => n + t[g].n, 0);
-    $("revFew").textContent = t.recordings && few < 100 ? `Bisher ${num(few)} gezählte Fahrzeuge und Personen. Ab etwa 100 wird die Zahl brauchbar, ab etwa 400 genau genug, um kleine Fortschritte zu sehen.` : "";
+    $("revFew").textContent = t.whole && few < 100 ? `Bisher ${num(few)} gezählte Fahrzeuge und Personen. Ab etwa 100 wird die Zahl brauchbar, ab etwa 400 genau genug, um kleine Fortschritte zu sehen.` : "";
     const l = R.stats.learn;
     $("revLearn").textContent = l.recordings ? `Dazu ${num(l.recordings)} geprüfte ${l.recordings === 1 ? "Aufnahme" : "Aufnahmen"} mit Fehlern oder Alarmen (${num(l.pictures)} Bilder). Sie zählen oben nicht mit, denn sie wurden ausgesucht, weil etwas schiefging. Sie sind das Material zum Lernen.` : "";
     const free = R.stats.released, wait = R.list.filter(r => r.done && !r.ok).length, many = ([n, p], one, more) => `${num(n)} ${n === 1 ? one : more} (${num(p)} Bilder)`;
@@ -108,6 +110,7 @@ const review = (() => {
         const m = x.measured, day = new Date(x.t * 1000).toLocaleDateString("de-DE", {day: "numeric", month: "numeric"});
         return h("p", {}, h("b", {}, `Training ${who === "weapons" ? "Waffen" : "Personen und Fahrzeuge"}, ${day}: `), x.learned.pictures ? `aus ${num(x.learned.pictures)} deiner Bilder gelernt. ` : "noch nichts von dir gelernt. ",
           m ? (m.found ? `Auf deinen Stichproben findet das Modell in der App ${num(m.found[0])} %, das neue ${num(m.found[1])} %` + (m.between ? ` (Unterschied zu 95 % zwischen ${num(m.between[0])} und ${num(m.between[1])} Punkten)` : " (zu wenige Aufnahmen für ein Urteil)") + ". " : "")
+            + (m.near ? `${num(m.near)} von ${num(m.recordings)} Stichproben sind aus derselben Stunde wie Lernmaterial, das macht die Zahl eher zu gut. ` : "")
             + `Falsche Funde auf 100 Bildern: ${num(m.wrong[0])}, neu ${num(m.wrong[1])}.` : "");
       })] : []));
   }
@@ -124,7 +127,7 @@ const review = (() => {
     $("revList").replaceChildren(...(list.length ? list.map(r => h("button", {onclick: guard(() => show_(r.id))},
       h("div", {className: "r1"}, h("b", {}, `${SRC[r.src]}${r.src === "london" ? ", " + r.place : ""}`), h("span", {className: "state"}, r.ok ? "freigegeben" : r.done ? (r.doubts ? `${num(r.doubts)} auffällige ${r.doubts === 1 ? "Stelle" : "Stellen"}` : "nichts auffällig") : r.back ? "zurückgegeben" : r.checked ? `${r.checked} von ${r.pictures} Bildern` : r.begun ? "angefangen" : "offen")),
       h("div", {className: "r2"}, h("span", {className: "tag " + r.use}, WHY[r.why]), [`${ymd(new Date(r.t * 1000)) === ymd(new Date()) ? "heute" : new Date(r.t * 1000).toLocaleDateString("de-DE", {day: "numeric", month: "numeric"})} ${hms(r.t)}`,
-        r.still ? `${r.pictures} Bilder` : `${sec(r.seconds)} lang`, r.notes.length ? r.notes.map(t => KINDS[t] || t).join(", ") + (r.noted > r.notes.length ? " …" : "") : ""].filter(Boolean).join(" · "))))
+        r.still ? `${r.pictures} Bilder` : `${sec(r.seconds)} lang`, r.film ? "abgefilmt" : "", r.done && !r.full ? "nur Rahmen geprüft" : "", r.notes.length ? r.notes.map(t => KINDS[t] || t).join(", ") + (r.noted > r.notes.length ? " …" : "") : ""].filter(Boolean).join(" · "))))
       : [h("p", {className: "empty"}, h("b", {}, R.pick === "ok" ? "Noch nichts freigegeben" : R.pick === "check" ? "Nichts zu kontrollieren" : "Nichts offen"), R.pick === "ok" || R.pick === "check" ? "Hier landet, was du fertig geprüft hast." : S.review.phone || S.review.roads ? "Neue Aufnahmen erscheinen hier von selbst." : "Schalte ein, was aufgehoben werden soll.")]));
   }
 
@@ -134,7 +137,7 @@ const review = (() => {
     const [rec, raw] = await Promise.all([api("review/" + id), fetch(`/api/review/${id}/pictures`).then(r => { if (!r.ok) throw new Error("Die Bilder fehlen"); return r.arrayBuffer(); })]);
     leave(true);
     const m = rec.marks;
-    Object.assign(R, {rec, objects: m.objects, checked: m.checked, done: !!m.done, at: 0, sel: null, note: null, undo: [], zoom: {k: 1, x: 0, y: 0}, early: 0, bright: false, ok: !!m.ok, back: m.back || "", doubts: m.doubts || [], looked: new Set(), asks: false,
+    Object.assign(R, {rec, objects: m.objects, checked: m.checked, done: !!m.done, at: 0, sel: null, note: null, undo: [], zoom: {k: 1, x: 0, y: 0}, early: 0, bright: false, ok: !!m.ok, full: !!m.full, film: !!m.film, back: m.back || "", doubts: m.doubts || [], looked: new Set(), asks: false,
       blobs: rec.frames.map(f => new Blob([raw.slice(f.at, f.at + f.len)], {type: "image/jpeg"}))});
     counted(m.score);
     $("revHome").hidden = true;
@@ -166,7 +169,7 @@ const review = (() => {
 
   // Everything that changes something goes through here: remembered for "Rückgängig", saved a moment later.
   function change(fn) {
-    R.undo.push(JSON.stringify([R.objects, R.checked, R.done]));
+    R.undo.push(JSON.stringify([R.objects, R.checked, R.done, R.full, R.film]));
     if (R.undo.length > 100) R.undo.shift();
     R.ok = false;               // whatever is changed has to be released again
     fn();
@@ -182,7 +185,7 @@ const review = (() => {
   async function save() {
     clearTimeout(R.timer);
     R.timer = 0;
-    const seq = R.seq, rec = R.rec, data = {objects: R.objects, checked: R.checked, done: R.done, ok: R.ok, back: R.back};
+    const seq = R.seq, rec = R.rec, data = {objects: R.objects, checked: R.checked, done: R.done, ok: R.ok, back: R.back, full: R.full, film: R.film};
     try {
       const m = await api("review/" + rec.id, data);
       if (R.rec !== rec || R.seq !== seq) return;
@@ -198,7 +201,7 @@ const review = (() => {
   function undo() {
     const old = R.undo.pop();
     if (!old) return;
-    [R.objects, R.checked, R.done] = JSON.parse(old);
+    [R.objects, R.checked, R.done, R.full, R.film] = JSON.parse(old);
     R.ok = false;
     if (!object(R.sel)) R.sel = null;
     keep();
@@ -349,8 +352,8 @@ const review = (() => {
     const n = Math.max(0, ...R.objects.map(o => +o.id.slice(1) || 0)) + 1, o = {id: "h" + n, label, from: R.at, to: R.at, keys: {[R.at]: box}, by};
     change(() => { R.objects.push(o); R.sel = o.id; });
     if (!still()) {
-      await guard(follow)(o, [-1, 1], .6);
-      toast(o.from === o.to ? "Verfolgen ging hier nicht. Zieh den Rahmen in ein paar Bildern nach, dazwischen läuft er von selbst mit." : `Verfolgt von ${sec(time(o.from))} bis ${sec(time(o.to))}. Bitte kurz durchsehen.`);
+      await guard(follow)(o, [-1, 1], .75);
+      toast(o.from === o.to ? "Verfolgen ging hier nicht. Zieh den Rahmen in ein paar Bildern nach, dazwischen läuft er von selbst mit." : `Verfolgt von ${sec(time(o.from))} bis ${sec(time(o.to))}. Ist es länger zu sehen? Dann geh ein Bild weiter und zieh den Rahmen dort nach.`);
     }
   }
   ink.addEventListener("pointerup", release);
@@ -385,6 +388,20 @@ const review = (() => {
     const c = T * T, v = (aa - sa * sa / c) * (bb - sb * sb / c);
     return v > 1e-3 ? (ab - sa * sb / c) / Math.sqrt(v) : 0;
   }
+  const COLS = 6, ROWS = 12;
+  /** Does another scene begin with picture k where this box is? As in scenes.py, which found the places. */
+  function cutAt(k, [x, y, w, t]) {
+    const fresh = R.rec.cuts?.[k];
+    if (!fresh) return false;
+    let all = 0, gone = 0;
+    for (let i = 0; i < COLS * ROWS; i++) {
+      const cx = (i % COLS + .5) / COLS, cy = (Math.floor(i / COLS) + .5) / ROWS;
+      if (cx > x - .5 / COLS && cx < x + w + .5 / COLS && cy > y - .5 / ROWS && cy < y + t + .5 / ROWS) { all++; gone += fresh.includes(i); }
+    }
+    return all > 0 && gone * 2 >= all;
+  }
+  // The limits were tried on 78 frames of the app that a person had confirmed: with .6 and .3 the frame had slid off in 17 % of the pictures, now in 5 %.
+  // It stops earlier for that, but a frame that is missing is easier to see than one that sits on the wall.
   async function trace(o, dir, least, far = 1e9) {
     const rec = R.rec, start = dir < 0 ? o.from : o.to, found = {}, n = T * 2;
     let box = nearest(o, start).slice(), map = await picture(start), vx = 0, vy = 0;
@@ -392,7 +409,7 @@ const review = (() => {
     const first = patch(map, box[0] + box[2] / 2, box[1] + box[3] / 2, box[2], box[3], T);
     let now = first.slice();
     for (let k = start + dir; k >= 0 && k <= last() && Math.abs(k - start) <= far; k += dir) {
-      if (!(map = await picture(k)) || R.rec !== rec) break;
+      if (cutAt(dir > 0 ? k : k + 1, box) || !(map = await picture(k)) || R.rec !== rec) break;
       const cx = box[0] + box[2] / 2 + vx, cy = box[1] + box[3] / 2 + vy;
       let best = [-1];
       for (const s of [1, .94, 1.06]) {
@@ -405,7 +422,7 @@ const review = (() => {
       const [q, x, y, w, t] = best;
       if (q < least || x < 0 || y < 0 || x > 1 || y > 1) break;
       const seen = patch(map, x, y, w, t, T);
-      if (match(first, seen, T, 0, 0) < least - .3) break;       // it has slid onto something else
+      if (match(first, seen, T, 0, 0) < least - .2) break;       // it has slid onto something else
       vx = .5 * vx + .5 * (x - box[0] - box[2] / 2);
       vy = .5 * vy + .5 * (y - box[1] - box[3] / 2);
       box = found[k] = [x - w / 2, y - t / 2, w, t].map(v => Math.round(v * 1e4) / 1e4);
@@ -494,7 +511,7 @@ const review = (() => {
     p.hidden = !R.done && !R.back;
     if (p.hidden) return;
     if (!R.done) return p.replaceChildren(h("h2", {}, "Zurückgegeben"), h("p", {}, R.back), h("p", {className: "hint"}, "Bessere es nach und melde die Aufnahme dann wieder fertig."));
-    if (R.ok) return p.replaceChildren(h("h2", {}, "Freigegeben"), h("p", {className: "hint"}, learn ? "Das nächste Training auf diesem PC lernt daraus. Wenn du etwas änderst, muss die Aufnahme neu freigegeben werden." : "Neue Modelle werden daran gemessen, gelernt wird daraus nie. Wenn du etwas änderst, muss die Aufnahme neu freigegeben werden."),
+    if (R.ok) return p.replaceChildren(h("h2", {}, "Freigegeben"), h("p", {className: "hint"}, learn ? (R.film ? "Abgefilmt, deshalb lernt das Training nicht daraus." : R.full ? "Das nächste Training auf diesem PC lernt daraus." : "Das nächste Training auf diesem PC lernt aus den geprüften Rahmen, der Rest der Bilder wird zugedeckt.") + " Wenn du etwas änderst, muss die Aufnahme neu freigegeben werden." : (R.full ? "Neue Modelle werden daran gemessen, gelernt wird daraus nie." : "Als Messlatte für neue Modelle taugt sie erst, wenn auch alles Fehlende eingezeichnet ist.") + " Wenn du etwas änderst, muss die Aufnahme neu freigegeben werden."),
       h("div", {className: "actions"}, h("button", {onclick: () => change(() => {})}, "Freigabe zurücknehmen")));
     if (R.asks) {
       const text = h("input", {type: "text", maxLength: 300, placeholder: "Was fehlt oder stimmt nicht?", "aria-label": "Notiz", onkeydown: e => { if (e.key === "Enter") giveBack(text.value); }});
@@ -504,7 +521,8 @@ const review = (() => {
     p.replaceChildren(h("h2", {}, "Kontrolle ", h("span", {}, R.doubts.length ? `${num(R.doubts.length - left)} von ${num(R.doubts.length)} Stellen angesehen` : "nichts Auffälliges gefunden")),
       h("p", {className: "hint"}, R.doubts.length ? "Hier passen die Rahmen nicht zu dem, was das System oder das große Modell gesehen hat. Falsch muss davon nichts sein, schau nur hin." : (still() ? "Sieh dir jedes Bild einmal an." : "Spiel die Aufnahme einmal ab.") + " Was auch die Modelle übersehen, kann der PC nicht melden. Sitzen alle Rahmen, kannst du sie freigeben."),
       h("div", {className: "rows"}, ...R.doubts.map(d => h("button", {"aria-pressed": R.note?.key === d.key, className: R.looked.has(d.key) ? "looked" : "", onclick: () => inspect(d)}, h("div", {className: "r1"}, h("b", {}, d.text), h("time", {}, still() ? `Bild ${d.at + 1}` : sec(time(d.at))))))),
-      h("div", {className: "actions"}, R.note?.label && R.doubts.some(d => d.key === R.note.key) ? h("button", {onclick: guard(() => { const d = R.note; R.note = null; return enter(d.label, d.box, d.kind === "weapon" ? "system" : "big"); })}, "Doch, das eintragen") : "",
+      h("div", {className: "actions"}, R.note?.label && R.note.box && R.doubts.some(d => d.key === R.note.key) ? h("button", {onclick: guard(() => { const d = R.note; R.note = null; return enter(d.label, d.box, d.kind === "weapon" ? "system" : "big"); })}, "Doch, das eintragen") : "",
+        R.note?.kind === "film" && !R.film ? h("button", {onclick: () => { R.looked.add(R.note.key); change(() => { R.film = true; }); }}, "Ja, abgefilmt") : "",
         h("button", {className: "primary", onclick: () => ready()}, "Freigeben"), h("button", {onclick: () => { R.asks = true; draw(); }}, "Zurückgeben")));
   }
   function inspect(d) {
@@ -531,8 +549,18 @@ const review = (() => {
     drawHome();
     toast(said + ".");
   }
+  /** What a person has to say about the whole recording, see "full" and "film" in review.py. */
+  function how() {
+    const learn = R.rec.use === "learn", flip = k => () => change(() => { R[k] = !R[k]; });
+    $("revHow").replaceChildren(h("h2", {}, "Was hast du geprüft?"),
+      h("div", {className: "actions"}, h("button", {"aria-pressed": !R.full, onclick: () => R.full && flip("full")()}, "Nur die Rahmen"), h("button", {"aria-pressed": R.full, onclick: () => R.full || flip("full")()}, "Auch alles Fehlende eingezeichnet")),
+      h("p", {className: "hint"}, R.full ? "Jede Person und jedes Fahrzeug hat in jedem Bild einen Rahmen. Nur dann zählt, wie viel das System übersieht." : "Beantworte die offenen Fragen und entferne falsche Rahmen. Fehlendes darfst du weglassen: Es zählt dann, wie viele Rahmen richtig waren, aber nicht, wie viel übersehen wurde."),
+      h("div", {className: "actions"}, h("button", {"aria-pressed": R.film, onclick: flip("film")}, "Von einem Bildschirm abgefilmt")),
+      R.film ? h("p", {className: "hint"}, learn ? "Filme sind nicht frei nutzbar: Daraus lernt das Training nie, auch wenn du die Aufnahme freigibst." : "Als Messlatte zählt die Stichprobe, gelernt wird daraus nie.") : "");
+  }
   function side() {
     second();
+    how();
     const o = object(R.sel), here = still() ? R.objects.filter(x => x.from === R.at) : R.objects, bad = R.score.bad.filter(b => !still() || b.from === R.at);
     // the chosen one
     const kinds = Object.entries(NAMES).map(([id, name], n) => h("button", {"aria-pressed": o && o.label === id, title: `Taste ${n + 1}`, onclick: () => rename(id)}, name));
@@ -567,7 +595,7 @@ const review = (() => {
     $("revSystem").setAttribute("aria-pressed", R.system);
     $("revBright").setAttribute("aria-pressed", R.bright);
     $("revSpeed").setAttribute("aria-pressed", R.speed < 1);
-    $("revReady").textContent = still() ? (R.checked.length > last() || R.checked.length === last() && !R.checked.includes(R.at) ? "Alle Bilder stimmen, fertig" : "Bild stimmt, weiter") : "Alles stimmt, fertig";
+    $("revReady").textContent = still() ? (R.checked.length > last() || R.checked.length === last() && !R.checked.includes(R.at) ? "Alle Bilder stimmen, fertig" : "Bild stimmt, weiter") : R.full ? "Alles stimmt, fertig" : "Rahmen stimmen, fertig";
     if (R.done) $("revReady").textContent = R.ok ? "Nächste Kontrolle" : "Freigeben";
     $("revNoteMarks").replaceChildren(...(still() ? [] : R.rec.notes.map(n => h("button", {title: n.text, "aria-label": n.text, style: {left: n.at / Math.max(1, last()) * 100 + "%"}, onclick: () => mean(n)}))));
   }
@@ -605,7 +633,7 @@ const review = (() => {
     change(() => { R.objects.push({id: "h" + n, label: b.group === "weapon" ? "weapon" : NAMES[b.label] ? b.label : "other", ...(NAMES[b.label] || b.group === "weapon" ? {} : {name: b.label}), from: b.from, to: b.to, keys: thin(boxes), by: "system"}); R.sel = "h" + n; if (R.at < b.from || R.at > b.to) R.at = b.from; });
   }
   async function more(o, dir) {
-    const n = await follow(o, [dir], .55);
+    const n = await follow(o, [dir], .7);
     toast(n ? `${n} Bilder dazu` : dir < 0 ? "Davor ist es nicht wiederzufinden. Geh ein Bild zurück und zieh den Rahmen selbst." : "Danach ist es nicht wiederzufinden. Geh ein Bild weiter und zieh den Rahmen selbst.");
     if (n) { R.at = dir < 0 ? o.from : o.to; draw(); }
   }

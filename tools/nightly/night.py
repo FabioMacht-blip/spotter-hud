@@ -557,7 +557,7 @@ yours = None
 if samples:                                 # only told, it decides nothing
     show.step("check", "Prüfung an deinen eigenen Stichproben", 2 * len(samples))
     a = look(YOLO(START or state / "first.pt"), samples, "Modell in der App")
-    yours = own.against(a, look(YOLO(new), samples, "Neues Modell", a), samples, SURE)
+    yours = own.against(a, look(YOLO(new), samples, "Neues Modell", a), samples, SURE) | {"near": which["near"]}
 if OWN and (ours or samples): own.note(OWN, subject, {"learned": {"recordings": whose.get("recordings", 0), "pictures": len(ours), "left_out": whose.get("left_out", 0)}, "measured": yours, "not_measured": which.get("left_out", 0)})
 history.append({"yours": yours, "own": len(ours), "night": night + 1, "date": str(today), "new_pictures": len(rows), "with_mistakes": len(bad), "learned_from": len(learn), "way": WAYS[0] if first else way,
                 "checked_on": len(gate), "before": round(now[0], 2), "after": round(now[1], 2), "shaky": [round(x, 2) for x in phone], "surely_between": sure and [round(x, 2) for x in sure], "each": each, "each_shaky": each_shaky, "taken": bool(taken)})
@@ -572,7 +572,8 @@ say("\n| Nacht | vorher | neu | übernommen |\n|---|---|---|---|\n" + "\n".join(
 if yours:
     say(f"\nAuf deinen eigenen Stichproben ({yours['recordings']} Aufnahmen, {yours['pictures']} Bilder): "
         + (f"von {yours['things']} Dingen findet das Modell in der App {yours['found'][0]:.0f} %, das neue {yours['found'][1]:.0f} %" + (f" (Unterschied zu 95 % zwischen {yours['between'][0]:+.0f} und {yours['between'][1]:+.0f})" if yours["between"] else " (zu wenige Aufnahmen für ein Urteil)") + "; " if yours["found"] else "")
-        + f"falsche Funde auf 100 Bildern: {yours['wrong'][0]:.0f}, neu {yours['wrong'][1]:.0f}.")
+        + f"falsche Funde auf 100 Bildern: {yours['wrong'][0]:.0f}, neu {yours['wrong'][1]:.0f}."
+        + (f" {yours['near']} davon sind aus derselben Stunde wie Lernmaterial, das macht die Zahl eher zu gut." if yours["near"] else ""))
 show.facts(before=now[0], after=now[1], poor=phone, taken=bool(taken))
 show.step("done", "Fertig: " + ("erstes Modell" if first else "besser geworden, wird übernommen" if taken else "nicht besser, das bisherige Modell bleibt"))
 print(f"RESULT done in {(time.time() - start) / 60:.0f} minutes")

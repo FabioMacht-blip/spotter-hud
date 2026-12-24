@@ -25,7 +25,7 @@ def scene(W, H):
     for (x, y, w, h), c in ((CAR, (200, 30, 30)), (MAN, (30, 30, 160)), (FAR, (250, 250, 0))): d.rectangle((x * W, y * H, (x + w) * W, (y + h) * H), fill=c)
     b = io.BytesIO(); im.save(b, "JPEG", quality=80); return b.getvalue()
 
-def record(t, src, use, ok=True, knife=False, n=50):
+def record(t, src, use, ok=True, knife=False, n=50, **how):
     """One recording, marked by "a person" (car, somebody walking, something far away that does not count) and released."""
     size, still = {"phone": [540, 960], "london": [352, 288], "finland": [1280, 720]}[src], src == "finland"
     n = 4 if still else n
@@ -34,7 +34,7 @@ def record(t, src, use, ok=True, knife=False, n=50):
                  [{"s": 0. if still else k / 5, "jpeg": scene(*size), "shown": shown(k), "big": None, **({"size": size, "place": "x"} if still else {})} for k in range(n)])
     span = [(k, k) for k in range(n)] if still else [(0, n - 1)]
     objects = [{"id": f"h{i}{j}", "label": l, "from": a, "to": b, "keys": {str(a): box}, "by": "hand", **m} for i, (a, b) in enumerate(span, 1) for j, (l, box, m) in enumerate((("car", CAR, {}), ("person", MAN, {}), ("truck", FAR, {"skip": True})))]
-    m = v.save(rid, {"objects": objects, "checked": list(range(n)) if still else [], "done": True, "ok": ok}); assert m["done"] and bool(m["ok"]) == ok
+    m = v.save(rid, {"objects": objects, "checked": list(range(n)) if still else [], "done": True, "ok": ok, "full": True, **how}); assert m["done"] and bool(m["ok"]) == ok
     return rid
 
 T = 1.8e9
@@ -53,16 +53,24 @@ check("painted over in the colour around it", abs(colour(road[0], MAN) - 110).ma
 guns, g = own.gather(base, out / "b", "learn", "weapons", ["firearm", "knife"])
 check("the weapon finder gets the false alarm as a warning, whole and cut out", g["ids"] == [learn] and all(x["neg"] and not x["items"] for x in guns) and {Image.open(x["file"]).size for x in guns} == {(540, 960), (448, 800)}, g)
 rows, u = own.gather(base, out / "c", "test", "objects", NAMES)
-check("measured on: random ones, but none from the hour of something learned", set(u["ids"]) == {later, *tests} and u["left_out"] == 1, u)
+check("measured on: random ones, and how many are from the hour of something learned", set(u["ids"]) == {same_hour, later, *tests} and (u["left_out"], u["near"]) == (0, 1), u)
 check("faces and plates never get any", own.gather(base, out / "d", "learn", "faces", ["face"])[0] == [] == own.gather(base, out / "d", "learn", "plates", ["plate"])[0])
 check("no folder, no pictures", own.gather(None, out / "e", "learn", "objects", NAMES)[0] == [] == own.gather(out / "nowhere", out / "e", "learn", "objects", NAMES)[0])
 
 say = lambda q, w=0: [{"found": [("vehicle", q)] * len(x["items"]), "wrong": [("vehicle", .9)] * w} for x in rows]
 a = own.against(say(.1, 1), say(.9), rows, .25)
-check("two models against each other", a["found"] == [0, 100] and a["between"] == [100, 100] and a["wrong"] == [100, 0] and a["recordings"] == 6, a)
+check("two models against each other", a["found"] == [0, 100] and a["between"] == [100, 100] and a["wrong"] == [100, 0] and a["recordings"] == 7, a)
 check("too few recordings: no range", own.against(say(.1)[:3], say(.9)[:3], [{**x, "rec": "one"} for x in rows[:3]], .25)["between"] is None)
 own.note(base, "objects", {"learned": {"recordings": 2}, "measured": a}); own.note(base, "weapons", {"learned": {"recordings": 1}})
-check("the control room hears of it", set(v.trained()) == {"objects", "weapons"} and v.trained()["objects"]["measured"]["recordings"] == 6)
+check("the control room hears of it", set(v.trained()) == {"objects", "weapons"} and v.trained()["objects"]["measured"]["recordings"] == 7)
+part = record(T + 80000, "phone", "learn", knife=True, full=False); film = record(T + 90000, "phone", "learn", film=True); half = record(T + 99000, "phone", "test", full=False)
+rows, u = own.gather(base, out / "g", "learn", "objects", NAMES); mine = [x for x in rows if x["rec"] == part]
+check("only the frames judged: they are shown in their place, the rest is covered", mine and {i[0] for i in mine[0]["items"]} == {0, 2} and colour(mine[0], CAR)[0] > 160 and colour(mine[0], MAN)[2] > 130 and abs(colour(mine[0], [.8, .8, .1, .1]) - 110).max() < 25
+      and np.asarray(Image.open(mine[0]["file"]))[-60:, -60:].std() < 3 and Image.open(mine[0]["file"]).size == (540, 960))
+check("a film from a screen is never learned from", film not in u["ids"])
+guns, g = own.gather(base, out / "h", "learn", "weapons", ["firearm", "knife"]); mine = [x for x in guns if x["rec"] == part]
+check("... of a false alarm only its place is shown", mine and all(x["neg"] and Image.open(x["file"]).size == (540, 960) for x in mine) and abs(colour(mine[0], CAR) - colour(mine[0], [.85, .85, .1, .1])).max() < 8, len(mine))
+check("a sample in which something may be missing measures nothing", half not in own.gather(base, out / "i", "test", "objects", NAMES)[1]["ids"])
 v.delete(learn); check("a deleted recording is not used any more", learn not in own.gather(base, out / "f", "learn", "objects", NAMES)[1]["ids"])
 if len(sys.argv) > 1: record(T, "phone", "learn", knife=True); r.USED.unlink()
 print(sum(ok), "of", len(ok)); sys.exit(not all(ok))

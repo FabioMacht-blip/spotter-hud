@@ -7,8 +7,12 @@ nobody says there which kind it is. Not for faces and plates: these are masked i
 "test" recordings (chosen at random) are never learned from. The new model and the one the app has are measured on them. That is only a
 report, it decides nothing.
 
-Two pieces of the same minutes would give the test away. So nothing is learned from a phone recording that touches a random one, and a random one
-from the same hour as something that was learned from is not measured. For street cameras the camera decides the pile, so that cannot happen there.
+Two pieces of the same minutes would give the test away. So nothing is learned from a phone recording that touches a random one. A random one
+from the same hour as something that was learned from is measured, but counted extra ("near"), because it may look much the same and make the new
+model look a little too good. For street cameras the camera decides the pile, so that cannot happen there.
+
+Where a person has only judged the frames and not marked what is missing ("keep"), nothing but these places is shown, the rest is covered:
+otherwise somebody whom nobody marked would teach the model that nobody is there.
 """
 import io
 import json
@@ -41,10 +45,10 @@ def recordings(folder):
 
 def choose(every, use):
     """The released ones of this pile that do not give the test away."""
-    near = lambda a, b, gap: a["src"] == b["src"] == "phone" and a["t"] < b["t"] + b["seconds"] + gap and b["t"] < a["t"] + a["seconds"] + gap
+    close = lambda a, b, gap: a["src"] == b["src"] == "phone" and a["t"] < b["t"] + b["seconds"] + gap and b["t"] < a["t"] + a["seconds"] + gap
     mine = [h for h in every if h["ok"] and h["use"] == use and h["material"]]
-    others = [h for h in every if h["use"] != use and (use == "learn" or h["ok"])]       # a random one may still be released later
-    return [h for h in mine if not any(near(h, o, TOUCH if use == "learn" else HOUR) for o in others)], len(mine)
+    others = [h for h in every if h["use"] != use and (use == "learn" or h["ok"] and h["material"])]       # a random one may still be released later
+    return [{**h, "near": any(close(h, o, HOUR) for o in others)} for h in mine if not any(close(h, o, TOUCH) for o in others)], len(mine)
 
 
 def paint(im, boxes):
@@ -63,6 +67,16 @@ def paint(im, boxes):
     return im
 
 
+def cover(im, keep):
+    """Everything but these places in one colour. They keep their size and place, as the app would see them."""
+    W, H = im.size
+    flat = Image.new("RGB", im.size, tuple(int(v) for v in np.median(np.asarray(im).reshape(-1, 3), axis=0)))
+    for x, y, w, h in keep:
+        a = (max(0, int(x * W)), max(0, int(y * H)), min(W, int((x + w) * W) + 1), min(H, int((y + h) * H) + 1))
+        flat.paste(im.crop(a), a[:2])
+    return flat
+
+
 def gather(folder, out, use, subject, names):
     """Pictures the way night.py wants them: [{file, id, neg, own, rec, items: [[class, x, y, w, h]]}], and how many recordings they are from."""
     chosen, released = choose(list(recordings(folder)), use) if folder and subject in ("objects", "weapons") else ([], 0)
@@ -78,6 +92,11 @@ def gather(folder, out, use, subject, names):
             if subject == "weapons" and (m["weapon"] or use == "learn" and not m["alarms"]):
                 continue
             im = paint(Image.open(io.BytesIO(raw[m["at"]:m["at"] + m["len"]])).convert("RGB"), m["hide"])
+            if "keep" in m:
+                around = [[a[0] - .1 * a[2], a[1] - .1 * a[3], 1.2 * a[2], 1.2 * a[3]] for a in m["alarms"]] if subject == "weapons" else m["keep"]
+                if not around:
+                    continue
+                im = cover(im, around)
             W, H = im.size
 
             def save(pic, items, part=""):
@@ -85,14 +104,14 @@ def gather(folder, out, use, subject, names):
                 pic.save(f, quality=95)
                 rows.append({"file": str(f), "id": f"own/{h['id']}", "rec": h["id"], "own": True, "neg": subject == "weapons", "items": items})
             save(im, [] if subject == "weapons" else [[names.index(i[0]), *i[1:]] for i in m["items"] if i[0] in names])
-            people = sorted((i[1:] for i in m["items"] if i[0] == "person" and i[4] * H >= HIGH), key=lambda b: -b[2] * b[3])[:2] if subject == "weapons" else []
+            people = sorted((i[1:] for i in m["items"] if i[0] == "person" and i[4] * H >= HIGH), key=lambda b: -b[2] * b[3])[:2] if subject == "weapons" and "keep" not in m else []
             for n, p in enumerate(people):
                 x, y, w, hh = roi(p, W, H)
                 if use == "test" or any(x < a[0] + a[2] / 2 < x + w and y < a[1] + a[3] / 2 < y + hh for a in m["alarms"]):
                     save(im.crop((int(x * W), int(y * H), int((x + w) * W), int((y + hh) * H))).resize(CUT, Image.BILINEAR), [], f"-{n}")
         if len(rows) > before:
             used.append(h["id"])
-    return rows, {"recordings": len(used), "pictures": len(rows), "left_out": released - len(chosen), "ids": used}
+    return rows, {"recordings": len(used), "pictures": len(rows), "left_out": released - len(chosen), "near": sum(h["near"] for h in chosen if h["id"] in used), "ids": used}
 
 
 def against(old, new, rows, sure):

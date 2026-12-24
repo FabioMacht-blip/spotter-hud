@@ -11,7 +11,7 @@ car = lambda x, i=1, label="car", y=.5, w=.2, h=.15: {"id": i, "kind": "vehicle"
 clip = lambda shown, n=20, **more: [{"s": k / 5, "shown": shown(k), **{a: f(k) for a, f in more.items()}} for k in range(n)]
 head = {"still": False, "notes": []}
 thing = lambda a=0, b=19, label="car", i="h1", x=.1, step=.02, **m: {"id": i, "label": label, "from": a, "to": b, "keys": {str(a): [x + a * step, .5, .2, .15], str(b): [x + b * step, .5, .2, .15]}, "by": "hand", **m}
-marks = lambda *o, checked=(): {"objects": list(o), "checked": list(checked)}
+marks = lambda *o, checked=(), **m: {"objects": list(o), "checked": list(checked), "full": True, **m}
 at = lambda k: .1 + .02 * k
 def one(shown, *o, h=head, **m): s = r.score(h, clip(shown), marks(*o, **m)); return s, next(iter(s["objects"].values()), None)
 
@@ -99,7 +99,7 @@ check("finished is not released: nothing for the training yet", v.heads[rid]["ok
 check("only a person saw it: please look again", "alone" in [d["kind"] for d in m["doubts"]], m["doubts"])
 back = v.save(rid, {"objects": mine, "done": False, "back": "Hinten fehlt ein Auto"}); check("given back with a note, open again", back["back"] == "Hinten fehlt ein Auto" and not back["done"] and v.info()["check"] == 0 and not back["doubts"])
 check("no release without being finished", v.save(rid, {"objects": mine, "ok": True})["ok"] == 0)
-m = v.save(rid, {"objects": mine, "done": True, "ok": True}); mat = v.marks(rid)["material"]
+m = v.save(rid, {"objects": mine, "done": True, "ok": True, "full": True}); mat = v.marks(rid)["material"]
 check("released: one picture a second, the material stays on the server", m["ok"] and "material" not in m and "material" not in v.open(rid)["marks"] and 18 <= len(mat) <= 20 and v.stats()["released"]["learn"] == [1, len(mat)], len(mat))
 check("changed afterwards: the release is gone", v.save(rid, {"objects": mine, "done": True})["ok"] == 0 and "material" not in v.marks(rid)); v.save(rid, {"objects": mine, "done": True, "ok": True})
 whole = thing(0, 39)
@@ -119,7 +119,7 @@ check("a frame that jumps", "jump" in [x["kind"] for x in r.doubts(head, c40, ma
 check("two frames on one thing", "double" in [x["kind"] for x in r.doubts(head, c40, marks(whole, {**whole, "id": "h2"}))])
 
 # what the training gets
-mk = lambda fr, *things, use="learn", src="phone": r.material({**head, "use": use, "src": src, "size": [540, 960]}, [{**f, "at": 0, "len": 1} for f in fr], (lambda q: {**q, "score": r.score(head, fr, q)})(marks(*things)))
+mk = lambda fr, *things, use="learn", src="phone", **m: r.material({**head, "use": use, "src": src, "size": [540, 960]}, [{**f, "at": 0, "len": 1} for f in fr], (lambda q: {**q, "score": r.score(head, fr, q)})(marks(*things, **m)))
 g = mk(gun, whole); check("the alarm that was none becomes a warning example", any(x["alarms"] for x in g) and all(x["items"][0][0] == "car" for x in g), g[0])
 check("... but not if there was a weapon", not any(x["alarms"] for x in mk(gun, whole, {"id": "h5", "label": "weapon", "from": 0, "to": 39, "keys": {"0": [.8, .1, .05, .05]}})))
 walk = {"id": "h3", "label": "person", "from": 0, "to": 39, "keys": {"0": [.5, .2, .1, .4]}}
@@ -128,9 +128,47 @@ b = mk(c40, {**walk, "skip": True})[0]; check("what does not count is painted ov
 late = clip(lambda k: [car(.1 + .002 * k)] if k > 20 else [], 200); f = [x["k"] for x in mk(late, thing(0, 199, step=.002))]
 check("to learn from: those with a mistake first, a second apart, not more than twenty", len(f) == 20 and {0, 5, 10, 15, 20} <= set(f) and min(b - a for a, b in zip(f, f[1:])) >= 5, f)
 
+# only the frames were judged, or it was filmed from a screen
+both = clip(lambda k: [car(at(k)), car(.7, 2, y=.1)], 40)
+g = mk(both, whole, full=False); check("only the frames judged: the right one and the wrong one are shown, the rest is covered", all(len(x["keep"]) == 2 and len(x["items"]) == 1 for x in g) and g[0]["keep"][1] == [.69, .0925, .22, .165], g[0])
+check("... nothing judged in it: no picture", mk(clip(lambda k: [], 40), full=False) == [] and len(mk(clip(lambda k: [], 40))) > 5)
+check("... and never as a yardstick", mk(both, whole, use="test", full=False) == [] and mk(both, whole, use="test"))
+check("filmed from a screen: never learned from, but a sample stays a sample", mk(both, whole, film=True) == [] and mk(both, whole, use="test", film=True))
+s1 = r.score(head, both, marks(whole)); p = r.part([s1, s1], [s1])
+check("how much was found is told by the complete ones, how many frames were right by all", (p["recordings"], p["whole"], p["vehicle"]["n"], p["vehicle"]["frames"], p["vehicle"]["false"]) == (2, 1, 1, 4, 2), p["vehicle"])
+p = r.part([s1], []); check("no complete one: nothing about what was found", p["per15"] is None and p["vehicle"]["n"] == 0 and p["vehicle"]["likely"] is None and p["vehicle"]["frames"] == 2)
+s2 = r.score(head, both, marks(whole, thing(0, 39, i="h7", skip=True, x=.7, step=0) | {"keys": {"0": [.7, .1, .2, .15]}})); check("a frame on something that does not count is not counted as right", s2["sums"]["vehicle"]["frames"] == 1)
+
+# film cuts, with pictures of our own
+import io
+import numpy as np
+from PIL import Image, ImageDraw
+import scenes
+def view(seed, x=.4, man=True, move=0):
+    """A wall that stays, a screen in the middle with a scene of its own, and somebody in it."""
+    wall, inside = np.random.default_rng(1).integers(60, 200, (48, 27), np.uint8), np.random.default_rng(seed).integers(20, 235, (12, 20), np.uint8)
+    im = Image.fromarray(wall).resize((540, 960), Image.BICUBIC); im.paste(Image.fromarray(inside).resize((460, 400), Image.BICUBIC), (40, 300))
+    if man: im.paste(Image.fromarray(np.random.default_rng(99).integers(0, 255, (6, 4), np.uint8)).resize((90, 200), Image.BICUBIC), (int(x * 540), 400))
+    im = im.transform(im.size, Image.AFFINE, (1, 0, move, 0, 1, move)); b = io.BytesIO(); im.save(b, "JPEG", quality=80); return b.getvalue()
+MAN, WALL = [.4, 400 / 960, 90 / 540, 200 / 960], [.1, .05, .2, .1]
+calm = [view(5, x=.4 + .002 * k, move=2 * (k % 3)) for k in range(20)]; film_ = [view(5 + k // 7, move=2 * (k % 3), man=k < 7) for k in range(28)]
+c = scenes.cuts(film_); check("a film on a screen: the cuts are found, on the screen only", [k for k in c if scenes.cut(c, int(k), MAN)] == ["7", "14", "21"] and not any(scenes.cut(c, int(k), WALL) for k in c), c)
+check("somebody walks and the phone shakes a little: no cut", not scenes.cuts(calm), scenes.cuts(calm))
+q, box = scenes.again(calm[0], MAN, calm[6]); q2, _ = scenes.again(film_[0], MAN, film_[8]); check("the same again a moment later, something else after the cut", q > .8 > q2 and abs(box[0] - .412) < .02, (q, q2, box))
+him = lambda a, b, by="hand", i="h1": {"id": i, "label": "person", "from": a, "to": b, "keys": {str(a): MAN, str(b): MAN}, "by": by}
+none = clip(lambda k: [], 28); kinds = lambda pics, *o, cuts=None, **m: [(d["kind"], d["at"]) for d in r.doubts(head, none[:len(pics)], marks(*o, **m), cuts, pics.__getitem__)]
+check("a frame that ends although nothing changes: look again", ("gone", 14) in kinds(calm, him(0, 10)), kinds(calm, him(0, 10)))
+check("... also one that begins too late", ("gone", 6) in kinds(calm, him(10, 19)), kinds(calm, him(10, 19)))
+check("... not when somebody else has it, nor when only the frames were judged", not any(k == "gone" for k, _ in kinds(calm, him(0, 10), him(11, 19, i="h2"))) and not any(k == "gone" for k, _ in kinds(calm, him(0, 10), full=False)))
+d = kinds(film_, him(0, 6), cuts=c); check("... nor at a cut", not any(k == "gone" for k, _ in d), d)
+d = kinds(film_, him(0, 12), cuts=c); check("a drawn frame that runs on over a cut", ("cut", 7) in d, d)
+check("many cuts: was it filmed from a screen? Not asked again once somebody has said so", ("film", 7) in d and not any(k == "film" for k, _ in kinds(film_, him(0, 12), cuts=c, film=True)))
+
+m = v.save(rid, {"objects": mine, "done": True, "ok": True, "full": True, "film": True}); check("both are kept with the recording", v.heads[rid]["full"] and v.heads[rid]["film"] and v.heads[rid]["used"] == 0 and v.open(rid)["marks"]["film"])
+v.save(rid, {"objects": mine, "done": True, "ok": True, "full": True})
 st = v.stats(); check("a piece with a mistake is no sample", st["learn"]["recordings"] == 1 and st["test"]["recordings"] == 0 and st["test"]["per15"] is None)
 again = r.Review(None, db); check("everything is there after a restart", again.heads.keys() == v.heads.keys() and again.where == v.where and again.stats() == st)
-now[0] += 4 * 86400; again.cleanup(); check("after some days only what was worked on is left", list(again.heads) == [rid] and len(list(r.FOLDER.iterdir())) == 3)
+now[0] += 4 * 86400; again.cleanup(); check("after some days only what was worked on is left", list(again.heads) == [rid] and len(list(r.FOLDER.iterdir())) == 4)
 again.delete(rid); check("deleted means deleted", not list(r.FOLDER.iterdir()) and not again.where)
 
 # street test

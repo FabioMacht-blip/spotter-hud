@@ -86,14 +86,16 @@
               <li><b>Nie erkannt:</b> Es kommt gar kein Rahmen. Was kürzer als 1 Sekunde zu sehen war, zählt dann nicht.</li>
               <li><b>Falscher Rahmen:</b> Dort ist nichts, und der Rahmen bleibt länger als 0,4 Sekunden.</li>
               <li><b>Fehler:</b> zu spät, nie erkannt, falscher Rahmen, doppelter Rahmen und falscher Name, alles zusammen.</li>
+              <li><b>Nur die Rahmen geprüft:</b> Dann weiß niemand, was übersehen wurde. Solche Aufnahmen sagen nur, wie viele Rahmen richtig waren.</li>
               <li><b>Stichprobe:</b> Der Zufall wählt, was aufgehoben wird. Würden nur auffällige Stellen zählen, sähe das System schlechter aus, als es ist. Aus Stichproben wird nie gelernt, sonst wäre die Prüfung verraten.</li>
             </ul>
           </details>
           <details><summary>Was mit geprüften Aufnahmen passiert</summary>
             <ul class="hint">
               <li><b>Kontrolle:</b> Was du fertig geprüft hast, steht unter „Zu kontrollieren“. Der PC sucht Stellen, an denen deine Rahmen nicht zu dem passen, was die Modelle gesehen haben. Jemand schaut sie an und gibt die Aufnahme frei oder gibt sie mit einer Notiz zurück. Am besten macht das jemand anderes, oder du selbst an einem anderen Tag.</li>
-              <li><b>Freigegebene Fehler und Alarme:</b> Das nächste Training auf diesem PC lernt daraus.</li>
-              <li><b>Freigegebene Stichproben:</b> Nach jedem Training wird das neue Modell daran gemessen, neben dem Modell, das jetzt in der App ist.</li>
+              <li><b>Freigegebene Fehler und Alarme:</b> Das nächste Training auf diesem PC lernt daraus. Hast du nur die Rahmen geprüft, wird der Rest der Bilder zugedeckt, damit es dort nicht „hier ist niemand“ lernt.</li>
+              <li><b>Abgefilmtes:</b> Aus Filmen, Videos und Werbung vom Bildschirm lernt das Training nie, denn sie sind nicht frei nutzbar.</li>
+              <li><b>Freigegebene Stichproben:</b> Nach jedem Training wird das neue Modell daran gemessen, neben dem Modell, das jetzt in der App ist. Das geht nur mit Stichproben, in denen auch alles Fehlende eingezeichnet ist.</li>
             </ul>
           </details>
         </section>
@@ -128,6 +130,7 @@
           <div class="deskSide">
             <section class="panel" id="revCheck" hidden></section>
             <section class="panel" id="revOne"></section>
+            <section class="panel" id="revHow"></section>
             <section class="panel" id="revNotes"><h2>Darum geht es</h2><div class="rows" id="revNoteList"></div></section>
             <section class="panel"><h2>Alles im Bild <span id="revCount"></span></h2><p class="hint" id="revEarly"></p><div class="rows" id="revLanes"></div></section>
           </div>
