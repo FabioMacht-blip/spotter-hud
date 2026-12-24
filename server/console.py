@@ -2,9 +2,11 @@
 
 Privacy rules built in here:
 - Live pictures are already masked by the phone, are kept in memory only (the newest one) and never stored.
-  The phone only sends them while somebody has the live view open and only if it is allowed in the app.
+  The phone only sends them while somebody has the live view open (or one of the two below is on) and only if it is allowed in the app.
 - The watchdog (watch.py) is off until it is switched on here. It looks at the same masked picture and notes the phone's mistakes as
   text. Pictures of mistakes are only kept if that is switched on, too: masked again, a few days, on this PC.
+- The review place (review.py) is off until it is switched on here, too. Only then short masked pieces are kept on this PC so that a person
+  can wind back and correct them: a few days, or until they are deleted if somebody has worked on them.
 - The street test (roads.py) looks at public traffic cameras, needs the user's own key for London and keeps numbers only, no pictures.
 - The page "Agents" (crew.py) shows what the trainings, the watchdog and the street test look at; it only passes on what they show.
 - The search covers vehicles and objects of one single day. People are only counted.
@@ -28,6 +30,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 import config
 import crew
 import quality
+import review
 import roads
 import watch
 
@@ -140,6 +143,7 @@ class Hub:
         self.started = time.time()
         self.vision_state = lambda: {}
         self.watch = watch.Watch(self, db)
+        self.review = review.Review(self, db)
         self.roads = roads.Roads(self, db)
 
     # login --------------------------------------------------------------------
@@ -186,7 +190,7 @@ class Hub:
                 "place": {k: c.env_data.get(k) for k in ("road", "place", "weather", "temp_c")}}
 
     def state(self) -> dict:
-        return {"type": "state", "t": time.time(), "watch": self.watch.info(), "roads": self.roads.info(),
+        return {"type": "state", "t": time.time(), "watch": self.watch.info(), "roads": self.roads.info(), "review": self.review.info(),
                 "units": [self.unit_info(u, c) for u, c in self.units.items() if c.session],
                 "open": self.db.open_alarms()}
 
@@ -204,12 +208,17 @@ class Hub:
                             "fov": _num(msg.get("fov"), 1, 179)})
 
     def frame(self, uid: int, jpeg: bytes):
-        """Newest masked live picture: passed on, never stored."""
+        """Newest masked live picture: passed on, not stored."""
         if len(jpeg) > MAX_FRAME or not jpeg.startswith(b"\xff\xd8"):
             return
         for v in self.viewers:
             if v.watching:
                 v.push_frame(uid, jpeg)
+
+    def keep(self, c, jpeg: bytes, items: list, arms: list):
+        """The same picture for the review place, which forgets most of it after a few seconds."""
+        if self.review.phone and len(jpeg) <= MAX_FRAME and jpeg.startswith(b"\xff\xd8"):
+            self.review.guarded(self.review.frame, c.session, jpeg, items, arms, {"eco": c.last_tel.get("power") == "eco", "build": c.build})
 
     def check(self, uid: int, c, jpeg: bytes, items: list, arms: list, exact: bool):
         """The same picture for the watchdog, with the boxes the phone showed at that moment."""
@@ -226,7 +235,7 @@ class Hub:
             await self.sync_unit(c)
 
     async def sync_unit(self, c):
-        want = (self.watched or self.watch.on and not self.watch.possible) and c.live_allowed
+        want = (self.watched or self.review.phone or self.watch.on and not self.watch.possible) and c.live_allowed
         if c.session and want != c.live_on:
             c.live_on = want
             await c.send({"type": "live", "on": want})
@@ -236,6 +245,7 @@ class Hub:
         self.broadcast({"type": "event", "t": time.time(), "kind": kind, "text": text})
         if kind in ALARMS:
             alarm = self.db.raise_alarm(session, kind, ALARMS[kind], text, pos)
+            self.review.note(session, "alarm", {"aid": alarm["id"], "kind": "alarm", "label": kind, "text": text})
             self.broadcast({"type": "alarm", "alarm": alarm, "fresh": True})
 
     async def background(self):
@@ -245,6 +255,7 @@ class Hub:
         while True:
             try:
                 self.roads.begin()
+                self.review.tick()
                 if self.viewers:
                     self.broadcast(self.state())
                 if time.time() - last_cleanup > 3600:
@@ -258,6 +269,7 @@ class Hub:
     def cleanup(self) -> int:
         self.watch.cleanup()
         hours = int(self.db.setting("retention_h", "0"))
+        self.review.cleanup(hours)
         if hours <= 0:
             return 0
         n = self.db.delete_before(time.time() - hours * 3600, config.DATA)
@@ -310,7 +322,7 @@ def make_router(hub: Hub) -> APIRouter:
 
     @r.get("/console/{name}")
     async def asset(name: str):
-        types = {"app.js": "text/javascript", "agents.js": "text/javascript", "app.css": "text/css", "icon.svg": "image/svg+xml"}
+        types = {"app.js": "text/javascript", "agents.js": "text/javascript", "review.js": "text/javascript", "app.css": "text/css", "icon.svg": "image/svg+xml"}
         if name not in types:
             raise HTTPException(404)
         return FileResponse(STATIC / name, media_type=types[name], headers=HEADERS)
@@ -372,7 +384,7 @@ def make_router(hub: Hub) -> APIRouter:
     async def alarms(req: Request, day: str | None = None):
         need(req)
         a, b = day_range(day)
-        return {"alarms": db.alarms(a, b), "new_days": db.new_alarm_days()}
+        return {"alarms": [{**x, "rec": hub.review.where.get(f"a{x['id']}")} for x in db.alarms(a, b)], "new_days": db.new_alarm_days()}
 
     @r.post("/api/alarms/{aid}")
     async def alarm_update(aid: int, req: Request):
@@ -440,7 +452,7 @@ def make_router(hub: Hub) -> APIRouter:
     async def mistakes(req: Request, day: str | None = None):
         need(req)
         a, b = day_range(day)
-        rows = [watch.describe(m) for m in db.mistakes(a, b)]
+        rows = [{**watch.describe(m), "rec": hub.review.where.get(f"m{m['id']}")} for m in db.mistakes(a, b)]
         return {"mistakes": rows, "watch": hub.watch.info(), "words": watch.WORDS}
 
     @r.get("/api/quality")
@@ -508,13 +520,71 @@ def make_router(hub: Hub) -> APIRouter:
             opened["t"] = time.time()
         return m
 
+    # review place -----------------------------------------------------------------
+    @r.get("/api/review")
+    async def review_list(req: Request):
+        need(req)
+        return {"info": hub.review.info(), "list": hub.review.overview(), "stats": hub.review.stats(), "source": roads.SOURCE}
+
+    @r.post("/api/review")
+    async def review_switch(req: Request):
+        need(req)
+        data, v = await body(req), hub.review
+        for key, name in (("phone", "Livebild vom iPhone"), ("roads", "Teststraßen")):
+            if isinstance(data.get(key), bool):
+                v.set(**{key: data[key]})
+                db.audit(who(req), f"Prüfplatz: {name} " + ("wird stückweise aufgehoben" if data[key] else "wird nicht mehr aufgehoben"), "")
+        if data.get("keep") is True:            # the button beside the live picture
+            session = next((c.session for u, c in hub.units.items() if u == data.get("uid")), None)
+            if not session or not v.note(session, "hand", {"kind": "hand", "label": "", "text": "Von dir aufgehoben"}):
+                raise HTTPException(409, "Gerade kommt kein Livebild an, oder das Aufheben ist aus")
+            db.audit(who(req), "Prüfplatz: Moment aufgehoben", "")
+        if data.get("clear") in ("open", "all"):
+            gone = [h["id"] for h in list(v.heads.values()) if data["clear"] == "all" or not h["begun"]]
+            for rid in gone:
+                v.delete(rid)
+            db.audit(who(req), "Prüfplatz: Aufnahmen gelöscht", f"{len(gone)} Stück")
+        await hub.sync_live()
+        return v.info()
+
+    def recording(rid: str) -> str:
+        if not review.ID.fullmatch(rid) or rid not in hub.review.heads:
+            raise HTTPException(404, "Diese Aufnahme gibt es nicht mehr")
+        return rid
+
+    @r.get("/api/review/{rid}")
+    def review_open(rid: str, req: Request):
+        need(req)
+        out = hub.review.open(recording(rid))
+        if out["src"] == "phone":
+            db.audit(who(req), "Prüfplatz: Aufnahme vom iPhone geöffnet", rid[:15])
+        return out
+
+    @r.get("/api/review/{rid}/pictures")
+    def review_pictures(rid: str, req: Request):
+        need(req)
+        return FileResponse(review.FOLDER / f"{recording(rid)}.bin", media_type="application/octet-stream", headers={**HEADERS, "Cache-Control": "private, no-store"})
+
+    @r.post("/api/review/{rid}")
+    async def review_save(rid: str, req: Request):
+        need(req)
+        data = await body(req)
+        if data.get("delete") is True:
+            hub.review.delete(recording(rid))
+            db.audit(who(req), "Prüfplatz: Aufnahme gelöscht", rid[:15])
+            return {"ok": True}
+        try:
+            return await asyncio.to_thread(hub.review.save, recording(rid), data)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
     # street test ----------------------------------------------------------------
     @r.get("/api/roads")
     async def road_view(req: Request):
         need(req)
         a, b = time.time() - 14 * 86400, time.time() + 1
         today = day_range(None)[0]
-        return {"info": hub.roads.info(), "source": roads.SOURCE, **roads.summary(db.roads(a, b)), "mistakes": [watch.describe(m) for m in db.mistakes(today, b, 60, road=True)]}
+        return {"info": hub.roads.info(), "source": roads.SOURCE, **roads.summary(db.roads(a, b)), "mistakes": [{**watch.describe(m), "rec": hub.review.where.get(f"m{m['id']}")} for m in db.mistakes(today, b, 60, road=True)]}
 
     @r.get("/api/roads/clip")
     async def road_clip(req: Request):

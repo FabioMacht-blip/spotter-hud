@@ -115,6 +115,8 @@ function connect() {
       S.units = m.units;
       S.watch = m.watch;
       S.road = m.roads;
+      S.review = m.review;
+      review.state();
       if (S.view === "mistakes") {
         drawWatch();
         if (m.watch.counted !== S.counted) { S.counted = m.watch.counted; guard(loadHits)(); }
@@ -303,6 +305,7 @@ const dl = rows => rows.filter(Boolean).flatMap(([k, v]) => [h("dt", {}, k), h("
 function drawUnit() {
   const u = S.units.find(x => x.uid === S.uid);
   $("unitPanel").hidden = !u;
+  $("keepMoment").hidden = !(u && S.review && S.review.phone && u.live);
   if (u) $("unitInfo").replaceChildren(...dl([
     ["Status", u.online ? "Verbunden" : "Keine Daten"], ["Wachmodus", u.armed ? "Scharf" : "Unscharf"],
     ["Akku", u.battery != null ? num(u.battery * 100) + " %" : "–"], ["Temperatur", THERMAL[u.thermal] || "–"],
@@ -311,6 +314,8 @@ function drawUnit() {
     u.speed != null && u.speed > 1 && ["Tempo", num(u.speed * 3.6) + " km/h"],
     u.place.temp_c != null && ["Wetter", num(u.place.temp_c) + " °C"]]));
 }
+
+$("keepMoment").onclick = guard(async () => { S.review = await api("review", {keep: true, uid: S.uid}); toast("Aufgehoben: die letzten 10 Sekunden und die nächsten 10. Du findest sie gleich im Prüfplatz."); });
 
 // ---- alarms --------------------------------------------------------------------
 let audio;
@@ -387,6 +392,7 @@ function drawDetail(a) {
       a.count > 1 && ["Zuletzt", `${hms(a.last_t)} (${a.count} ×)`], ["Meldung", a.text],
       a.lat != null && ["Position", `${a.lat.toFixed(5)}, ${a.lon.toFixed(5)}`],
       ["Status", STATE[a.state] + (a.result ? ", " + RESULT[a.result] : "")]])),
+    a.rec ? h("div", {className: "actions"}, review.button(a, "aid")) : "",
     h("label", {htmlFor: "note"}, "Notiz"), note,
     ...(a.state === "closed"
       ? [h("div", {className: "actions"}, btn("Notiz speichern", "closed", a.result, true), btn("Wieder öffnen", "progress"))]
@@ -474,7 +480,7 @@ function drawMistakes() {
       h("img", {src: `/api/mistakes/${m.id}/picture`, alt: "Fehlerbild, verpixelt", loading: "lazy"})) : null,
     h("div", {}, h("div", {className: "r1"}, h("b", {}, m.title), h("time", {}, hms(m.t))), h("div", {}, m.text),
       h("div", {className: "r2"}, mistakeFacts(m))),
-    h("div", {className: "actions"}, answer(m, "right", "Stimmt"), answer(m, "wrong", "Stimmt nicht"))))
+    h("div", {className: "actions"}, review.button(m, "mid"), answer(m, "right", "Stimmt"), answer(m, "wrong", "Stimmt nicht"))))
     : [h("p", {className: "empty"}, h("b", {}, "Keine Fehler notiert"), S.watch && S.watch.on ? "Der Wächter meldet sich hier, sobald ihm im Livebild etwas auffällt." : "Schalte oben den Wächter ein und am iPhone das Livebild.")]));
 }
 function onMistake(uid, m) {
@@ -558,7 +564,7 @@ async function loadRoads() {
   drawRoadSums();
   $("roadLogPanel").hidden = !r.mistakes.length;
   $("roadCount").textContent = r.mistakes.length || "";
-  $("roadLog").replaceChildren(...r.mistakes.map(m => roadRow(m, `${m.place} · ${mistakeFacts(m)}`)));
+  $("roadLog").replaceChildren(...r.mistakes.map(m => roadRow(m, `${m.place} · ${mistakeFacts(m)}`, m.rec ? h("div", {className: "actions"}, review.button(m, "mid")) : "")));
   roadSource = r.source;
   await Promise.all(Object.values(roadCams).filter(c => S.road.on && S.road.clips[c.src] && (!c.road || c.road.n !== S.road.clips[c.src])).map(async c => c.set(await api("roads/clip?src=" + c.src))));
 }
@@ -812,8 +818,8 @@ async function askRetention(hours, now) {
 }
 
 // ---- app frame -------------------------------------------------------------------------------
-const TITLES = {live: "Live", alarms: "Alarme", agents: "Agents", mistakes: "Fehler", roads: "Teststraßen", search: "Suche", stats: "Auswertung", system: "System"};
-const LOAD = {live: loadLive, alarms: guard(loadAlarms), agents: guard(() => loadAgents()), mistakes: guard(loadMistakes), roads: guard(loadRoads), search: guard(loadSearch), stats: guard(loadStats), system: guard(loadSystem)};
+const TITLES = {live: "Live", alarms: "Alarme", review: "Prüfplatz", agents: "Agents", mistakes: "Fehler", roads: "Teststraßen", search: "Suche", stats: "Auswertung", system: "System"};
+const LOAD = {live: loadLive, alarms: guard(loadAlarms), review: guard(() => review.load()), agents: guard(() => loadAgents()), mistakes: guard(loadMistakes), roads: guard(loadRoads), search: guard(loadSearch), stats: guard(loadStats), system: guard(loadSystem)};
 const navButtons = document.querySelectorAll("nav [data-view]");
 function show(view) {
   S.view = view;
@@ -821,7 +827,8 @@ function show(view) {
   for (const v of Object.keys(TITLES)) $(v).hidden = v !== view;
   for (const b of navButtons) if (b.dataset.view === view) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   $("title").textContent = TITLES[view];
-  $("dayPick").hidden = ["live", "system", "roads", "agents"].includes(view);
+  if (view !== "review") review.leave();
+  $("dayPick").hidden = ["live", "system", "roads", "agents", "review"].includes(view);
   watch();
   LOAD[view]();
 }

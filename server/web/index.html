@@ -23,6 +23,7 @@
     <div class="brand"><img src="/console/icon.svg" alt="" width="28" height="28"><span>Spotter</span></div>
     <button data-view="live">Live</button>
     <button data-view="alarms">Alarme <b id="badge" hidden></b></button>
+    <button data-view="review">Prüfplatz</button>
     <button data-view="agents">Agents</button>
     <button data-view="mistakes">Fehler</button>
     <button data-view="roads">Teststraßen</button>
@@ -52,7 +53,7 @@
         <div id="wall"></div>
         <div class="side">
           <section class="panel" id="planPanel"><h2>Lage von oben <span id="planScale"></span></h2><div id="plan"></div></section>
-          <section class="panel" id="unitPanel"><h2>Gerät</h2><dl id="unitInfo"></dl></section>
+          <section class="panel" id="unitPanel"><h2>Gerät</h2><dl id="unitInfo"></dl><button id="keepMoment" hidden>Diesen Moment aufheben</button></section>
           <section class="panel grow"><h2>Im Bild <span id="inViewCount"></span></h2><div id="inView" class="rows"></div></section>
         </div>
         <section class="panel" id="livePanel"><h2>Letzte Alarme</h2><div id="liveAlarms" class="rows"></div></section>
@@ -66,6 +67,62 @@
       <div class="split">
         <section class="panel"><div id="alarmList" class="rows"></div></section>
         <section class="panel" id="alarmDetail"></section>
+      </div>
+    </section>
+
+    <section id="review" hidden>
+      <div id="revHome">
+        <section class="panel">
+          <h2>Echte Zahlen <span>nur aus Stichproben, die du selbst geprüft hast</span></h2>
+          <div id="revFigures"></div>
+          <div class="scroll"><table id="revTable" hidden></table></div>
+          <p class="hint" id="revFew"></p>
+          <p class="hint" id="revLearn"></p>
+          <details><summary>So wird gezählt</summary>
+            <ul class="hint">
+              <li><b>Rechtzeitig erkannt:</b> Der Rahmen sitzt spätestens 1 Sekunde, nachdem etwas zu sehen war. Das zählt als Treffer. Er muss mindestens 0,4 Sekunden bleiben, ein kurzes Aufblitzen gilt nicht.</li>
+              <li><b>Zu spät:</b> Der Rahmen kommt später. Das ist kein Treffer, wird aber mit den Sekunden extra gezählt, denn übersehen ist es auch nicht.</li>
+              <li><b>Nie erkannt:</b> Es kommt gar kein Rahmen. Was kürzer als 1 Sekunde zu sehen war, zählt dann nicht.</li>
+              <li><b>Falscher Rahmen:</b> Dort ist nichts, und der Rahmen bleibt länger als 0,4 Sekunden.</li>
+              <li><b>Fehler:</b> zu spät, nie erkannt, falscher Rahmen, doppelter Rahmen und falscher Name, alles zusammen.</li>
+              <li><b>Stichprobe:</b> Der Zufall wählt, was aufgehoben wird. Würden nur auffällige Stellen zählen, sähe das System schlechter aus, als es ist. Aus Stichproben wird nie gelernt, sonst wäre die Prüfung verraten.</li>
+            </ul>
+          </details>
+        </section>
+        <section class="panel" id="revKept">
+          <h2>Was aufgehoben wird</h2>
+          <p class="hint">Vom iPhone bleiben die 10 Sekunden vor und nach einem Alarm oder notierten Fehler und ab und zu ein zufälliges Stück von 20 Sekunden. Von den Teststraßen bleibt etwa alle 20 Minuten ein Clip oder ein Satz Bilder. Alles ist verpixelt und bleibt auf diesem PC. Was du nicht anfasst, wird nach 3 Tagen (iPhone) oder 7 Tagen (Teststraßen) gelöscht. Was du bearbeitet hast, bleibt, bis du es löschst.</p>
+          <div class="filters" id="revSwitches"></div>
+          <div class="filters" id="revAsk"></div>
+          <p class="hint" id="revHint"></p>
+        </section>
+        <div class="filters" id="revFilter" role="group" aria-label="Welche Aufnahmen"></div>
+        <section class="panel"><div id="revList" class="rows"></div></section>
+      </div>
+      <div id="revDesk" hidden>
+        <div class="deskTop"><button id="revList_">Zur Liste</button><h2 id="revTitle"></h2><span class="hint" id="revSaved"></span><button id="revDrop">Aufnahme löschen</button><button id="revReady" class="primary" title="Eingabe"></button></div>
+        <div class="filters" id="revDropAsk"></div>
+        <div class="desk">
+          <section class="panel">
+            <div id="revStage"><div id="revFilm"><canvas id="revCanvas"></canvas><div id="revInk"></div></div><button id="revWhole" hidden>Ganzes Bild</button></div>
+            <div id="revTape" class="film-only"><div id="revNoteMarks"></div><input id="revAt" type="range" min="0" value="0" aria-label="Stelle im Clip"></div>
+            <div class="actions bar3">
+              <button id="revBack" class="film-only" title="Umschalt + Pfeil links">1 s zurück</button><button id="revPrev" title="Pfeil links">Bild zurück</button><button id="revPlay" class="film-only primary" title="Leertaste">Abspielen</button><button id="revNext" title="Pfeil rechts">Bild vor</button><button id="revOn" class="film-only" title="Umschalt + Pfeil rechts">1 s vor</button><button id="revSpeed" class="film-only">Langsam</button>
+              <span class="num" id="revWhen"></span>
+            </div>
+            <div class="actions bar3">
+              <button id="revMine" title="Taste H">Deine Rahmen</button><button id="revSystem" title="Taste S">Rahmen des Systems</button><button id="revBright" title="Taste B">Heller</button><button id="revUndo" title="Strg + Z">Rückgängig</button>
+            </div>
+            <div class="legendRow"><span><i class="swatch right"></i>vom System erkannt</span><span><i class="swatch missed"></i>nicht erkannt</span><span><i class="swatch wrong"></i>falscher Rahmen</span><span><i class="swatch extra"></i>bitte entscheiden</span><span><i class="swatch other"></i>zählt nicht</span></div>
+            <p class="hint" id="revSource"></p>
+            <details><summary>Tasten</summary><p class="hint">Leertaste: abspielen. Pfeile: ein Bild vor oder zurück, mit Umschalt eine Sekunde. Mausrad: vergrößern, mit der rechten Maustaste verschieben. Ziehen: neuer Rahmen. 1 bis 9: Art des ausgewählten Rahmens. Entf: Rahmen entfernen. J und N: Vorschlag annehmen oder ablehnen. H: deine Rahmen aus, um erst selbst zu schauen. S: zeigt dazu, was das System wirklich eingerahmt hat. Eingabe: fertig.</p></details>
+          </section>
+          <div class="deskSide">
+            <section class="panel" id="revOne"></section>
+            <section class="panel" id="revNotes"><h2>Darum geht es</h2><div class="rows" id="revNoteList"></div></section>
+            <section class="panel"><h2>Alles im Bild <span id="revCount"></span></h2><p class="hint" id="revEarly"></p><div class="rows" id="revLanes"></div></section>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -172,5 +229,6 @@
 <div id="toast" role="status" hidden></div>
 <script src="/console/app.js"></script>
 <script src="/console/agents.js"></script>
+<script src="/console/review.js"></script>
 </body>
 </html>

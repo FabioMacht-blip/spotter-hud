@@ -44,7 +44,7 @@ GPS, Tempo, Kompass, Akku, Temperatur          ├─ Wetter, Ort, Sonne, Tempol
 - Die Verfolger-Erkennung merkt sich Marke, Modell und Farbe nur im Arbeitsspeicher der laufenden Sitzung. Fahrzeuge werden nicht über Tage hinweg verfolgt.
 - Für den Himmel sendet der Server deine auf ca. 1 km gerundete Position an adsb.lol bzw. airplanes.live. Satellitenbahnen kommen von CelesTrak und werden lokal berechnet.
 - Sicherheits-Alarme entstehen auf dem Handy. An den PC geht davon eine kurze Textzeile mit Art, Uhrzeit und Position des Handys (z. B. „THREAT // POSSIBLE KNIFE“), die in der Alarmliste gespeichert wird. Bilder oder Beschreibungen von Personen werden nicht gespeichert und nicht an Claude gesendet. Ein „POSSIBLE WEAPON“ ist ein Hinweis zum Hinschauen, keine Feststellung.
-- **Livebild zum PC:** standardmäßig aus. Eingeschaltet sendet das Handy nur, solange in der Leitstelle die Live-Ansicht offen ist oder dort der Fehler-Wächter läuft, und nur das bereits verpixelte Bild. Der Server hält es nur im Arbeitsspeicher und speichert es nicht. Einzige Ausnahme: Du schaltest unter **Fehler** ausdrücklich **Fehlerbilder behalten** ein. Dann bleiben einzelne Bilder, auf denen etwas schiefging, höchstens 7 Tage auf dem PC; Köpfe und Kennzeichen werden darin noch einmal verpixelt. Auf dem Handy steht dann „LIVE AN PC“. Die Verpixelung kann einzelne Köpfe oder Kennzeichen verfehlen.
+- **Livebild zum PC:** standardmäßig aus. Eingeschaltet sendet das Handy nur, solange in der Leitstelle die Live-Ansicht offen ist, dort der Fehler-Wächter läuft oder der Prüfplatz iPhone-Aufnahmen sammelt, und nur das bereits verpixelte Bild. Der Server hält es nur im Arbeitsspeicher und speichert es nicht. Es gibt zwei Ausnahmen, beide sind aus, bis du sie selbst einschaltest. **Fehlerbilder behalten** (unter **Fehler**): Einzelne Bilder, auf denen etwas schiefging, bleiben höchstens 7 Tage auf dem PC; Köpfe und Kennzeichen werden darin noch einmal verpixelt. **iPhone: Aufnahmen** (im **Prüfplatz**): Kurze verpixelte Stücke bleiben auf dem PC, unbearbeitete 3 Tage, von dir bearbeitete, bis du sie löschst. Auf dem Handy steht dann „LIVE AN PC“. Die Verpixelung kann einzelne Köpfe oder Kennzeichen verfehlen.
 - Die Suche in der Leitstelle gilt für Fahrzeuge und Objekte an einem Tag. Personen werden nur gezählt, Kennzeichen gibt es nicht.
 - Anmeldungen, Live-Zugriffe, bearbeitete Alarme, Exporte und Löschungen stehen in einem Protokoll. Nachträgliche Änderungen einzelner Einträge fallen auf.
 - Automatisches Löschen ist einstellbar (24 Stunden bis 30 Tage), steht am Anfang aber auf „Nie“. Für Videoaufnahmen nennt die [Orientierungshilfe der DSK](https://datenschutzkonferenz-online.de/media/oh/20200903_oh_vü_dsk.pdf) 72 Stunden als Richtwert.
@@ -128,11 +128,36 @@ Im Browser `http://localhost:8765` öffnen und mit dem Token anmelden (`start_pc
 
 - **Live:** Kamerabild mit Boxen und Zonen, Gerätedaten, Liste der Objekte, letzte Alarme und Tagesverlauf. Für das Bild am iPhone in den Einstellungen **Livebild an Leitstelle** einschalten, sonst siehst du nur Boxen und Daten.
 - **Alarme:** neu, in Bearbeitung, zurückgestellt, geschlossen (echter Alarm, Fehlalarm, Test), mit Notiz und Export als CSV-Tabelle. Gleiche Meldungen kurz hintereinander werden zusammengefasst.
+- **Prüfplatz:** Aufnahmen zurückspulen, Rahmen selbst zeichnen, ändern und löschen, und Zahlen, die ein Mensch gezählt hat (siehe unten).
 - **Fehler:** der Fehler-Wächter, die Trefferquote am iPhone (beides siehe unten) und was heute schiefging, zum Bestätigen mit „Stimmt“ oder „Stimmt nicht“.
 - **Teststraßen:** Dauertest mit öffentlichen Straßenkameras aus London und Finnland (siehe unten).
 - **Suche:** Fahrzeuge und Objekte eines Tages nach Klasse, Farbe, Uhrzeit, Marke und Modell.
 - **Auswertung:** Zahlen pro Stunde, Fahrzeugklassen, Alarmarten, Anteil der Fehlalarme.
 - **System:** Geräte, Speicher, automatisches Löschen, Protokoll.
+
+### Prüfplatz
+
+Alle anderen Zahlen in diesem Projekt schätzen Modelle. Was sie alle übersehen, fehlt auch in der Statistik. Im Prüfplatz sagst du, was wirklich zu sehen war.
+
+- **Einschalten:** Beides ist am Anfang aus. **iPhone: Aufnahmen** hebt die 10 Sekunden vor und nach einem Alarm oder notierten Fehler auf, dazu ab und zu ein zufälliges Stück von 20 Sekunden. Am iPhone muss dafür **Livebild an Leitstelle** an sein. **Teststraßen: Aufnahmen** hebt etwa alle 20 Minuten einen Clip oder ein paar Bilder auf. Der Knopf **Diesen Moment aufheben** in der Live-Ansicht sichert die letzten und die nächsten 10 Sekunden.
+- **Ansehen:** abspielen, bildweise oder sekundenweise zurück und vor, langsam, heller, vergrößern mit dem Mausrad. „Darum geht es“ springt zu dem Bild, in dem etwas notiert wurde, und markiert, welches Fahrzeug oder welcher Gegenstand gemeint war. Von Alarmen, Fehlern und Teststraßen führt **Zurückspulen und prüfen** direkt dorthin.
+- **Verbessern:** Fehlt etwas, ziehst du einen Rahmen darum. Der PC verfolgt es durch den Clip, du ziehst nur nach, wo der Rahmen danebenliegt. Jeder Rahmen lässt sich verschieben, umbenennen, entfernen oder als „zählt nicht“ kennzeichnen (zu weit weg, verdeckt). Vorschläge der großen Modelle musst du mit Ja oder Nein beantworten. Alles speichert sich von selbst und lässt sich rückgängig machen.
+- **Vorgezeichnet heißt nicht richtig:** Die Rahmen des Systems sind schon da, damit du weniger zeichnen musst. Das kann beeinflussen. Mit der Taste H blendest du sie aus und schaust zuerst selbst.
+
+So wird gezählt, für Fahrzeuge und Personen getrennt:
+
+| | Bedeutung |
+|---|---|
+| rechtzeitig erkannt | Der Rahmen sitzt spätestens 1 Sekunde, nachdem etwas zu sehen war, und bleibt mindestens 0,4 Sekunden. Nur das ist ein Treffer. |
+| zu spät | Der Rahmen kommt später als nach 1 Sekunde. Kein Treffer, wird aber mit den Sekunden extra gezählt. |
+| nie erkannt | Es kommt kein Rahmen. Was kürzer als 1 Sekunde zu sehen war, zählt dann nicht. |
+| falscher Rahmen | Dort ist nichts, und der Rahmen bleibt länger als 0,4 Sekunden. |
+| Fehler in 15 Minuten | Zu spät, nie erkannt, falsche und doppelte Rahmen und falsche Namen, hochgerechnet auf 15 Minuten. Erst ab 2 geprüften Minuten. |
+
+- **Zwei Stapel, die sich nie mischen:** **Stichproben** wählt der Zufall. Nur sie ergeben die Zahlen, und aus ihnen darf nie gelernt werden. Aufnahmen mit **Fehlern und Alarmen** sind Material zum Lernen und zählen nicht mit, weil sie ausgesucht wurden. Bei den Teststraßen entscheidet die Kamera über den Stapel, damit dieselbe Straße nie in beiden liegt. Das Nachttraining benutzt diese Aufnahmen noch nicht.
+- **Wie viele es braucht:** Neben jeder Quote steht, zwischen welchen Werten sie mit 95 % Sicherheit liegt. Ab etwa 100 gezählten Fahrzeugen und Personen wird sie brauchbar, ab etwa 400 zeigt sie kleine Fortschritte.
+- **Speicher:** `server/data/review`, nur auf diesem PC, höchstens 6 GB. Unbearbeitetes wird nach 3 Tagen (iPhone) oder 7 Tagen (Teststraßen) gelöscht, Bearbeitetes bleibt, bis du es löschst. Alle Bilder sind verpixelt; einzelne Köpfe oder Kennzeichen kann die Verpixelung verfehlen.
+- **Prüfen:** `python tools/review_cases.py` testet Zählregel, Speichern, Löschen und die Trennung der Stapel mit erfundenen Szenen.
 
 ### Fehler-Wächter
 
@@ -173,8 +198,8 @@ Jede Minute prüft der PC Bilder von öffentlichen Straßenkameras. Das schnelle
 | Schlüssel | eigener Schlüssel von [api-portal.tfl.gov.uk](https://api-portal.tfl.gov.uk/), ohne ihn und ohne Zustimmung zu den Bedingungen wird dort nichts geladen | keiner |
 
 - **Groß und klein getrennt:** Groß heißt mindestens 40 Punkte hoch im Kamerabild. Auf 320 freien Fotos fand das schnelle Modell Autos ab 80 Punkten Höhe in Londoner Bildgröße zu 86 % und in voller Größe zu 89 %, Autos von 10 bis 20 Punkten dagegen zu 24 % und 76 % (nur 29 Autos). Was bei kleinen Fahrzeugen in London fehlt, liegt also oft an der Kamera, bei großen eher am Modell. Auf den Einzelbildern zählt alles mit, einzeln notiert wird ein Fehler erst ab 30 Punkten Höhe.
-- **Datenschutz:** Gespeichert werden nur Zahlen und Text. Zum Öffnen liegt ein Clip kurz als Zwischendatei auf der Festplatte und wird sofort gelöscht, die Einzelbilder bleiben im Arbeitsspeicher. Dort bleiben die neuesten Bilder bis zu den nächsten, Personen und Kennzeichen, die eines der Modelle findet, sind darin verpixelt. Niemand wird über mehrere Kameras verfolgt. Der Schlüssel von TfL liegt in `server/data/tfl_key.txt` und geht nur an TfL. Finnland erfährt den Namen des Programms, sonst nichts über dich außer deiner Internetadresse, wie bei jedem Seitenaufruf.
-- **Nur ein Test, kein Training:** Niemand hat eingetragen, was auf diesen Bildern wirklich zu sehen ist. Ein Modell, das daraus lernt, lernt seine eigenen Fehler.
+- **Datenschutz:** Gespeichert werden nur Zahlen und Text, außer du schaltest im Prüfplatz **Teststraßen: Aufnahmen** ein. Zum Öffnen liegt ein Clip kurz als Zwischendatei auf der Festplatte und wird sofort gelöscht, die Einzelbilder bleiben im Arbeitsspeicher. Dort bleiben die neuesten Bilder bis zu den nächsten, Personen und Kennzeichen, die eines der Modelle findet, sind darin verpixelt. Niemand wird über mehrere Kameras verfolgt. Der Schlüssel von TfL liegt in `server/data/tfl_key.txt` und geht nur an TfL. Finnland erfährt den Namen des Programms, sonst nichts über dich außer deiner Internetadresse, wie bei jedem Seitenaufruf.
+- **Nur ein Test, kein Training:** Solange niemand eingetragen hat, was auf diesen Bildern wirklich zu sehen ist, lernt ein Modell daraus nur seine eigenen Fehler. Eintragen kannst du es im Prüfplatz.
 - **Pausen:** solange ein Training läuft, solange der Wächter das Livebild prüft, und von 22 bis 7 Uhr. Ein Durchgang kostet eine RX 6600 etwa 5 bis 14 Sekunden Rechenzeit.
 - **Die Zahlen sind geschätzt:** Niemand zählt nach, und bei Nebel und Bewegung übersehen auch die großen Modelle viel. Deshalb zählt alles, was eines von ihnen vermutet, mit der Wahrscheinlichkeit, dass es stimmt (`tools/roads/chance.py`, eingestellt auf der einen Hälfte von 320 Fotos mit Angaben von Menschen, geprüft auf der anderen). Bis zum 23. Dezember 2026 zählte nur, was beide sicher sahen, das war viel zu freundlich:
 
@@ -220,7 +245,7 @@ Dasselbe kurz im Terminal: `agenten.cmd` doppelklicken. Ein Fenster zeigt, welch
 ## Projektstruktur
 
 ```
-server/     server.py (WebSocket-Server), console.py und web/ (Leitstelle), monitor.py (Terminal), enrich.py (Claude),
+server/     server.py (WebSocket-Server), console.py und web/ (Leitstelle), review.py (Prüfplatz), monitor.py (Terminal), enrich.py (Claude),
             environment.py (Wetter/Sonne/Ort/Tempolimit), sky.py (Flugzeuge/Satelliten),
             db.py (SQLite), config.py
 ios/        SpotterHUD/ (Swift-Quellcode), project.yml (XcodeGen)

@@ -165,10 +165,14 @@ roads.model, roads.training = lambda: Path("yolo26s.pt"), lambda: False
 roads.NIGHT = (24, 0)
 
 
+given = []          # what the review place was offered
+
+
 def room(name, use="london"):
     db = DB(config.DATA / f"{name}.db")
     db.set_setting("roads_use", use)
-    hub = types.SimpleNamespace(watch=types.SimpleNamespace(possible="", on=False, last=0, loop=None, report=lambda: None), broadcast=lambda m: None)
+    hub = types.SimpleNamespace(watch=types.SimpleNamespace(possible="", on=False, last=0, loop=None, report=lambda: None), broadcast=lambda m: None,
+                                review=types.SimpleNamespace(road=lambda src, cams, a, rows: given.append((src, len(rows))), guarded=lambda what, *args: what(*args)))
     r = roads.Roads(hub, db)
     def start():
         r.proc = Proc()
@@ -190,6 +194,7 @@ check("nothing is fetched without a key and consent", (Net.asked, r.thread), ([]
 r.set(False); r.set_key(SECRET); r.set(True)
 check("a clip is judged and kept", until(lambda: r.n == 1 and len(db.roads(0, 9e9)) == 1))
 check("numbers in the database", (db.roads(0, 9e9)[0]["sums"]["vehicle"], len(db.mistakes(0, 9e9, road=True)), len(db.mistakes(0, 9e9))), ([10, 7], 1, 0))
+check("the review place is offered the clip", [x[0] for x in given], ["london"])
 check("the clip itself is not", b"jpeg" in (config.DATA / "a.db").read_bytes(), False)
 check("the key goes to TfL's list only", [p for u, p in Net.asked if u != roads.LIST and p], [])
 r.skip(); check("the next camera on demand", until(lambda: r.n == 2))

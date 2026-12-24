@@ -139,7 +139,7 @@ async def ws_endpoint(ws: WebSocket, token: str = Query("")):
             c.seen_at = time.time()
             if packet.get("bytes"):
                 if c.live_on:
-                    hub.frame(uid, packet["bytes"])     # masked live picture, memory only
+                    hub.frame(uid, packet["bytes"])     # masked live picture, memory only (short pieces are kept if the review place is on)
                     check_live(uid, c, packet["bytes"])
                 continue
             try:
@@ -164,15 +164,17 @@ async def ws_endpoint(ws: WebSocket, token: str = Query("")):
 
 
 def check_live(uid: int, c: Conn, jpeg: bytes):
-    """Hands the live picture to the watchdog together with what the phone showed. Newer apps send the boxes right before each picture;
-    for older ones the last list has to do (it comes twice a second, and not at all when there is nothing to show)."""
-    if not hub.watch.on or not c.session:
+    """Hands the live picture to the watchdog and the review place together with what the phone showed. Newer apps send the boxes right
+    before each picture; for older ones the last list has to do (it comes twice a second, and not at all when there is nothing to show)."""
+    if not c.session or not (hub.watch.on or hub.review.phone):
         return
     if c.views:
         view, c.view = c.view, None
         if view and view.get("mode") == 0:      # the night, heat and edge looks change the picture too much to compare anything
+            items = console.clean_items(view.get("items"))
             arms = [{"label": str(a.get("label", ""))[:24], "box": a["box"]} for a in console.clean_items([{**a, "kind": "arm"} for a in view.get("arms") or [] if isinstance(a, dict)])]
-            hub.check(uid, c, jpeg, console.clean_items(view.get("items")), arms, True)
+            hub.keep(c, jpeg, items, arms)
+            hub.check(uid, c, jpeg, items, arms, True)
     else:
         t, items = c.boxes
         hub.check(uid, c, jpeg, items if time.time() - t < 1.2 else [], [], False)

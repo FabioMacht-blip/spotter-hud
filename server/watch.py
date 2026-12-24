@@ -181,6 +181,7 @@ class Watch:
                     answer = json.loads(self.proc.stdout.readline())
                     self.checked, self.ms, self.last, fails = self.checked + 1, answer["ms"], time.time(), 0
                     self.count(session, t, answer, how)
+                    self.hub.review.second(session, t, answer.get("big") or [])
                     if answer.get("size"):
                         self.view = {"t": t, "jpeg": jpeg, "w": answer["size"][0], "h": answer["size"][1], "items": items, "big": answer["big"], "found": [{k: v for k, v in f.items() if k != "jpeg"} for f in answer["found"]]}
                     for f in answer["found"]:
@@ -231,6 +232,7 @@ class Watch:
             picture = f"{datetime.fromtimestamp(t):%Y%m%d-%H%M%S}-{f['kind']}-{int(t * 1000) % 1000:03d}.jpg"
             (PICTURES / picture).write_bytes(base64.b64decode(jpeg))
         row = self.db.add_mistake(session, t, f, picture)
+        self.hub.review.note(session, "mistake", noted(row), t)
         text = sentence(f)
         log.info("FEHLER %s: %s (%s %%)", WORDS[f["kind"]], text, round(f["conf"] * 100))
         if self.loop:
@@ -252,6 +254,11 @@ class Watch:
             REPORT.write_text(report(self.db.mistakes(a, b, 5000)) + quality.report(self.db.quality(a, b)) + self.hub.roads.report(a, b), encoding="utf-8")
         except OSError:
             pass
+
+
+def noted(row: dict) -> dict:
+    """One mistake as a mark in a recording (review.py)."""
+    return {"mid": row["id"], "kind": row["kind"], "label": row["label"], "box": row.get("box"), "text": sentence(row)}
 
 
 def describe(row: dict) -> dict:

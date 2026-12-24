@@ -6,11 +6,13 @@ through the phone's fast model and, as a second opinion, through the two big mod
   send their own key, so nothing is fetched there before the user has entered one and agreed to the terms.
   Finland, the road cameras of Fintraffic / digitraffic.fi (CC BY 4.0, no key): 1280x720 points, but a single picture every ten minutes.
 - They are counted apart: what the phone's model misses in London is often the camera's fault, in Finland hardly ever.
-- Clips and pictures are only looked at, never collected: the newest ones stay in memory until the next, with people and plates masked; what
-  is kept are numbers and text. Nobody is followed from one camera to another.
+- Clips and pictures are only looked at: the newest ones stay in memory until the next, with people and plates masked; what is kept are
+  numbers and text. Only if the review place (review.py) is switched on for it, a masked one is kept now and then so that a person can say
+  what is really there. Nobody is followed from one camera to another.
 - Nobody has counted what is really there. What the big models suspect counts with the chance that it is real (roads_eyes.py, CHANCE); what
   they overlook, too, counts for nobody, so the shares are still a little too good, most of all in fog.
-- It is a test, no training: nobody has marked what is really in these pictures, and a model must not learn from its own opinion.
+- It is a test, no training: nobody has marked what is really in these pictures, and a model must not learn from its own opinion. The one
+  exception are pictures a person has finished in the review place, and there only those of the pile "learn".
 - It rests while a training runs, while the watchdog looks at the phone's picture, and at night.
 """
 import json
@@ -338,6 +340,7 @@ class Roads:
         t, still, frames = time.time(), src == "finland", a["frames"]
         cam = lambda f: cams[frames[f["at"]]["n"]] if still else cams[0]
         rows = [self.db.add_mistake(SESSION + cam(f)["id"], t, {**f, "place": cam(f)["place"], "src": src}, None) for f in a["found"]]
+        self.hub.review.guarded(self.hub.review.road, src, cams, a, rows)
         for r in rows:
             log.info("TESTSTRASSE %s: %s", r["place"], watch.sentence(r))
         row = lambda sums, big, light, n, found: {"src": src, "how": HOW, "n": n, "sums": sums, "big": big, "light": light, "found": found, "model": model().name}
