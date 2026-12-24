@@ -6,7 +6,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 os.environ["SPOTTER_TOKEN"] = "x"
 here = Path(__file__).resolve().parent
-sys.path[:0] = [str(here.parent / "server"), str(here / "nightly"), str(here / "weapons")]
+sys.path[:0] = [str(here), str(here.parent / "server"), str(here / "nightly"), str(here / "weapons")]
 import review as r
 import own
 
@@ -71,6 +71,17 @@ check("a film from a screen is never learned from", film not in u["ids"])
 guns, g = own.gather(base, out / "h", "learn", "weapons", ["firearm", "knife"]); mine = [x for x in guns if x["rec"] == part]
 check("... of a false alarm only its place is shown", mine and all(x["neg"] and Image.open(x["file"]).size == (540, 960) for x in mine) and abs(colour(mine[0], CAR) - colour(mine[0], [.85, .85, .1, .1])).max() < 8, len(mine))
 check("a sample in which something may be missing measures nothing", half not in own.gather(base, out / "i", "test", "objects", NAMES)[1]["ids"])
+# a last look: only what has a go is used, and only as long as nobody changes it
+import last_look
+sure = record(T + 120000, "phone", "learn", knife=True, full=False); used = lambda: set(own.gather(base, out / "k", "learn", "objects", NAMES)[1].get("ids", []))
+before = used(); last_look.go(base, []); none = used(); last_look.go(base, [sure, film, "nonsense"]); one = used()
+check("without the file no go is needed, with it nothing is used without one", sure in before and len(before) > 1 and not none and one == {sure}, (before, none, one))
+index, pages = last_look.sheets(base, out / "sheets")
+check("the last look shows every answer of what still waits, no films", pages and {x["id"] for x in index} == {learn, touching, street, part, half, same_hour, later, *tests} and len(list((out / "sheets").glob("*.jpg"))) == pages, len(index))
+check("... yes and no with their pictures", {(x["what"], x["yes"]) for x in index if x["id"] == part} == {("car", True), ("person", True), ("KNIFE", False)}, [x for x in index if x["id"] == part])
+_, frames = v.load(sure); m = json.loads((base / f"{sure}.marks.json").read_text(encoding="utf-8"))
+v.save(sure, {**{k: m[k] for k in ("objects", "checked", "full")}, "done": True, "ok": True}); check("changed afterwards: a new go is needed", not used())
+last_look.go(base, [sure]); (base.parent / "review_go.json").write_text("broken"); check("a go file that cannot be read: nothing is used", not used()); (base.parent / "review_go.json").unlink()
 v.delete(learn); check("a deleted recording is not used any more", learn not in own.gather(base, out / "f", "learn", "objects", NAMES)[1]["ids"])
 if len(sys.argv) > 1: record(T, "phone", "learn", knife=True); r.USED.unlink()
 print(sum(ok), "of", len(ok)); sys.exit(not all(ok))

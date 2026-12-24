@@ -311,7 +311,7 @@ def part(done: list[dict], whole: list[dict] | None = None) -> dict:
 
 
 # ---- the second look -----------------------------------------------------------------------------------
-CHECK = 2                   # change it together with doubts() or material(), then finished recordings are gone through again
+CHECK = 3                   # change it together with doubts() or material(), then finished recordings are gone through again
 SAME = .8                   # so much alike the place has to stay (-1 to 1) before somebody is asked why the frame ends there
 STEP, MOST = 1., 20         # out of a clip one picture a second is used, and not more than so many
 LOOKS = ("film", "weapon", "left", "gone", "name", "double", "cut", "maybe", "drift", "jump", "alone")          # the most important first
@@ -443,8 +443,9 @@ def material(head: dict, frames: list[dict], marks: dict) -> list[dict]:
             cut = [x, y, min(1., b[0] + b[2]) - x, min(1., b[1] + b[3]) - y]
             if min(cut[2:]) <= 0:
                 continue
-            weapon = weapon or g == "weapon"
-            if o.get("skip") or g == "person" and not phone or g in ("person", "vehicle") and (cut[2] * cut[3] < .25 * b[2] * b[3] or cut[3] * high < 8):
+            if g == "weapon":           # also one nobody is sure of: then no alarm in this picture is a warning example. Nothing is painted over, it may lie on a person
+                weapon = True
+            elif o.get("skip") or g == "person" and not phone or g in ("person", "vehicle") and (cut[2] * cut[3] < .25 * b[2] * b[3] or cut[3] * high < 8):
                 hide.append(cut)
             elif g in ("person", "vehicle"):
                 items.append([o["label"], *cut])

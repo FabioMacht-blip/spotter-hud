@@ -125,6 +125,7 @@ check("... but not if there was a weapon", not any(x["alarms"] for x in mk(gun, 
 walk = {"id": "h3", "label": "person", "from": 0, "to": 39, "keys": {"0": [.5, .2, .1, .4]}}
 a, b = mk(c40, walk)[0], mk(c40, walk, src="london")[0]; check("people of the phone are learned, blocks of pixels in street pictures are painted over", a["items"][0][0] == "person" and not a["hide"] and not b["items"] and b["hide"], (a, b))
 b = mk(c40, {**walk, "skip": True})[0]; check("what does not count is painted over", not b["items"] and b["hide"] == [[.5, .2, .1, .4]], b)
+b = mk(gun, whole, {"id": "h5", "label": "weapon", "from": 0, "to": 39, "keys": {"0": [.1, .5, .2, .1]}, "skip": True}); check("a weapon nobody is sure of: no warning example, and nothing is painted over", b and not any(x["alarms"] or x["hide"] for x in b) and all(x["items"] for x in b), b[:1])
 late = clip(lambda k: [car(.1 + .002 * k)] if k > 20 else [], 200); f = [x["k"] for x in mk(late, thing(0, 199, step=.002))]
 check("to learn from: those with a mistake first, a second apart, not more than twenty", len(f) == 20 and {0, 5, 10, 15, 20} <= set(f) and min(b - a for a, b in zip(f, f[1:])) >= 5, f)
 

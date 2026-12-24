@@ -11,6 +11,9 @@ Two pieces of the same minutes would give the test away. So nothing is learned f
 from the same hour as something that was learned from is measured, but counted extra ("near"), because it may look much the same and make the new
 model look a little too good. For street cameras the camera decides the pile, so that cannot happen there.
 
+Whoever wants a last look before anything is used (tools/last_look.py) gives a go for each recording. As soon as review_go.json exists beside
+the folder, a recording without a go, or changed since, counts as not released.
+
 Where a person has only judged the frames and not marked what is missing ("keep"), nothing but these places is shown, the rest is covered:
 otherwise somebody whom nobody marked would teach the model that nobody is there.
 """
@@ -30,6 +33,12 @@ HIGH, CUT = 110, (448, 800)     # as in night.py: people at least so high are cu
 
 def recordings(folder):
     """Every recording with what is needed of it; what cannot be read is left out."""
+    file, go, waits = Path(folder).parent / "review_go.json", None, 0
+    if file.exists():
+        try:
+            go = dict(json.loads(file.read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError):
+            go = {}             # not to be read: then nothing has a go
     for f in sorted(Path(folder).glob("*.json")):
         if f.name.endswith(".marks.json"):
             continue
@@ -38,9 +47,13 @@ def recordings(folder):
                 head = json.loads(x.readline())
             marks = f.with_name(head["id"] + ".marks.json")
             m = json.loads(marks.read_text(encoding="utf-8")) if marks.exists() else {}
-            yield {k: head[k] for k in ("id", "t", "seconds", "src", "use")} | {"ok": bool(m.get("ok")), "material": m.get("material") or []}
+            free = go is None or bool(m) and go.get(head["id"]) == m.get("changed")
+            waits += bool(m.get("ok") and m.get("material") and not free)
+            yield {k: head[k] for k in ("id", "t", "seconds", "src", "use")} | {"ok": bool(m.get("ok")) and free, "material": m.get("material") or []}
         except (OSError, ValueError, KeyError):
             print("own:", f.name, "cannot be read", flush=True)
+    if waits:
+        print("own:", waits, "released recordings wait for the last look", flush=True)
 
 
 def choose(every, use):
