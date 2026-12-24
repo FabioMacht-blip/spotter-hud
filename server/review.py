@@ -20,7 +20,8 @@ Two things only a person can say about a finished recording, both off unless som
 - "full": everything to be seen has a frame, also what the system overlooked. Without it only the frames that are there were judged. Then
   nobody knows what was overlooked: it says how many frames were right, but not how much was found, and the training sees nothing but the
   judged places, because an empty place in the rest would teach it "nobody is there".
-- "film": filmed from a screen. Films are not free to use, so nothing is ever learned from them.
+- "film": a film, series or advert somebody owns, filmed from a screen. It is not free to use, so nothing is ever learned from it. Videos
+  under a free licence are fine, also filmed from a screen.
 
 One recording is four files: <id>.cuts (where the scene changes, scenes.py), <id>.json (line 1: what it is, line 2: the frames with what the system showed), <id>.bin (the pictures
 one after the other) and <id>.marks.json (what people say is there).
@@ -407,7 +408,7 @@ def doubts(head: dict, frames: list[dict], marks: dict, cuts: dict | None = None
         turns = [int(k) for k, v in cuts.items() if len(v) >= scenes.COLS * scenes.ROWS / 4]
         turns = [k for i, k in enumerate(turns) if not i or s[k] - s[turns[i - 1]] > .5]
         if len(turns) >= 3:
-            tell("film", turns[0], f"Das Bild wechselt {len(turns)}-mal schlagartig. Ist das von einem Bildschirm abgefilmt?")
+            tell("film", turns[0], f"Das Bild wechselt {len(turns)}-mal schlagartig. Ist das ein geschützter Film (Kino, Serie, YouTube, Werbung)?")
     for i, a in enumerate(real):
         for b in real[i + 1:]:
             both = [k for k in at[a["id"]] if k in at[b["id"]]] if group(a["label"]) == group(b["label"]) else []

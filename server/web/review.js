@@ -127,7 +127,7 @@ const review = (() => {
     $("revList").replaceChildren(...(list.length ? list.map(r => h("button", {onclick: guard(() => show_(r.id))},
       h("div", {className: "r1"}, h("b", {}, `${SRC[r.src]}${r.src === "london" ? ", " + r.place : ""}`), h("span", {className: "state"}, r.ok ? "freigegeben" : r.done ? (r.doubts ? `${num(r.doubts)} auffällige ${r.doubts === 1 ? "Stelle" : "Stellen"}` : "nichts auffällig") : r.back ? "zurückgegeben" : r.checked ? `${r.checked} von ${r.pictures} Bildern` : r.begun ? "angefangen" : "offen")),
       h("div", {className: "r2"}, h("span", {className: "tag " + r.use}, WHY[r.why]), [`${ymd(new Date(r.t * 1000)) === ymd(new Date()) ? "heute" : new Date(r.t * 1000).toLocaleDateString("de-DE", {day: "numeric", month: "numeric"})} ${hms(r.t)}`,
-        r.still ? `${r.pictures} Bilder` : `${sec(r.seconds)} lang`, r.film ? "abgefilmt" : "", r.done && !r.full ? "nur Rahmen geprüft" : "", r.notes.length ? r.notes.map(t => KINDS[t] || t).join(", ") + (r.noted > r.notes.length ? " …" : "") : ""].filter(Boolean).join(" · "))))
+        r.still ? `${r.pictures} Bilder` : `${sec(r.seconds)} lang`, r.film ? "geschützter Film" : "", r.done && !r.full ? "nur Rahmen geprüft" : "", r.notes.length ? r.notes.map(t => KINDS[t] || t).join(", ") + (r.noted > r.notes.length ? " …" : "") : ""].filter(Boolean).join(" · "))))
       : [h("p", {className: "empty"}, h("b", {}, R.pick === "ok" ? "Noch nichts freigegeben" : R.pick === "check" ? "Nichts zu kontrollieren" : "Nichts offen"), R.pick === "ok" || R.pick === "check" ? "Hier landet, was du fertig geprüft hast." : S.review.phone || S.review.roads ? "Neue Aufnahmen erscheinen hier von selbst." : "Schalte ein, was aufgehoben werden soll.")]));
   }
 
@@ -511,7 +511,7 @@ const review = (() => {
     p.hidden = !R.done && !R.back;
     if (p.hidden) return;
     if (!R.done) return p.replaceChildren(h("h2", {}, "Zurückgegeben"), h("p", {}, R.back), h("p", {className: "hint"}, "Bessere es nach und melde die Aufnahme dann wieder fertig."));
-    if (R.ok) return p.replaceChildren(h("h2", {}, "Freigegeben"), h("p", {className: "hint"}, learn ? (R.film ? "Abgefilmt, deshalb lernt das Training nicht daraus." : R.full ? "Das nächste Training auf diesem PC lernt daraus." : "Das nächste Training auf diesem PC lernt aus den geprüften Rahmen, der Rest der Bilder wird zugedeckt.") + " Wenn du etwas änderst, muss die Aufnahme neu freigegeben werden." : (R.full ? "Neue Modelle werden daran gemessen, gelernt wird daraus nie." : "Als Messlatte für neue Modelle taugt sie erst, wenn auch alles Fehlende eingezeichnet ist.") + " Wenn du etwas änderst, muss die Aufnahme neu freigegeben werden."),
+    if (R.ok) return p.replaceChildren(h("h2", {}, "Freigegeben"), h("p", {className: "hint"}, learn ? (R.film ? "Geschützter Film, deshalb lernt das Training nicht daraus." : R.full ? "Das nächste Training auf diesem PC lernt daraus." : "Das nächste Training auf diesem PC lernt aus den geprüften Rahmen, der Rest der Bilder wird zugedeckt.") + " Wenn du etwas änderst, muss die Aufnahme neu freigegeben werden." : (R.full ? "Neue Modelle werden daran gemessen, gelernt wird daraus nie." : "Als Messlatte für neue Modelle taugt sie erst, wenn auch alles Fehlende eingezeichnet ist.") + " Wenn du etwas änderst, muss die Aufnahme neu freigegeben werden."),
       h("div", {className: "actions"}, h("button", {onclick: () => change(() => {})}, "Freigabe zurücknehmen")));
     if (R.asks) {
       const text = h("input", {type: "text", maxLength: 300, placeholder: "Was fehlt oder stimmt nicht?", "aria-label": "Notiz", onkeydown: e => { if (e.key === "Enter") giveBack(text.value); }});
@@ -522,7 +522,7 @@ const review = (() => {
       h("p", {className: "hint"}, R.doubts.length ? "Hier passen die Rahmen nicht zu dem, was das System oder das große Modell gesehen hat. Falsch muss davon nichts sein, schau nur hin." : (still() ? "Sieh dir jedes Bild einmal an." : "Spiel die Aufnahme einmal ab.") + " Was auch die Modelle übersehen, kann der PC nicht melden. Sitzen alle Rahmen, kannst du sie freigeben."),
       h("div", {className: "rows"}, ...R.doubts.map(d => h("button", {"aria-pressed": R.note?.key === d.key, className: R.looked.has(d.key) ? "looked" : "", onclick: () => inspect(d)}, h("div", {className: "r1"}, h("b", {}, d.text), h("time", {}, still() ? `Bild ${d.at + 1}` : sec(time(d.at))))))),
       h("div", {className: "actions"}, R.note?.label && R.note.box && R.doubts.some(d => d.key === R.note.key) ? h("button", {onclick: guard(() => { const d = R.note; R.note = null; return enter(d.label, d.box, d.kind === "weapon" ? "system" : "big"); })}, "Doch, das eintragen") : "",
-        R.note?.kind === "film" && !R.film ? h("button", {onclick: () => { R.looked.add(R.note.key); change(() => { R.film = true; }); }}, "Ja, abgefilmt") : "",
+        R.note?.kind === "film" && !R.film ? h("button", {onclick: () => { R.looked.add(R.note.key); change(() => { R.film = true; }); }}, "Ja, geschützter Film") : "",
         h("button", {className: "primary", onclick: () => ready()}, "Freigeben"), h("button", {onclick: () => { R.asks = true; draw(); }}, "Zurückgeben")));
   }
   function inspect(d) {
@@ -555,8 +555,8 @@ const review = (() => {
     $("revHow").replaceChildren(h("h2", {}, "Was hast du geprüft?"),
       h("div", {className: "actions"}, h("button", {"aria-pressed": !R.full, onclick: () => R.full && flip("full")()}, "Nur die Rahmen"), h("button", {"aria-pressed": R.full, onclick: () => R.full || flip("full")()}, "Auch alles Fehlende eingezeichnet")),
       h("p", {className: "hint"}, R.full ? "Jede Person und jedes Fahrzeug hat in jedem Bild einen Rahmen. Nur dann zählt, wie viel das System übersieht." : "Beantworte die offenen Fragen und entferne falsche Rahmen. Fehlendes darfst du weglassen: Es zählt dann, wie viele Rahmen richtig waren, aber nicht, wie viel übersehen wurde."),
-      h("div", {className: "actions"}, h("button", {"aria-pressed": R.film, onclick: flip("film")}, "Von einem Bildschirm abgefilmt")),
-      R.film ? h("p", {className: "hint"}, learn ? "Filme sind nicht frei nutzbar: Daraus lernt das Training nie, auch wenn du die Aufnahme freigibst." : "Als Messlatte zählt die Stichprobe, gelernt wird daraus nie.") : "");
+      h("div", {className: "actions"}, h("button", {"aria-pressed": R.film, onclick: flip("film")}, "Geschützter Film")),
+      h("p", {className: "hint"}, !R.film ? "Einschalten bei Kinofilmen, Serien, YouTube und Werbung. Bei echten Szenen und freien Videos aus lassen." : learn ? "Nicht frei nutzbar: Daraus lernt das Training nie, auch wenn du die Aufnahme freigibst." : "Als Messlatte zählt die Stichprobe, gelernt wird daraus nie."));
   }
   function side() {
     second();
