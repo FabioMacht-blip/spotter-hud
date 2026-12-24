@@ -574,7 +574,7 @@ const review = (() => {
     const kinds = Object.entries(NAMES).map(([id, name], n) => h("button", {"aria-pressed": o && o.label === id, title: `Taste ${n + 1}`, onclick: () => rename(id)}, name));
     $("revOne").replaceChildren(...(o ? [
       h("h2", {}, called(o) + " ", h("span", {}, status(o)[0])),
-      ...(o.ask ? [h("div", {className: "actions"}, h("button", {className: "primary", onclick: () => decide(o, true)}, "Ja, das ist da"), h("button", {onclick: () => decide(o, false)}, "Nein, hier ist nichts"))] : [h("div", {className: "actions kinds"}, ...kinds)]),
+      ...(o.ask ? [h("div", {className: "actions"}, h("button", {className: "primary", onclick: () => decide(o, true)}, "Ja, das ist da"), h("button", {onclick: () => decide(o, false)}, "Nein, hier ist nichts"), h("button", {onclick: () => decide(o, null)}, "Nicht sicher")), h("p", {className: "hint"}, "Bei „Nicht sicher“ zählt die Stelle nicht, und das Training lernt nichts daraus.")] : [h("div", {className: "actions kinds"}, ...kinds)]),
       ...(still() || o.ask ? [] : [h("p", {className: "hint"}, `Zu sehen von ${sec(time(o.from))} bis ${sec(time(o.to))}.`), h("div", {className: "actions"},
         h("button", {onclick: () => change(() => R.at < o.from || R.at > o.to ? put(o, R.at, nearest(o, R.at)) : range(o, R.at, o.to))}, R.at > o.to ? "Bis hier noch da" : R.at < o.from ? "Schon ab hier da" : "Erst ab hier da"),
         h("button", {disabled: R.at <= o.from || R.at > o.to, onclick: () => change(() => range(o, o.from, R.at - 1))}, "Ab hier weg"),
@@ -618,9 +618,9 @@ const review = (() => {
   const cover = (a, b) => { const i = Math.max(0, Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1])); return i / (a[2] * a[3] + b[2] * b[3] - i); };
   function rename(id) { const o = object(R.sel); if (!o) return; R.last = id; change(() => { o.label = id; delete o.ask; delete o.name; }); }
   function remove(o) { change(() => { R.objects.splice(R.objects.indexOf(o), 1); R.sel = null; }); }
-  /** Yes or no to a suggestion, then on to the next one. */
+  /** Yes, no or not sure (null: counts neither way) to a suggestion, then on to the next one. */
   function decide(o, yes) {
-    change(() => { if (yes) delete o.ask; else R.objects.splice(R.objects.indexOf(o), 1); R.sel = null; });
+    change(() => { if (yes === false) R.objects.splice(R.objects.indexOf(o), 1); else { delete o.ask; if (yes === null) o.skip = true; } R.sel = null; });
     ask();
   }
   function ask() {
@@ -691,7 +691,7 @@ const review = (() => {
     if (S.view !== "review" || !R.rec || e.target.matches?.("input:not([type=range]),textarea,select")) return;
     const o = object(R.sel), step = n => { stop(); go(R.at + n); side(); };
     const keys = {" ": play, ArrowLeft: () => e.shiftKey ? jump(-1) : step(-1), ArrowRight: () => e.shiftKey ? jump(1) : step(1), Escape: () => choose(null), Delete: () => o && remove(o), Backspace: () => o && remove(o),
-      h: press.revMine, s: press.revSystem, b: press.revBright, z: () => e.ctrlKey && undo(), j: () => o && o.ask && decide(o, true), n: () => o && o.ask && decide(o, false), Enter: ready};
+      h: press.revMine, s: press.revSystem, b: press.revBright, z: () => e.ctrlKey && undo(), j: () => o && o.ask && decide(o, true), n: () => o && o.ask && decide(o, false), u: () => o && o.ask && decide(o, null), Enter: ready};
     const kind = Object.keys(NAMES)[+e.key - 1];
     const act = kind && o ? () => rename(kind) : keys[e.key];
     if (!act || (e.ctrlKey || e.metaKey || e.altKey) && e.key !== "z" || R.busy && e.key !== " ") return;
