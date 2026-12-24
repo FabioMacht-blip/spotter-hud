@@ -42,7 +42,9 @@ SUBJECTS = {
                 "never": ["Handgun", "Rifle", "Shotgun", "Gun", "Firearm", "Revolver", "Assault rifle", "Machine gun", "Weapon", "Knife", "Kitchen knife",
                           "Dagger", "Sword", "Airsoft gun", "Cannon", "Bow and arrow", "Tank", "Missile"],
                 # One picture in 14 of the train part was never trained on (weapons/data.py): too few weapons in the validation part.
-                "own_gate": True},
+                "own_gate": True,
+                # Hardly any picture with a weapon or a "no" to weapons has one of these marked. They are looked for on purpose (night.py).
+                "often": [c for c in THINGS if c not in ("firearm", "knife")], "each": 3000},
     "plates": {"classes": {"plate": ["Vehicle registration plate"]}, "targets": {"plate": ["plate"]}, "asked": [["Vehicle registration plate"]],
                "never": ["Vehicle registration plate"], "own_gate": False},
     # People and vehicles have a specialist each, but both teach the same model: the phone cannot run one model per kind of thing.
@@ -51,8 +53,7 @@ SUBJECTS = {
                 "never": PEOPLE + CARS + ["Human face", "Human head", "Human body", "People", "Crowd", "Vehicle", "Land vehicle"], "own_gate": False,
                 # Drawn by chance, 1 picture in 100 shows a truck or a bus, and 9 in 10 a person. So these are also looked for on purpose
                 # (night.py), and of each this many pictures are kept beyond MOST.
-                "often": ["car", "truck", "bus", "motorcycle", "bicycle"]}}
-OFTEN = 20000
+                "often": ["car", "truck", "bus", "motorcycle", "bicycle"], "each": 20000}}
 MOST = {"train": 200000, "gate": 3000, "test": 1500}
 
 
@@ -88,7 +89,7 @@ def main(subject):
     asked = [n for g in S["asked"] for n in g]
     around = {"weapons": PEOPLE, "plates": CARS}.get(subject, [])        # what the app cuts out before it looks closer
     assert not [n for n in known + asked if n not in code]
-    out = {f"{part}_{kind}": {} for part in MOST for kind in ("pos", "neg")}
+    out, spare, often = {f"{part}_{kind}": {} for part in MOST for kind in ("pos", "neg")}, {}, {n: c for c in S.get("often", []) for n in S["classes"][c]}
     for split in BOXES:
         box = defaultdict(list)
         for p in lines(BOXES[split], [code[n] for n in dict.fromkeys(known + around)]):
@@ -109,12 +110,16 @@ def main(subject):
             kind = "pos" if mine and not any(b[5] or b[6] for b in mine) else "neg" if not mine and i in no and i not in yes else None
             if kind:
                 out[f"{part}_{kind}"][f"{split}/{i}"] = box.get(i, [])
+            elif part == "train" and not mine and i not in yes:        # nobody was asked about a target, but maybe a look-alike is marked
+                alike = [b for b in box.get(i, []) if b[0] in often]
+                if alike and not any(b[5] or b[6] for b in alike): spare[f"{split}/{i}"] = box[i]
         print(split, "boxes in", len(box), "pictures; people said no in", len(no), flush=True)
     more = {}
     for c in S.get("often", []):             # only to learn from: what is checked stays the same pictures for ever
-        ids = sorted((i for i, bs in out["train_pos"].items() if any(b[0] in S["classes"][c] for b in bs)), key=lambda i: i.split("/")[1])
-        more.update((i, out["train_pos"][i]) for i in ids[:OFTEN])
-        print(f"{c:12s} {len(ids):7d} pictures, {min(len(ids), OFTEN)} kept", flush=True)
+        every = {**out["train_pos"], **spare}
+        ids = sorted((i for i, bs in every.items() if any(b[0] in S["classes"][c] for b in bs)), key=lambda i: i.split("/")[1])[:S["each"]]
+        more.update((i, every[i]) for i in ids)
+        print(f"{c:12s} {len(ids):7d} pictures looked for on purpose", flush=True)
     for k, v in out.items():                 # the names of the pictures are random, so the first ones in order are a fair choice
         most = MOST[k.split("_")[0]]
         out[k] = dict(sorted(v.items(), key=lambda x: x[0].split("/")[1])[:most])

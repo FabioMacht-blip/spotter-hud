@@ -4,9 +4,10 @@ a better one.
   night.py test <subject> <state>             opens the closed test part; every time makes it worth less, so it is written down
 With the setting WAYS="plain teacher" the hours are shared by two ways of learning from the same pictures, starting from the same model:
 as always, and with a big model as the teacher (teacher.py, needs its file in TEACHER). Both are checked on the same pictures.
-With TEACHER set, that model also fills in the things people were not asked about, for both ways (`others`), for the weapon finder as well.
-Half of the new pictures with people or vehicles are chosen by chance, the other half on purpose: as many each with cars, trucks, buses,
-motorcycles and bicycles (`choose`). By chance alone 51 of 4800 showed a truck.
+With TEACHER set, that model also fills in the things people were not asked about, for both ways (`others`).
+Some of the new pictures are chosen on purpose (`choose`). Half of those with people or vehicles: as many each with cars, trucks, buses,
+motorcycles and bicycles; by chance alone 51 of 4800 showed a truck. And half of the look-alikes of the weapon finder: phones, umbrellas,
+baseball bats and so on that people marked. Until December 2026 it learned from 5 bats and 10 phones in 11992 pictures, and forgot bats.
 
 <state> goes from night to night: model.pt (the best so far), first.pt (where it all began), trail.pt (tonight's pupil, if it was not
 clearly better yet, but not worse either: small gains may add up over several nights), hard.json, history.json.
@@ -80,11 +81,8 @@ if GB and DEVICE != "cpu":                  # has, Windows moves it around: ever
 STORE = os.environ.get("PICTURES")          # keeps the pictures for checking, which nobody learns from; the others are deleted after the night
 if not small: FRESH, KEEP, CHECK = FRESH * MORE, KEEP * MORE, CHECK * min(MORE, 2)
 APART = .2 if subject == "objects" else .5  # this share of the new pictures are look-alikes
-TEACHER, FILL = os.environ.get("TEACHER") if subject in ("objects", "weapons") else None, .4       # the file of a big model that knows the same things,
-# or some of them. It has never learned what a firearm is.
-SAME = {"knife": "knife", "baseball bat": "bat", "scissors": "scissors", "cell phone": "phone", "umbrella": "umbrella", "remote": "small", "hair drier": "small",
-        "skis": "stick", "tennis racket": "stick"} if subject == "weapons" else {n: n for n in NAMES}
-AIM = .5                                    # this share of the new pictures with a target is chosen on purpose, where lists.py says "often"
+TEACHER, FILL = os.environ.get("TEACHER") if subject == "objects" else None, .4        # the file of a big model that knows the same things
+AIM = .5                                    # this share of the new pictures is chosen on purpose, where lists.py says "often"
 SURE, TINY = .25, 8                         # counts as found; smaller faces (points in the picture) are not worth arguing about
 show = Show(os.environ.get("SHOW") if mode == "run" else None, subject, NAMES, KIND, small)              # for the page "Agents" of the control room
 
@@ -135,6 +133,7 @@ def prepare(ids, boxes, folder, negative, keep=False):
             return []
         W, H = im.size
         things = [[OF[b[0]], *b[1:5]] for b in boxes[key] if b[0] in OF]
+        alike = not any(i[0] in KIND for i in things)
         name, res = key.split("/")[1], []
 
         def save(name, pic, items):
@@ -152,7 +151,7 @@ def prepare(ids, boxes, folder, negative, keep=False):
                     x0, y0, x1, y1 = max(a, x), max(d, y), min(a + bw, x + w), min(d + bh, y + h)
                     if x1 > x0 and y1 > y0 and (x1 - x0) * (y1 - y0) > .4 * bw * bh:
                         inside.append([c, (x0 - x) / w, (y0 - y) / h, (x1 - x0) / w, (y1 - y0) / h])
-                if negative or any(i[0] in KIND for i in inside):             # else its owner is somebody else
+                if negative or any(i[0] in KIND or alike for i in inside):    # else its owner is somebody else
                     save(f"{name}-{k}", im.crop((int(x * W), int(y * H), int((x + w) * W), int((y + h) * H))).resize(size, Image.BILINEAR), inside)
         return res
     with ThreadPoolExecutor(32) as pool:
@@ -183,12 +182,6 @@ learned, END = False, float(os.environ.get("END") or 9e18)       # END: when the
 
 
 VIDEO = {"msedge", "chrome", "firefox", "opera", "brave", "vivaldi", "vlc", "mpc-hc64", "mpc-be64", "mpv", "microsoft.media.player", "video.ui", "netflix", "spotify", "plex"}
-
-
-def within(a, b):
-    """How much of box a lies in box b."""
-    w, h = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0]), min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
-    return w * h / max(a[2] * a[3], 1e-9) if w > 0 and h > 0 else 0.
 
 
 def in_front():
@@ -323,10 +316,13 @@ def complete(rows):
     show.step("search", "Sucht in den Bildern nach eigenen Fehlern", len(rows))
     said = look(YOLO(pupil), rows)
     for r, s in zip(rows, said):
-        r["marked"], r["doubt"] = r["items"], [b for c, _, b in s["det"] if c in KIND]
-        r["errors"] = sum(q < SURE for _, q in s["found"]) + 2 * sum(q >= SURE for _, q in s["wrong"])
+        r["marked"] = r["items"]
+        # Only look-alikes marked, and nobody was asked about weapons: whoever sees one exactly where people marked a phone is wrong.
+        alike = not r["neg"] and not any(i[0] in KIND for i in r["items"])
+        r["errors"] = sum(q < SURE for _, q in s["found"]) + 2 * sum(q >= SURE for _, q in s["wrong"]) \
+            + 2 * sum(c in KIND and any(overlap(b, i[1:]) >= .5 for i in r["items"]) for c, _, b in s["det"] if alike)
         have = {i[0] for i in r["items"]} | {c for c, t in KIND.items() if t in {KIND.get(i[0]) for i in r["items"]}}
-        r["items"] = r["items"] + [[c, *b] for c, q, b in s["sure"] if c not in have]
+        r["items"] = r["items"] + [[c, *b] for c, q, b in s["sure"] if c not in have and not (alike and c in KIND)]
     return {t: [sum(k == t and q < SURE for s in said for k, q in s["found"]), sum(k == t for s in said for k, _ in s["found"]), sum(k == t and q >= SURE for s in said for k, q in s["wrong"])] for t in S["targets"]}
 
 
@@ -334,30 +330,24 @@ def others(rows):
     """People were only asked about people and vehicles. Whatever else is in a picture would be taught as "nothing there", unless the
     pupil itself is quite sure of it, which is the likely reason why it forgot some (2026-12-23: things 50.7 -> 47.4, trucks -6.7). So a big model fills in the
     rest. What people marked or denied stays as they said, only the exact name comes from the big model, too: people call a pickup a car, for
-    the model of the app it has always been a truck, and whoever hears both forgets which is which.
-    The weapon finder: the big model takes a pistol for a phone. So it may not name anything where people marked something, nor where the
-    pupil suspects a weapon, unless people said that there is none. The pupil's own opinions stay, for the things only it knows."""
+    the model of the app it has always been a truck, and whoever hears both forgets which is which."""
     show.step("fill", "Ein großes Modell trägt ein, was sonst noch auf den Bildern ist", len(rows))
     big, added, renamed = YOLO(TEACHER), 0, 0
-    same, all_known = {c: NAMES.index(SAME[n]) for c, n in big.names.items() if n in SAME}, subject == "objects"
-    assert len(same) == len(SAME), big.names
+    assert list(big.names.values()) == NAMES
     for k in range(0, len(rows), 4):
         room()
         part, said = rows[k:k + 4], []
         for r, p in zip(part, big.predict([x["file"] for x in part], imgsz=640 if DEVICE == "cpu" else LOOK, conf=FILL, iou=.5, device=DEVICE, verbose=False)):
             H, W = p.orig_shape
             marked, more = r["marked"], []
-            finds = [((x0 / W, y0 / H, (x1 - x0) / W, (y1 - y0) / H), q, same[c]) for (x0, y0, x1, y1), q, c in zip(p.boxes.xyxy.tolist(), p.boxes.conf.tolist(), p.boxes.cls.int().tolist()) if c in same]
+            finds = [((x0 / W, y0 / H, (x1 - x0) / W, (y1 - y0) / H), q, c) for (x0, y0, x1, y1), q, c in zip(p.boxes.xyxy.tolist(), p.boxes.conf.tolist(), p.boxes.cls.int().tolist())]
             for b, q, c in finds:
                 if c in KIND and (r["neg"] or q < .5 or any(i[0] == c or KIND.get(i[0]) == KIND[c] and overlap(b, i[1:]) >= .3 for i in marked)): continue
-                if not all_known and (any(overlap(b, i[1:]) >= .3 or i[0] in KIND and within(b, i[1:]) >= .5 for i in marked)
-                                      or c not in KIND and not r["neg"] and any(overlap(b, d) >= .3 for d in r["doubt"])): continue
                 more.append((c, q, b))
-            called = [max(((overlap(b, i[1:]), c) for b, q, c in finds if q >= .5 and KIND.get(c) == KIND[i[0]]), default=(0, 0)) if all_known else (0, 0) for i in marked]
+            called = [max(((overlap(b, i[1:]), c) for b, q, c in finds if q >= .5 and KIND.get(c) == KIND[i[0]]), default=(0, 0)) for i in marked]
             named = [[c if o >= .6 else i[0], *i[1:]] for i, (o, c) in zip(marked, called)]
             renamed += sum(a[0] != b[0] for a, b in zip(named, marked))
-            own = [] if all_known else [i for i in r["items"][len(marked):] if not any(overlap(b, i[1:]) >= .5 for _, _, b in more)]
-            r["items"] = named + own + [[c, *b] for c, _, b in more]
+            r["items"] = named + [[c, *b] for c, _, b in more]
             added += len(more)
             said.append(more)
         show.count(len(part))
@@ -368,8 +358,9 @@ def others(rows):
 
 
 def choose(lists, night, many, often):
-    """Tonight's new pictures, `many` with a target and `many` without: every night other ones. often: the kinds to look for on purpose, and
-    what they are called in the lists."""
+    """Tonight's new pictures, `many` with a target ("pos") and `many` of which people said that there is none ("neg"): every night other ones.
+    often: the kinds to look for on purpose, and what they are called in the lists. They take the place of others: vehicles that of
+    pictures with a target, the look-alikes of weapons (nobody was asked about a weapon there) that of the "neg" ones."""
     def mix(ids):
         ids = sorted(ids)
         return random.Random(3).sample(ids, len(ids))
@@ -377,9 +368,12 @@ def choose(lists, night, many, often):
     out = {k: turn(mix(lists[f"train_{k}"]), many[k]) for k in ("pos", "neg")}
     if often:
         every = {**lists["train_pos"], **lists.get("train_more", {})}
-        out["pos"] = out["pos"][:int(many["pos"] * (1 - AIM))]        # the steps stay as long as they were, or last night's pictures would come again
+        place = "pos" if any(c in t for c in often for t in S["targets"].values()) else "neg"
+        rest = int(many[place] * (1 - AIM))
+        # Of 200000 pictures with people the steps stay as long as they were, or last night's would come again. The others are few: all get their turn.
+        out[place] = out[place][:rest] if place == "pos" else turn(mix(lists["train_neg"]), rest)
         for names in often.values():
-            out["pos"] += turn(mix(i for i, bs in every.items() if any(b[0] in names for b in bs)), int(many["pos"] * AIM / len(often)))
+            out["pos"] += turn(mix(i for i, bs in every.items() if any(b[0] in names for b in bs)), int(many[place] * AIM / len(often)))
         out["pos"] = list(dict.fromkeys(out["pos"]))
         print("new pictures with", {c: sum(any(b[0] in names for b in every[i]) for i in out["pos"]) for c, names in often.items()}, "of", len(out["pos"]), flush=True)
     return out
@@ -390,7 +384,7 @@ start = time.time()
 often = {c: set(S["classes"][c]) for c in S.get("often", [])}
 todo = choose(lists, night, {"pos": int(FRESH * (1 - APART)), "neg": int(FRESH * APART)}, often)
 lists["train_pos"].update(lists.pop("train_more", {}))
-show.step("fetch", "Holt neue Bilder, die er noch nie gesehen hat" + (", jedes zweite gezielt mit Fahrzeugen und Zweirädern" if often else ""), sum(map(len, todo.values())))
+show.step("fetch", "Holt neue Bilder, die er noch nie gesehen hat" + ({"objects": ", jedes zweite gezielt mit Fahrzeugen und Zweirädern", "weapons": ", viele gezielt mit Dingen zum Verwechseln"}.get(subject, "")), sum(map(len, todo.values())))
 rows = [r for k in ("pos", "neg") for r in prepare(todo[k], lists[f"train_{k}"], work / "fresh", k == "neg")]
 model = state / "model.pt"
 if START and not model.exists(): shutil.copy(START, model)
