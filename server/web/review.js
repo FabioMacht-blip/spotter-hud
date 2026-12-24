@@ -505,9 +505,11 @@ const review = (() => {
     for (let k = from; k <= to;) { const on = has.has(k); let j = k; while (j < to && has.has(j + 1) === on) j++; bar(k, j, on ? "in" : "out"); k = j + 1; }
     return e;
   }
+  /** The night training uses nothing of it (as in `material`, review.py). Then nobody has to look at the doubtful places either. */
+  const idle = () => R.rec.use === "learn" ? R.film : !R.full;
   /** The second look: what is doubtful, and the decision. */
   function second() {
-    const p = $("revCheck"), left = R.doubts.filter(d => !R.looked.has(d.key)).length, learn = R.rec.use === "learn";
+    const p = $("revCheck"), left = R.doubts.filter(d => !R.looked.has(d.key)).length, learn = R.rec.use === "learn", was = p.querySelector(".rows")?.scrollTop || 0;
     p.hidden = !R.done && !R.back;
     if (p.hidden) return;
     if (!R.done) return p.replaceChildren(h("h2", {}, "Zurückgegeben"), h("p", {}, R.back), h("p", {className: "hint"}, "Bessere es nach und melde die Aufnahme dann wieder fertig."));
@@ -518,12 +520,18 @@ const review = (() => {
       if (!p.querySelector("input")) { p.replaceChildren(h("h2", {}, "Zurückgeben"), text, h("div", {className: "actions"}, h("button", {className: "primary", onclick: () => giveBack(text.value)}, "Zurückgeben"), h("button", {onclick: () => { R.asks = false; draw(); }}, "Abbrechen"))); text.focus(); }
       return;
     }
+    if (idle()) return p.replaceChildren(h("h2", {}, "Kontrolle ", h("span", {}, "hier nicht nötig")),
+      h("p", {className: "hint"}, learn ? "Aus einem geschützten Film lernt das Training nichts, deshalb musst du keine Stellen durchsehen." : "In dieser Stichprobe sind nur die Rahmen geprüft. Neue Modelle werden daran nicht gemessen, deshalb musst du keine Stellen durchsehen."),
+      h("div", {className: "actions"}, h("button", {className: "primary", onclick: () => ready()}, "Freigeben"), h("button", {onclick: () => { R.asks = true; draw(); }}, "Zurückgeben")));
     p.replaceChildren(h("h2", {}, "Kontrolle ", h("span", {}, R.doubts.length ? `${num(R.doubts.length - left)} von ${num(R.doubts.length)} Stellen angesehen` : "nichts Auffälliges gefunden")),
       h("p", {className: "hint"}, R.doubts.length ? "Hier passen die Rahmen nicht zu dem, was das System oder das große Modell gesehen hat. Falsch muss davon nichts sein, schau nur hin." : (still() ? "Sieh dir jedes Bild einmal an." : "Spiel die Aufnahme einmal ab.") + " Was auch die Modelle übersehen, kann der PC nicht melden. Sitzen alle Rahmen, kannst du sie freigeben."),
       h("div", {className: "rows"}, ...R.doubts.map(d => h("button", {"aria-pressed": R.note?.key === d.key, className: R.looked.has(d.key) ? "looked" : "", onclick: () => inspect(d)}, h("div", {className: "r1"}, h("b", {}, d.text), h("time", {}, still() ? `Bild ${d.at + 1}` : sec(time(d.at))))))),
       h("div", {className: "actions"}, R.note?.label && R.note.box && R.doubts.some(d => d.key === R.note.key) ? h("button", {onclick: guard(() => { const d = R.note; R.note = null; return enter(d.label, d.box, d.kind === "weapon" ? "system" : "big"); })}, "Doch, das eintragen") : "",
         R.note?.kind === "film" && !R.film ? h("button", {onclick: () => { R.looked.add(R.note.key); change(() => { R.film = true; }); }}, "Ja, geschützter Film") : "",
         h("button", {className: "primary", onclick: () => ready()}, "Freigeben"), h("button", {onclick: () => { R.asks = true; draw(); }}, "Zurückgeben")));
+    const rows = p.querySelector(".rows"), on = rows.querySelector("[aria-pressed=true]");      // the list keeps its place, and the chosen line stays in view
+    rows.scrollTop = was;
+    if (on) rows.scrollTop = Math.max(Math.min(rows.scrollTop, on.offsetTop), on.offsetTop + on.offsetHeight - rows.clientHeight);
   }
   function inspect(d) {
     stop();
@@ -552,11 +560,11 @@ const review = (() => {
   /** What a person has to say about the whole recording, see "full" and "film" in review.py. */
   function how() {
     const learn = R.rec.use === "learn", flip = k => () => change(() => { R[k] = !R[k]; });
-    $("revHow").replaceChildren(h("h2", {}, "Was hast du geprüft?"),
-      h("div", {className: "actions"}, h("button", {"aria-pressed": !R.full, onclick: () => R.full && flip("full")()}, "Nur die Rahmen"), h("button", {"aria-pressed": R.full, onclick: () => R.full || flip("full")()}, "Auch alles Fehlende eingezeichnet")),
-      h("p", {className: "hint"}, R.full ? "Jede Person und jedes Fahrzeug hat in jedem Bild einen Rahmen. Nur dann zählt, wie viel das System übersieht." : "Beantworte die offenen Fragen und entferne falsche Rahmen. Fehlendes darfst du weglassen: Es zählt dann, wie viele Rahmen richtig waren, aber nicht, wie viel übersehen wurde."),
-      h("div", {className: "actions"}, h("button", {"aria-pressed": R.film, onclick: flip("film")}, "Geschützter Film")),
-      h("p", {className: "hint"}, !R.film ? "Einschalten bei Kinofilmen, Serien, YouTube und Werbung. Bei echten Szenen und freien Videos aus lassen." : learn ? "Nicht frei nutzbar: Daraus lernt das Training nie, auch wenn du die Aufnahme freigibst." : "Als Messlatte zählt die Stichprobe, gelernt wird daraus nie."));
+    $("revHow").replaceChildren(h("h2", {}, "Zu dieser Aufnahme"),
+      h("div", {className: "actions"}, h("button", {"aria-pressed": R.film, onclick: flip("film")}, R.film ? "Geschützter Film: an" : "Geschützter Film: aus")),
+      h("p", {className: "hint"}, !R.film ? "Einschalten bei Kinofilmen, Serien, YouTube und Werbung. Bei echten Szenen und freien Videos aus lassen." : learn ? "Nicht frei nutzbar: Daraus lernt das Training nie, auch wenn du die Aufnahme freigibst." : "Als Messlatte zählt die Stichprobe, gelernt wird daraus nie."),
+      h("div", {className: "actions"}, h("button", {"aria-pressed": !R.full, onclick: () => R.full && flip("full")()}, "Nur die Rahmen geprüft"), h("button", {"aria-pressed": R.full, onclick: () => R.full || flip("full")()}, "Auch alles Fehlende eingezeichnet")),
+      R.full ? h("p", {className: "hint"}, "Jede Person und jedes Fahrzeug hat in jedem Bild einen Rahmen. Nur dann zählt, wie viel das System übersieht.") : "");
   }
   function side() {
     second();
@@ -640,7 +648,7 @@ const review = (() => {
   const ready = guard(async () => {
     if (R.busy) return;
     if (R.done) {               // finished already, so this is the second look
-      const id = R.rec.id, rest = R.doubts.filter(d => !R.looked.has(d.key));
+      const id = R.rec.id, rest = idle() ? [] : R.doubts.filter(d => !R.looked.has(d.key));
       if (R.ok) return onward(id, control, "Schon freigegeben");
       if (R.timer) await save();
       if (rest.length) { inspect(rest[0]); return toast(rest.length === 1 ? "Schau dir bitte noch diese Stelle an" : `Schau dir bitte noch ${rest.length} Stellen an, das ist die erste`); }
