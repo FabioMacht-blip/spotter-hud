@@ -4,6 +4,7 @@ a better one.
   night.py test <subject> <state>             opens the closed test part; every time makes it worth less, so it is written down
 With the setting WAYS="plain teacher" the hours are shared by two ways of learning from the same pictures, starting from the same model:
 as always, and with a big model as the teacher (teacher.py, needs its file in TEACHER). Both are checked on the same pictures.
+With TEACHER set, that model also fills in the things people were not asked about, for both ways (`others`).
 
 <state> goes from night to night: model.pt (the best so far), first.pt (where it all began), trail.pt (tonight's pupil, if it was not
 clearly better yet, but not worse either: small gains may add up over several nights), hard.json, history.json.
@@ -77,6 +78,7 @@ if GB and DEVICE != "cpu":                  # has, Windows moves it around: ever
 STORE = os.environ.get("PICTURES")          # keeps the pictures for checking, which nobody learns from; the others are deleted after the night
 if not small: FRESH, KEEP, CHECK = FRESH * MORE, KEEP * MORE, CHECK * min(MORE, 2)
 APART = .2 if subject == "objects" else .5  # this share of the new pictures are look-alikes
+TEACHER, FILL = os.environ.get("TEACHER") if subject == "objects" else None, .4        # the file of a big model that knows the same things
 SURE, TINY = .25, 8                         # counts as found; smaller faces (points in the picture) are not worth arguing about
 show = Show(os.environ.get("SHOW") if mode == "run" else None, subject, NAMES, KIND, small)              # for the page "Agents" of the control room
 
@@ -309,10 +311,42 @@ def complete(rows):
     show.step("search", "Sucht in den Bildern nach eigenen Fehlern", len(rows))
     said = look(YOLO(pupil), rows)
     for r, s in zip(rows, said):
+        r["marked"] = r["items"]
         r["errors"] = sum(q < SURE for _, q in s["found"]) + 2 * sum(q >= SURE for _, q in s["wrong"])
         have = {i[0] for i in r["items"]} | {c for c, t in KIND.items() if t in {KIND.get(i[0]) for i in r["items"]}}
         r["items"] = r["items"] + [[c, *b] for c, q, b in s["sure"] if c not in have]
     return {t: [sum(k == t and q < SURE for s in said for k, q in s["found"]), sum(k == t for s in said for k, _ in s["found"]), sum(k == t and q >= SURE for s in said for k, q in s["wrong"])] for t in S["targets"]}
+
+
+def others(rows):
+    """People were only asked about people and vehicles. Whatever else is in a picture would be taught as "nothing there", unless the
+    pupil itself is quite sure of it, which is the likely reason why it forgot some (2026-12-23: things 50.7 -> 47.4, trucks -6.7). So a big model fills in the
+    rest. What people marked or denied stays as they said, only the exact name comes from the big model, too: people call a pickup a car, for
+    the model of the app it has always been a truck, and whoever hears both forgets which is which."""
+    show.step("fill", "Ein großes Modell trägt ein, was sonst noch auf den Bildern ist", len(rows))
+    big, added, renamed = YOLO(TEACHER), 0, 0
+    assert list(big.names.values()) == NAMES
+    for k in range(0, len(rows), 4):
+        room()
+        part, said = rows[k:k + 4], []
+        for r, p in zip(part, big.predict([x["file"] for x in part], imgsz=LOOK, conf=FILL, iou=.5, device=DEVICE, verbose=False)):
+            H, W = p.orig_shape
+            marked, more = r["marked"], []
+            finds = [((x0 / W, y0 / H, (x1 - x0) / W, (y1 - y0) / H), q, c) for (x0, y0, x1, y1), q, c in zip(p.boxes.xyxy.tolist(), p.boxes.conf.tolist(), p.boxes.cls.int().tolist())]
+            for b, q, c in finds:
+                if c in KIND and (r["neg"] or q < .5 or any(i[0] == c or KIND.get(i[0]) == KIND[c] and overlap(b, i[1:]) >= .3 for i in marked)): continue
+                more.append((c, q, b))
+            called = [max(((overlap(b, i[1:]), c) for b, q, c in finds if q >= .5 and KIND.get(c) == KIND[i[0]]), default=(0, 0)) for i in marked]
+            named = [[c if o >= .6 else i[0], *i[1:]] for i, (o, c) in zip(marked, called)]
+            renamed += sum(a[0] != b[0] for a, b in zip(named, marked))
+            r["items"] = named + [[c, *b] for c, _, b in more]
+            added += len(more)
+            said.append(more)
+        show.count(len(part))
+        if show.due():
+            j = max(range(len(part)), key=lambda j: len(said[j]))
+            show.put({"pic": part[j]["file"], "real": part[j]["marked"], "finds": said[j], "every": True, "title": "Von Menschen markiert, der Rest vom großen Modell"})
+    print(f"the big model filled in {added} things on {len(rows)} pictures and gave {renamed} another name", flush=True)
 
 
 # 1. New pictures: every night other ones, and look for mistakes.
@@ -343,6 +377,7 @@ if again: complete(again)
 learn = (bad[:KEEP // 3] + again)[:KEEP // 2]
 learn += random.Random(night).sample(good, min(len(good), max(KEEP // 10, 3 * len(learn)), KEEP - len(learn)))
 random.Random(night).shuffle(learn)
+if TEACHER and not first: others(learn)
 sharp = learn
 show.facts(new=len(rows), without=sum(r["neg"] for r in rows), mistakes=len(bad), learn=len(learn), own=sum(bool(r.get("errors")) for r in learn), again=len(again), checked=0,
            things={t: sum(KIND.get(i[0]) == t for r in learn for i in r["items"]) for t in S["targets"]})
@@ -392,7 +427,7 @@ def teach(way):
     if way == "teacher":
         import teacher
         if small: teacher.WARM = 4
-        extra = {"trainer": teacher.Teaching, "distill_model": os.environ["TEACHER"]}
+        extra = {"trainer": teacher.Teaching, "distill_model": TEACHER}
         batch = 6                           # both of them must fit: 1.7 GB with 4 pictures, 3.0 with 8
     # Small steps: it already knows a lot, and the usual big first steps (warmup_bias_lr) would shake a finished model.
     # Strong changes of size and brightness, because the app sees things far away and at night.
@@ -450,6 +485,9 @@ else:
             checked = [before, look(YOLO(m), gate + shaky, "Mitte aus alt und neu" if half else "Neues Modell", before)]
             tried[way] = (*compare(checked, copies=2, doubt=.025 / 2 / len(pupils)), checked, m)          # several chances, so less doubt for each
             print(way, tried[way][:2], flush=True)
+    if len(pupils) > 1:                     # for the checks that a model has to pass before it gets into the app: has it forgotten other things?
+        (state / "ways").mkdir(exist_ok=True)
+        for w, t in tried.items(): shutil.copy(t[3], state / f"ways/{w.replace(', ', '-')}.pt")
     way = max(tried, key=lambda w: tried[w][0][1])
     if len(pupils) > 1:                     # the two ways against each other: the better one of each (as it learned, or the middle)
         a, b = (max((w for w in tried if w.split(",")[0] == p), key=lambda w: tried[w][0][1]) for p in pupils)

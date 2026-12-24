@@ -4,11 +4,18 @@ const crew = {info: null, pick: "", shots: {}, asked: {}, tape: null, still: fal
 
 const STATES = {work: "arbeitet", rest: "macht Pause", sleep: "schläft", failed: "angehalten"};
 const THINGS = {firearm: "Schusswaffe", knife: "Messer", axe: "Axt", bat: "Schläger", scissors: "Schere", phone: "Handy", camera: "Kamera", tripod: "Stativ", umbrella: "Regenschirm",
-  instrument: "Instrument", tool: "Werkzeug", stick: "Stock", small: "Kleinteil", face: "Gesicht", plate: "Kennzeichen"};
+  instrument: "Instrument", tool: "Werkzeug", stick: "Stock", small: "Kleinteil", face: "Gesicht", plate: "Kennzeichen",
+  boat: "Boot", "fire hydrant": "Hydrant", "parking meter": "Parkuhr", sheep: "Schaf", cow: "Kuh", elephant: "Elefant", bear: "Bär", zebra: "Zebra", giraffe: "Giraffe", tie: "Krawatte", frisbee: "Frisbee",
+  skis: "Ski", snowboard: "Snowboard", "sports ball": "Ball", "baseball bat": "Schläger", "baseball glove": "Handschuh", skateboard: "Skateboard", surfboard: "Surfbrett", "tennis racket": "Tennisschläger",
+  bottle: "Flasche", "wine glass": "Weinglas", cup: "Becher", fork: "Gabel", spoon: "Löffel", bowl: "Schüssel", banana: "Banane", apple: "Apfel", sandwich: "Brot", broccoli: "Brokkoli", carrot: "Karotte",
+  "hot dog": "Hotdog", pizza: "Pizza", donut: "Donut", cake: "Kuchen", chair: "Stuhl", couch: "Sofa", "potted plant": "Pflanze", bed: "Bett", "dining table": "Tisch", toilet: "Toilette", tv: "Bildschirm",
+  laptop: "Laptop", mouse: "Maus", remote: "Fernbedienung", keyboard: "Tastatur", "cell phone": "Handy", microwave: "Mikrowelle", oven: "Ofen", toaster: "Toaster", sink: "Waschbecken", refrigerator: "Kühlschrank",
+  book: "Buch", clock: "Uhr", vase: "Vase", "teddy bear": "Teddy", "hair drier": "Föhn", toothbrush: "Zahnbürste"};
 const MARKS = {right: "richtig gefunden", missed: "übersehen", wrong: "falsch gemeldet", extra: "gefunden, aber von niemandem markiert", other: "als harmlos erkannt", mark: "von Menschen markiert"};
 const HINTS = {
   fetch: "Er holt sich Bilder, die er noch nie gesehen hat. Die blauen Rahmen haben Menschen eingezeichnet. Das ist die Lösung, mit der er sich später vergleicht.",
   search: "Er schaut sich jedes neue Bild an und vergleicht sein Ergebnis mit der Lösung. Wo er etwas übersieht oder falsch meldet, wird das Bild zur Übung.",
+  fill: "Menschen haben auf diesen Bildern nur Personen und Fahrzeuge eingezeichnet. Damit er andere Dinge nicht verlernt, trägt ein großes, genaueres Modell den Rest ein.",
   spoil: "Damit er auch mit schlechten Bildern klarkommt, wird die Hälfte absichtlich verwackelt, abgedunkelt oder verkleinert.",
   learn: "Er übt. Oft sind dabei mehrere Fotos zu einem Bild zusammengesetzt, damit er viele Dinge auf einmal sieht. Nach jedem Bild ändert er sich ein kleines Stück.",
   check: "Die Prüfung: Bilder, aus denen er nie gelernt hat. Nur wenn das neue Modell hier klar besser ist, ersetzt es das alte.",

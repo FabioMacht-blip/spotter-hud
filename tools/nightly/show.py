@@ -214,20 +214,20 @@ class Show:
                 self.fail(e)
             self.job = None
 
-    def view(self, pic, real=(), finds=None, eye=None, title="", all=False, only=False):
-        """One picture for the page. only: nothing but what people marked."""
+    def view(self, pic, real=(), finds=None, eye=None, title="", all=False, only=False, every=False):
+        """One picture for the page. only: nothing but what people marked; every: also things that do not count, as an addition to the marks."""
         pic = (Image.open(pic) if isinstance(pic, (str, Path)) else pic).convert("RGB")
         heat, eye = None, self.eyes.get(eye)
         if eye:
             own, heat = eye.look(pic, self.kind)
             finds = own if finds is None else finds
         only = only or finds is None        # nobody has looked: then nothing was overlooked either
-        finds = [f for f in finds or [] if f[1] >= .25 and (f[0] in self.kind or self.subject == "weapons")]
+        finds = [f for f in finds or [] if f[1] >= .25 and (every or f[0] in self.kind or self.subject == "weapons")]
         real = [r for r in real if r[0] in self.kind]
         fits = lambda f, r: self.kind.get(f[0]) == self.kind[r[0]] and overlap(f[2], r[1:5]) >= .3
-        boxes = [["mark" if only else "missed", self.names[r[0]], 0, *r[1:5]] for r in real if only or not any(fits(f, r) for f in finds)]
+        boxes = [["mark" if only or every else "missed", self.names[r[0]], 0, *r[1:5]] for r in real if only or every or not any(fits(f, r) for f in finds)]
         for f in finds:
-            state = "other" if f[0] not in self.kind else "right" if any(fits(f, r) for r in real) else "wrong" if all else "extra"
+            state = "extra" if every else "other" if f[0] not in self.kind else "right" if any(fits(f, r) for r in real) else "wrong" if all else "extra"
             boxes.append([state, self.names[f[0]], f[1], *f[2]])
         pic.thumbnail((WIDE, WIDE), Image.BILINEAR)
         W, H = pic.size
