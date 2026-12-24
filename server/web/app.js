@@ -866,9 +866,11 @@ function start() {
   show(S.view);
 }
 (async () => {
-  const code = new URLSearchParams(location.hash.slice(1)).get("k");
+  const asked = new URLSearchParams(location.hash.slice(1)), code = asked.get("k"), rec = asked.get("rec") || "";      // #k= one-time code, #v= area, #rec= recording
   if (location.hash) history.replaceState(null, "", "/");
   if (code) try { return await login(code); } catch (e) { /* used or expired code: normal login below */ }
   const res = await fetch("/api/alarms");
-  if (res.ok) start(); else showLogin();
+  if (!res.ok) return showLogin();
+  start();
+  if (/^[\w-]+$/.test(rec)) review.open(rec); else if (Object.hasOwn(TITLES, asked.get("v"))) show(asked.get("v"));
 })();
