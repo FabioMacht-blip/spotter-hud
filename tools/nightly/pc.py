@@ -77,10 +77,11 @@ def night(subject, folder, hours, latest=None):
         if not (state / "model.pt").exists() and subject == "faces":
             return print(f"{subject}: its first training is not finished yet")
     (folder / "pictures").mkdir(exist_ok=True)
+    big = folder.parent / "watch/models/yolo26l.pt"      # the big model of the watchdog fills in what people did not mark (night.py, `others`)
     try:
         with open(folder / f"{subject}.log", "w", encoding="utf-8") as log:
             r = subprocess.run([sys.executable, __file__, "one", subject, str(state), str(hours)], cwd=folder, stdout=log, stderr=subprocess.STDOUT, timeout=latest and latest[0],
-                               env={**os.environ, "DEVICE": "0", "MORE": "3", "GB": os.environ.get("GB", "3"), "END": str(latest[1]) if latest else "", "SHOW": str(folder / "show"), "PICTURES": str(folder / "pictures"), "PYTHONUTF8": "1", "MIOPEN_LOG_LEVEL": "2",
+                               env={**({"TEACHER": str(big)} if big.exists() else {}), **os.environ, "DEVICE": "0", "MORE": "3", "GB": os.environ.get("GB", "3"), "END": str(latest[1]) if latest else "", "SHOW": str(folder / "show"), "PICTURES": str(folder / "pictures"), "PYTHONUTF8": "1", "MIOPEN_LOG_LEVEL": "2",
                                     "OPENBLAS_NUM_THREADS": "1"},          # else each of its five processes sets 0.3 GB aside for nothing
                                creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))        # whoever uses the PC goes first
     finally:

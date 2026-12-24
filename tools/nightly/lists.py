@@ -48,7 +48,11 @@ SUBJECTS = {
     # People and vehicles have a specialist each, but both teach the same model: the phone cannot run one model per kind of thing.
     "objects": {"classes": OBJECTS, "targets": {"person": ["person"], "vehicle": ["car", "truck", "bus"], "two-wheeler": ["motorcycle", "bicycle"]},
                 "asked": [["Person", "Man", "Woman", "Boy", "Girl"], ["Car", "Vehicle", "Land vehicle", "Truck"]],
-                "never": PEOPLE + CARS + ["Human face", "Human head", "Human body", "People", "Crowd", "Vehicle", "Land vehicle"], "own_gate": False}}
+                "never": PEOPLE + CARS + ["Human face", "Human head", "Human body", "People", "Crowd", "Vehicle", "Land vehicle"], "own_gate": False,
+                # Drawn by chance, 1 picture in 100 shows a truck or a bus, and 9 in 10 a person. So these are also looked for on purpose
+                # (night.py), and of each this many pictures are kept beyond MOST.
+                "often": ["car", "truck", "bus", "motorcycle", "bicycle"]}}
+OFTEN = 20000
 MOST = {"train": 200000, "gate": 3000, "test": 1500}
 
 
@@ -106,11 +110,17 @@ def main(subject):
             if kind:
                 out[f"{part}_{kind}"][f"{split}/{i}"] = box.get(i, [])
         print(split, "boxes in", len(box), "pictures; people said no in", len(no), flush=True)
+    more = {}
+    for c in S.get("often", []):             # only to learn from: what is checked stays the same pictures for ever
+        ids = sorted((i for i, bs in out["train_pos"].items() if any(b[0] in S["classes"][c] for b in bs)), key=lambda i: i.split("/")[1])
+        more.update((i, out["train_pos"][i]) for i in ids[:OFTEN])
+        print(f"{c:12s} {len(ids):7d} pictures, {min(len(ids), OFTEN)} kept", flush=True)
     for k, v in out.items():                 # the names of the pictures are random, so the first ones in order are a fair choice
         most = MOST[k.split("_")[0]]
         out[k] = dict(sorted(v.items(), key=lambda x: x[0].split("/")[1])[:most])
         print(f"{k:12s} {len(v):7d} pictures, {len(out[k])} kept", flush=True)
     assert all(out.values()), "a part is empty"
+    if more: out["train_more"] = {i: b for i, b in more.items() if i not in out["train_pos"]}
     p = subprocess.Popen(["curl", "-sSf", "--retry", "3", ROOT + "2018_04/image_ids_and_rotation.csv"], stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     out["where"] = addresses({k.split("/")[1] for k in out["train_neg"]}, p.stdout)
     assert p.wait() == 0

@@ -15,7 +15,7 @@ const MARKS = {right: "richtig gefunden", missed: "übersehen", wrong: "falsch g
 const HINTS = {
   fetch: "Er holt sich Bilder, die er noch nie gesehen hat. Die blauen Rahmen haben Menschen eingezeichnet. Das ist die Lösung, mit der er sich später vergleicht.",
   search: "Er schaut sich jedes neue Bild an und vergleicht sein Ergebnis mit der Lösung. Wo er etwas übersieht oder falsch meldet, wird das Bild zur Übung.",
-  fill: "Menschen haben auf diesen Bildern nur Personen und Fahrzeuge eingezeichnet. Damit er andere Dinge nicht verlernt, trägt ein großes, genaueres Modell den Rest ein.",
+  fill: "Menschen haben auf diesen Bildern nicht alles eingezeichnet. Damit er andere Dinge nicht verlernt oder verwechselt, trägt ein großes, genaueres Modell den Rest ein.",
   spoil: "Damit er auch mit schlechten Bildern klarkommt, wird die Hälfte absichtlich verwackelt, abgedunkelt oder verkleinert.",
   learn: "Er übt. Oft sind dabei mehrere Fotos zu einem Bild zusammengesetzt, damit er viele Dinge auf einmal sieht. Nach jedem Bild ändert er sich ein kleines Stück.",
   check: "Die Prüfung: Bilder, aus denen er nie gelernt hat. Nur wenn das neue Modell hier klar besser ist, ersetzt es das alte.",

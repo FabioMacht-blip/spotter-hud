@@ -22,6 +22,7 @@ jobs:
     env:
       SUBJECT: ${{ matrix.subject }}
       TRIAL: ${{ github.event_name == 'push' }}
+      TEACHER: yolo26l.pt                    # fills in what people did not mark (night.py, `others`); fetched by the library itself
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
