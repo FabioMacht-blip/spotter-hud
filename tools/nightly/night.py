@@ -48,6 +48,7 @@ from ultralytics import YOLO
 
 from lists import CARS, COCO, PEOPLE, SUBJECTS
 import own
+from pc import learning
 from crops import roi                       # weapons/crops.py: cut the way the app looks at a person (path set in lists.py)
 from rough import rough
 from show import Show
@@ -384,7 +385,7 @@ def choose(lists, night, many, often):
 
 
 # 1. New pictures: every night other ones, and look for mistakes.
-start = time.time()
+start, planned = time.time(), hours
 often = {c: set(S["classes"][c]) for c in S.get("often", [])}
 todo = choose(lists, night, {"pos": int(FRESH * (1 - APART)), "neg": int(FRESH * APART)}, often)
 lists["train_pos"].update(lists.pop("train_more", {}))
@@ -398,7 +399,9 @@ pupil = trail if trail.exists() else model
 if first:
     print("no model yet: starts from", BASE); bad, good = rows, []
 else:
+    began = time.time()
     show.facts(missed=complete(rows))       # of every kind: overlooked, really there, reported wrongly
+    pace = (time.time() - began) / max(1, len(rows))
     bad, good = [r for r in rows if r["errors"]], [r for r in rows if not r["errors"]]
 print(f"{len(rows)} new pictures ({sum(r['neg'] for r in rows)} look-alikes), mistakes in {len(bad)}, {time.time() - start:.0f} s", flush=True)
 
@@ -427,6 +430,10 @@ show.facts(new=len(rows), without=sum(r["neg"] for r in rows), mistakes=len(bad)
 show.step("spoil", "Macht die Hälfte der Bilder absichtlich schlecht: verwackelt, dunkel, weit weg", len(learn) // 2)
 fine = lambda r: bool(r.get("own") or zlib.crc32(f"{night} {r['id']}".encode()) % 2)         # our own look like the app's already
 learn = [r for r in learn if fine(r)] + spoil([r for r in learn if not fine(r)], work / "rough")
+if not first:
+    fits = learning(planned, time.time() - start, pace, 2 * sum(min(CHECK, len(lists[f"gate_{k}"])) for k in ("pos", "neg")), len(WAYS))
+    if "END" in os.environ: hours = fits    # only the PC has to be quiet at a fixed time
+    print(f"prepared in {(time.time() - start) / 60:.0f} minutes, learns for {hours:.2f} of {planned:.2f} planned hours, {fits:.2f} would fit", flush=True)
 
 
 def lay(rows, data):
@@ -481,7 +488,7 @@ def teach(way):
     show.rest()
     print(f"{way}: {net.trainer.epoch + 1} rounds in {(time.time() - began) / 60:.0f} minutes" + (f", {show.shown} pictures for the control room took {show.cost:.1f} s of it" if show.on else ""), flush=True)
     show.cost = show.shown = 0
-    learned = True
+    globals()["learned"] = True
     best = Path(net.trainer.best)
     del net                                 # room on the graphics card for the next way
     gc.collect(); torch.cuda.empty_cache()
@@ -496,6 +503,9 @@ for way in WAYS:
         if len(WAYS) == 1: raise
         print(f"{way}: FAILED, {type(e).__name__}: {e}", flush=True)
 assert pupils
+if len(pupils) > 1:                         # kept at once: if something stops the check, they can still be compared later
+    (state / "ways").mkdir(exist_ok=True)
+    for w, m in pupils.items(): shutil.copy(m, state / f"ways/{w}.pt")
 new = next(iter(pupils.values()))
 
 
@@ -530,7 +540,6 @@ else:
             tried[way] = (*compare(checked, copies=2, doubt=.025 / 2 / len(pupils)), checked, m)          # several chances, so less doubt for each
             print(way, tried[way][:2], flush=True)
     if len(pupils) > 1:                     # for the checks that a model has to pass before it gets into the app: has it forgotten other things?
-        (state / "ways").mkdir(exist_ok=True)
         for w, t in tried.items(): shutil.copy(t[3], state / f"ways/{w.replace(', ', '-')}.pt")
     way = max(tried, key=lambda w: tried[w][0][1])
     if len(pupils) > 1:                     # the two ways against each other: the better one of each (as it learned, or the middle)

@@ -56,6 +56,14 @@ def plan(left, subjects):
     return left / many - AROUND if many else None
 
 
+def learning(hours, spent, pace, pictures, ways):
+    """How long of the planned hours it may really learn, so that the check at the end still fits: preparing took `spent` seconds, looking at
+    a picture takes `pace` seconds, and every one is looked at by the old model and, for each way of learning, by the new one and the middle.
+    On 24 December preparing took 53 minutes instead of the usual 30, and the training was stopped a minute into its check, a day for nothing."""
+    check = pace * pictures * (1 + 2 * ways) / 3600 + .1
+    return max(hours * .5, min(hours, hours + AROUND - spent / 3600 - check))
+
+
 def stopped(f):
     """Whoever did not come to an end shall not look as if it still worked."""
     try:
